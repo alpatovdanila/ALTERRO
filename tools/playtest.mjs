@@ -191,6 +191,54 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     stage.camera.aspect = originalAspect;
     stage.camera.updateProjectionMatrix();
 
+    // A spitter tracks while forming the orb, then commits to a direction.
+    for (const difficulty of ['normal', 'hard', 'nightmare']) {
+      a.beginRun('overload', 'runandgun', 724, difficulty);
+      const g = a.game;
+      g.invulnT = g.fireCd = 90;
+      g.playerPos.set(0, 0, 6);
+      g.obstacles = [];
+      g.solidObstacles = [];
+      g.destructibles.length = 0;
+      g.encounter.update = () => {};
+      const e = g.spawnEnemy(enemyData.ENEMIES.spitter, 0, -1.5);
+      const start = () => {
+        e.state = 'chase';
+        e.attackCd = e.stateT = 0;
+        a.step(1);
+      };
+      start();
+      const orb = e.mesh.rig.charge;
+      const shots = g.shots.projectiles;
+      a.step(18);
+      require(orb.visible && orb.scale.x > 0.3 && orb.scale.x < 0.65 && !shots.length, 'Orb growth');
+      g.playerPos.x = 1;
+      a.step(21);
+      const locked = e.facing;
+      require(locked > 0.1 && Math.abs(orb.scale.x - 1) < 1e-6, 'Tracking during growth');
+      g.playerPos.x = -3;
+      a.step(20);
+      require(orb.visible && e.facing === locked && !shots.length, 'Aim changed or fired during hold');
+      const hand = orb.getWorldPosition(e.pos.clone());
+      a.step(1);
+      require(!orb.visible && e.state === 'recover', 'Charge persisted after release');
+      const count = difficulty === 'normal' ? 1 : 3;
+      require(shots.length === count, 'Wrong volley size');
+      for (const p of shots) {
+        require(Math.abs(p.vel.length() - 3.49 * g.rules.shotSpeed) < 1e-6, 'Glob speed');
+        const origin = p.mesh.position.clone().addScaledVector(p.vel, -1 / 60);
+        require(origin.distanceTo(hand) < 0.001, 'Glob jumped on release');
+      }
+      const center = shots[(count - 1) / 2].vel;
+      require(Math.abs(Math.atan2(center.x, center.z) - locked) < 1e-6, 'Volley retargeted after lock');
+      start();
+      a.step(42);
+      require(orb.visible, 'Second charge did not start');
+      g.damageEnemy(e, e.maxHp * 0.3, 'ult');
+      a.step(20);
+      require(!orb.visible && shots.length === count, 'Interrupted charge still fired');
+    }
+
     a.beginRun('overload', 'twinbarrel', 362, 'hard');
     const siege = a.game;
     siege.loadRoom(4);
@@ -419,7 +467,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     };
   });
   console.log(
-    'Loadout, pause, controls, camera, artillery, debris, resurrection, retries, relics, cover, 70 path checks, waves and victory passed',
+    'Loadout, pause, controls, camera, spitter charge, artillery, debris, resurrection, retries, relics, cover, 70 path checks, waves and victory passed',
     result,
   );
 });

@@ -1,10 +1,10 @@
-import { instrument } from './instruments';
 import * as T from 'three';
 import { casting, model } from './forge';
 import { fieldGeo, raceGeo } from './geocache';
 import { halo, light, part } from './kit';
 import type { BuiltMesh } from './grafted';
 
+export { buildGlob, buildMortarOrb, buildGravelightOrb } from './plasma';
 export { buildPlayer } from './crusader';
 export { buildEnemy, type BuiltMesh, type AnimRig } from './grafted';
 
@@ -23,18 +23,6 @@ export function buildBolt(color = 0xffdf8a) {
   halo(g, color, 0, 0, -0.074, 0.89, 0.73);
   return g;
 }
-
-function plasma(color: number, r: number) {
-  const root = new T.Group();
-  part(root, fieldGeo(r), instrument(color, 'plasma'), 0, 0, 0);
-  halo(root, color, 0, 0, 0, 6.42 * r, 0.64);
-  halo(root, color, 0, 0, 0, 8.48 * r, 0.36, 0.15);
-  return root;
-}
-
-export const buildGlob = (scale = 1) => plasma(0x93f619, 0.18 * scale);
-export const buildMortarOrb = () => plasma(0xff5414, 0.32);
-export const buildGravelightOrb = (scale: number) => plasma(0x5aff94, 0.71 * scale);
 
 const moteGeo = casting('Sliver').clone().scale(0.19, 0.35, 0.19);
 export function buildXpMote() {

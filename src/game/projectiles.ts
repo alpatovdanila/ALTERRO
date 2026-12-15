@@ -3,12 +3,16 @@ import type { Enemy, Game, Destructible } from './game';
 import type { Projectile } from './entities';
 import { buildBolt, buildMortarOrb, buildGlob } from '../render/meshes';
 import { HALF_D, HALF_W, sweep } from './arena';
+import { BILE } from '../data/enemies';
+import { losClear } from './flowfield';
 import { sfx } from '../core/sfx';
 
 type Kind = number | 'glob' | 'mortar';
 type Shot = Projectile & { kind: Kind };
 const reserves = new Map<Kind, Shot[]>();
 const up = new THREE.Vector3(0, 1, 0);
+const globDir = new THREE.Vector3();
+const spreadAngles = [-0.32, 0, 0.32];
 const single = [0],
   pair = [-0.17, 0.17];
 
@@ -148,22 +152,30 @@ export class Projectiles {
     sfx.shot();
   }
 
-  fireEnemyGlob(from: Enemy, targetPos: THREE.Vector3, atEnemies: boolean, angleOffset = 0) {
-    const dir = new THREE.Vector3().subVectors(targetPos, from.pos).setY(0).normalize();
-    if (angleOffset !== 0) dir.applyAxisAngle(up, angleOffset);
-    const p = this.spawn(
-      'glob',
-      from.pos.x,
-      from.pos.z,
-      dir,
-      6.98 * this.g.rules.shotSpeed,
-      from.damage * (atEnemies ? 2 : 1),
-      3.5,
-    );
-    p.targetEnemies = atEnemies;
-    p.hit.add(from);
-    p.light = angleOffset === 0 ? this.g.stage.lendLight(0x9dff4a, 5, 4) : null;
-    if (angleOffset === 0) sfx.enemyShot();
+  fireBile(from: Enemy) {
+    const x = from.pos.x + Math.sin(from.facing) * BILE.reach;
+    const z = from.pos.z + Math.cos(from.facing) * BILE.reach;
+    // Keep the normal collision path if the hands would reach through cover.
+    const clear = losClear(from.pos.x, from.pos.z, x, z, this.g.obstacles, 0.15);
+    const ox = clear ? x : from.pos.x;
+    const oz = clear ? z : from.pos.z;
+    const fan = this.g.room >= 5 || this.g.difficulty !== 'normal';
+    for (const offset of fan ? spreadAngles : single) {
+      const yaw = from.facing + offset;
+      const p = this.spawn(
+        'glob',
+        ox,
+        oz,
+        globDir.set(Math.sin(yaw), 0, Math.cos(yaw)),
+        BILE.speed * this.g.rules.shotSpeed,
+        from.damage * (from.frenzied ? 2 : 1),
+        3.5,
+      );
+      p.targetEnemies = from.frenzied;
+      p.hit.add(from);
+      p.light = offset === 0 ? this.g.stage.lendLight(0x9dff4a, 5, 4) : null;
+    }
+    sfx.enemyShot();
   }
 
   /** turret mortar: big, slow, glowing — the whole point is walking out of the way */

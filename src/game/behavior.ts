@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import type { Game, Enemy } from './game';
-import { ENEMIES } from '../data/enemies';
+import { BILE, ENEMIES } from '../data/enemies';
 import { HALF_D, HALF_W, constrain, separate } from './arena';
 import { losClear } from './flowfield';
 import { sfx } from '../core/sfx';
 
 const chaseDir = new THREE.Vector3();
+const leadPoint = new THREE.Vector3();
 
 export class Behavior {
   constructor(private g: Game) {}
@@ -117,6 +118,11 @@ export class Behavior {
         case 'windup':
           // Resolve the spore after this tick's impacts so the last shot can stop it.
           if (e.def.behavior === 'artillery') break;
+          // Track during growth. Once full, the orb and the volley share a locked heading.
+          if (e.def.behavior === 'ranged' && e.stateT > BILE.hold) {
+            const target = this.predict(e, BILE.speed);
+            if (target) e.facing = Math.atan2(target.x - e.pos.x, target.z - e.pos.z);
+          }
           e.stateT -= dt;
           // shocker channels crackle while building
           if (e.def.behavior === 'shocker' && this.g.rng.chance(dt * 22)) {
@@ -124,17 +130,9 @@ export class Behavior {
           }
           if (e.stateT <= 0) {
             if (e.def.behavior === 'ranged') {
-              const tp = this.predict(e, 6.98);
-              if (tp) {
-                // deeper decks: spitters volley a three-glob fan — walk BETWEEN them
-                if (this.g.room >= 5 || this.g.difficulty !== 'normal') {
-                  for (const off of [-0.32, 0, 0.32]) this.g.shots.fireEnemyGlob(e, tp, e.frenzied, off);
-                } else {
-                  this.g.shots.fireEnemyGlob(e, tp, e.frenzied);
-                }
-              }
+              if (!e.frenzied || this.acquireTargetPos(e)) this.g.shots.fireBile(e);
               e.state = 'recover';
-              e.stateT = 0.6;
+              e.stateT = BILE.recovery;
             } else if (e.def.behavior === 'turret') {
               const tp = this.predict(e, 3.3);
               if (tp) this.g.shots.fireMortar(e, tp);
@@ -201,7 +199,9 @@ export class Behavior {
     const target = this.acquireTargetPos(e);
     if (target !== this.g.playerPos || !this.g.rules.lead) return target;
     const flight = target.distanceTo(e.pos) / (speed * this.g.rules.shotSpeed);
-    return target.clone().addScaledVector(this.g.playerVel, Math.min(0.86, flight) * this.g.rules.lead);
+    return leadPoint
+      .copy(target)
+      .addScaledVector(this.g.playerVel, Math.min(0.86, flight) * this.g.rules.lead);
   }
 
   /** where this enemy is trying to hurt something */
@@ -315,7 +315,8 @@ export class Behavior {
       e.animSpeed = 0.7;
       if (e.attackCd <= 0 && dist < range + 2) {
         e.state = 'windup';
-        e.stateT = 0.55;
+        e.stateT = BILE.grow + BILE.hold;
+        e.animSpeed = 0;
         e.attackCd = 1.9; // spitters keep the air busy
       }
       return;
@@ -336,7 +337,13 @@ export class Behavior {
       e.animSpeed = 1;
     } else if (e.attackCd <= 0) {
       e.state = 'windup';
-      e.stateT = e.def.behavior === 'swarm' ? 0.55 : e.def.behavior === 'elite' ? 0.7 : 0.5;
+      // Frenzied spitters close to melee range but still telegraph the full volley.
+      if (e.def.behavior === 'ranged') {
+        e.stateT = BILE.grow + BILE.hold;
+        e.animSpeed = 0;
+      } else {
+        e.stateT = e.def.behavior === 'swarm' ? 0.55 : e.def.behavior === 'elite' ? 0.7 : 0.5;
+      }
       e.attackCd = e.def.behavior === 'swarm' ? 1.1 : 1.6;
       e.lungeDir.copy(dir);
     }

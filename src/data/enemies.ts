@@ -34,6 +34,9 @@ export interface EnemyDef {
   gore: 'meat' | 'machine';
 }
 
+// The last part of the windup is a visible commitment to the firing direction.
+export const BILE = { speed: 3.49, grow: 0.65, hold: 0.35, reach: 0.62, recovery: 0.6 } as const;
+
 export const ENEMIES: Record<string, EnemyDef> = {
   husk: {
     id: 'husk',

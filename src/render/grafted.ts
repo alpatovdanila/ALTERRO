@@ -2,6 +2,7 @@ import { weather } from './patina';
 import * as T from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { EnemyDef } from '../data/enemies';
+import { buildGlob } from './plasma';
 import { contact, halo } from './kit';
 
 export interface AnimRig {
@@ -14,6 +15,7 @@ export interface AnimRig {
   torso?: T.Object3D;
   head?: T.Object3D;
   extra?: T.Object3D;
+  charge?: T.Object3D;
 }
 
 export interface BuiltMesh {
@@ -85,6 +87,11 @@ function assembleEnemy(def: EnemyDef) {
     root.userData.stackR = new T.Vector3(0.71, 3.06, -0.67);
     halo(rig.torso!, def.eyeColor, 0, 1.21, 1.12, 2.4, 0.51);
   }
+  if (def.behavior === 'ranged') {
+    rig.charge = buildGlob();
+    rig.charge.visible = false;
+    root.add(rig.charge);
+  }
   // Save bind transforms once. A detached joint may spend the rest of the
   // room in the physics world, so recycle the rig only after debris clears.
   const neutral = { ...rig };
@@ -122,6 +129,7 @@ function assembleEnemy(def: EnemyDef) {
         b.o.scale.copy(b.scale);
       }
       Object.assign(rig, neutral);
+      if (rig.charge) rig.charge.visible = false;
       pool(def).push(this);
     },
   };
