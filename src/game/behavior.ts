@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Game, Enemy } from './game';
-import { BILE, BOSS_RUSH, RAM, SHOCK, ENEMIES } from '../data/enemies';
+import { BILE, BOSS_RUSH, RAM, SHOCK, ENEMIES, FOREMEN } from '../data/enemies';
 import { HALF_D, HALF_W, constrain, separate } from './arena';
 import { losClear } from './flowfield';
 import { sfx } from '../core/sfx';
@@ -12,6 +12,7 @@ export class Behavior {
   constructor(private g: Game) {}
 
   update(dt: number) {
+    this.g.hazards.trackPlayer(dt);
     separate(this.g.enemies);
     for (const e of [...this.g.enemies]) {
       if (e.hp <= 0) continue;
@@ -48,7 +49,7 @@ export class Behavior {
         if (e.fireLight) {
           e.fireLight.position.set(e.pos.x, 0.8 * e.def.scale, e.pos.z);
           e.fireLight.intensity =
-            8 + Math.sin(this.g.stats2.timeSec * 21 + e.walkPhase) * 3 + this.g.rng.next() * 2;
+            8 + Math.sin(this.g.worldTime * 21 + e.walkPhase) * 3 + this.g.rng.next() * 2;
         }
         if (this.g.rng.chance(dt * 10)) {
           this.g.particles.fire(e.pos.clone().setY(0.45 * e.def.scale), 1, e.def.scale);
@@ -252,7 +253,8 @@ export class Behavior {
     // (no aggro leash — the whole room hunts you from the moment you enter)
 
     if (e.def.behavior === 'artillery') {
-      if (dist <= e.def.range! && e.attackCd <= 0 && !this.g.ultRunner.lockPlayer)
+      const earlyLock = targetPos === this.g.playerPos && this.g.hazards.easyTarget;
+      if (dist <= e.def.range! && (earlyLock || e.attackCd <= 0) && !this.g.ultRunner.lockPlayer)
         this.g.hazards.arm(e, targetPos);
       return;
     }
@@ -358,27 +360,21 @@ export class Behavior {
     }
   }
 
-  /** shocker discharge: instant arc to its target if still in range — outrange it during the channel */
+  /** The channel discharges across the whole marked deck, even on a dodge. */
   private shockerZap(e: Enemy) {
-    const range = SHOCK.radius;
-    const from = e.pos.clone().setY(1.4 * e.def.scale);
+    this.g.stage.shockField(e.pos, SHOCK.radius);
+    sfx.zap();
     const targetPos = this.acquireTargetPos(e);
-    if (!targetPos) return;
-    const dist = e.pos.distanceTo(targetPos);
-    if (dist > range || !losClear(e.pos.x, e.pos.z, targetPos.x, targetPos.z, this.g.solidObstacles, 0.05)) {
-      // discharge into the deck — you dodged it
-      const miss = e.pos
-        .clone()
-        .addScaledVector(new THREE.Vector3().subVectors(targetPos, e.pos).normalize(), 1.5);
-      this.g.stage.zap(from, miss.setY(0.1), 0x9adfff);
-      this.g.particles.electric(miss, 4);
-      sfx.zap();
+    if (
+      !targetPos ||
+      e.pos.distanceTo(targetPos) > SHOCK.radius ||
+      !losClear(e.pos.x, e.pos.z, targetPos.x, targetPos.z, this.g.solidObstacles, 0.05)
+    )
       return;
-    }
+    const from = e.pos.clone().setY(1.4 * e.def.scale);
     this.g.stage.zap(from, targetPos.clone().setY(0.8), 0x9adfff);
     this.g.particles.electric(targetPos.clone().setY(0.8), 8);
     this.g.particles.puff(targetPos.clone().setY(0.9), 2, { size: 0.6, dark: true, life: 1.1 }); // ozone scorch
-    sfx.zap();
     if (e.frenzied && e.targetEnemy) {
       this.g.damageEnemy(e.targetEnemy, e.damage * 2, 'enemy');
     } else if (this.g.tauntPos && targetPos === this.g.tauntPos) {
@@ -432,8 +428,8 @@ export class Behavior {
       sfx.bossRoar();
       this.g.stage.addShake(0.7);
     }
-    // add waves earned at 66% / 33% — but delivered TWO SECONDS later, never
-    // in the same breath as the blow that crossed the threshold
+    // Count two seconds on the attack clock, so a single blast cannot
+    // trigger simultaneous reinforcement waves from both machines.
     if (!b.addsSpawned[0] && e.hp < e.maxHp * 0.66) {
       b.addsSpawned[0] = true;
       b.addsPending++;
@@ -442,7 +438,8 @@ export class Behavior {
       b.addsSpawned[1] = true;
       b.addsPending++;
     }
-    if (b.addsPending > 0) {
+    const leading = (this.g.encounter.bossTurn ?? this.g.boss) === e;
+    if (b.addsPending > 0 && leading) {
       b.addsDelayT += dt;
       if (b.addsDelayT >= 2) {
         b.addsDelayT = 0;
@@ -459,8 +456,18 @@ export class Behavior {
 
     switch (b.attack) {
       case 'idle': {
-        e.pos.addScaledVector(dir, e.def.speed * speedMult * dt);
         b.cooldown -= dt / this.g.rules.cooldown;
+        const stride = e.def.speed * speedMult * dt;
+        if (!leading) {
+          // Circle into a new lane and leave the marked attacker room.
+          // Only the lead machine can deal walking contact damage.
+          const side = e.def === FOREMEN[0] ? -1 : 1;
+          const approach = THREE.MathUtils.clamp((dist - 6) * 0.45, -0.75, 0.85);
+          e.pos.x += (dir.x * approach + dir.z * side * 0.5) * stride;
+          e.pos.z += (dir.z * approach - dir.x * side * 0.5) * stride;
+          break;
+        }
+        e.pos.addScaledVector(dir, stride);
         if (b.cooldown <= 0) {
           if (dist > 4.5) {
             b.attack = 'charge-warn';
@@ -507,6 +514,7 @@ export class Behavior {
           sfx.slamWarn();
           b.attack = 'idle';
           b.cooldown = b.phase2 ? 1.6 : 2.6;
+          this.g.encounter.passBossTurn(e);
         }
         break;
       }
@@ -523,6 +531,7 @@ export class Behavior {
           }
           b.attack = 'idle';
           b.cooldown = b.phase2 ? 1.4 : 2.4;
+          this.g.encounter.passBossTurn(e);
         }
         break;
     }

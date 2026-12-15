@@ -162,8 +162,8 @@ class FxOverlayPass extends Pass {
     this.sceneRef.background = null;
     this.uniforms.world.value = readBuffer.texture;
     this.uniforms.depth.value = readBuffer.depthTexture;
-    this.uniforms.ao.value = this.gtao.gtaoMap;
-    this.uniforms.intensity.value = this.gtao.blendIntensity;
+    this.uniforms.ao.value = this.gtao.enabled ? this.gtao.gtaoMap : null;
+    this.uniforms.intensity.value = this.gtao.enabled ? this.gtao.blendIntensity : 0;
     renderer.setRenderTarget(writeBuffer);
     this.quad.render(renderer);
 
@@ -282,7 +282,16 @@ export class Pipeline {
     this.resize(w, h);
   }
 
-  resize(w: number, h: number, budget = Infinity) {
+  resize(w: number, h: number, budget = Infinity, antialias = true, occlusion = true) {
+    this.gtao.enabled = occlusion;
+    const target = this.composer.readBuffer;
+    const samples = antialias ? 4 : 0;
+    if (target.samples !== samples) {
+      // Changing only MSAA does not resize the target. Release the old
+      // framebuffer too, so Three rebuilds it with the requested layout.
+      target.dispose();
+      target.samples = samples;
+    }
     this.viewport.value.set(w, h);
     const { width, height } = this.renderer.domElement;
     const scale = Math.min(1, Math.sqrt(budget / (width * height)));

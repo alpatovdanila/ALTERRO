@@ -1,13 +1,21 @@
-import type { Game } from './game';
+import type { Enemy, Game } from './game';
 import { losClear } from './flowfield';
 import { firingPosition } from './firing-position';
-import { ENEMIES, type EnemyDef } from '../data/enemies';
+import { ENEMIES, FOREMEN, type EnemyDef } from '../data/enemies';
 import { HALF_W, HALF_D, FINAL_ROOM } from './arena';
 import { sfx } from '../core/sfx';
+
+// Reactor, control deck, armory. The armory already opens with three rams.
+const lateArmor = [
+  [ENEMIES.ram, ENEMIES.ram, ENEMIES.bulwark],
+  [ENEMIES.bulwark, ENEMIES.ram, ENEMIES.bulwark],
+  [null, ENEMIES.ram, ENEMIES.bulwark],
+];
 
 // The opening encounter, overlaps at two survivors, and the longer gap
 // after a total wipe all use the same wave budget and the run's RNG.
 export class Encounter {
+  bossTurn: Enemy | null = null;
   private remaining = 0;
   private quiet = 0;
   private entrance = 0;
@@ -15,15 +23,26 @@ export class Encounter {
   constructor(private g: Game) {}
 
   start(room: number) {
+    this.bossTurn = null;
     this.quiet = 0;
     this.entrance = room === 1 ? 3 : 0;
     this.remaining = room === FINAL_ROOM ? 0 : room <= 2 ? 1 : room <= 9 ? 2 : 3;
     if (room === FINAL_ROOM) {
-      this.g.spawnEnemy(ENEMIES.foreman, 0, -8);
+      this.bossTurn = this.g.spawnEnemy(FOREMEN[0], -4.8, -8.5);
+      this.g.spawnEnemy(FOREMEN[1], 4.8, -8.5);
       for (const x of [-4, 4]) this.g.spawnEnemy(ENEMIES.husk, x, -5);
       sfx.bossRoar();
       this.g.stage.addShake(0.5);
     } else if (!this.entrance) this.spawnWave(false);
+  }
+
+  // Hold the turn from the start of the warning through the last frame
+  // of the attack. Losing the waiting machine must not interrupt a rush.
+  passBossTurn(from: Enemy) {
+    if (this.bossTurn !== from) return;
+    const partner = this.g.enemies.find((e) => e.boss && e !== from);
+    this.bossTurn = partner ?? this.g.boss;
+    if (partner?.boss) partner.boss.cooldown = Math.max(partner.boss.cooldown, 0.65);
   }
 
   get ended() {
@@ -163,7 +182,7 @@ export class Encounter {
         }
       }
     }
-    if (!reinforcement && (n === 5 || n === 10 || (n > 10 && this.g.rng.chance(0.35)))) {
+    if (!reinforcement && (n === 5 || n === 10 || (n === 11 && this.g.rng.chance(0.35)))) {
       picks.push(ENEMIES.bulwark);
       budget -= ENEMIES.bulwark.cost;
     }
@@ -172,6 +191,16 @@ export class Encounter {
       for (let i = 0; i < 3; i++) {
         picks.push(ENEMIES.ram);
         budget -= ENEMIES.ram.cost;
+      }
+    }
+    // Reserve room in the formation for armour. The last reinforcement
+    // must still present a threat after the opening relic burns out.
+    if (n >= 12 && n <= 14) {
+      const wave = 2 - this.remaining; // 0 opening, 1 first reserve, 2 final reserve
+      const heavy = lateArmor[n - 12][wave];
+      if (heavy) {
+        picks.push(heavy);
+        budget -= heavy.cost * 0.5;
       }
     }
     // Put predictable crossfire on opposite flanks. Keep the deck's main

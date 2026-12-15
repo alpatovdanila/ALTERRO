@@ -23,6 +23,8 @@ export interface EnemyDef {
   damage: number;
   radius: number;
   xp: number;
+  /** Total charge from depleting one full health bar with weapon hits. */
+  dread: number;
   /** spawn-budget cost when composing a room */
   cost: number;
   /** ranged only: preferred firing distance */
@@ -55,8 +57,9 @@ export const BOSS_RUSH = { windup: 0.7, speed: 9, duration: 1.6 } as const;
 export const ENEMIES: Record<string, EnemyDef> = {
   husk: {
     id: 'husk',
+    dread: 25,
     gore: 'meat',
-    name: 'Сращенец',
+    name: 'Особь роя',
     behavior: 'melee',
     hp: 26,
     speed: 1.89,
@@ -70,6 +73,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
   },
   crawler: {
     id: 'crawler',
+    dread: 10,
     gore: 'meat',
     name: 'Ползун',
     behavior: 'swarm',
@@ -85,8 +89,9 @@ export const ENEMIES: Record<string, EnemyDef> = {
   },
   spitter: {
     id: 'spitter',
+    dread: 33,
     gore: 'meat',
-    name: 'Желчный плевун',
+    name: 'Кислотный плевун',
     behavior: 'ranged',
     hp: 20,
     speed: 1.58,
@@ -102,6 +107,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
   },
   polyp: {
     id: 'polyp',
+    dread: 50,
     gore: 'meat',
     name: 'Полип-мортира',
     behavior: 'turret',
@@ -118,6 +124,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
   },
   bombardier: {
     id: 'bombardier',
+    dread: 60,
     gore: 'meat',
     name: 'Бомбардир',
     behavior: 'artillery',
@@ -134,8 +141,9 @@ export const ENEMIES: Record<string, EnemyDef> = {
   },
   wretch: {
     id: 'wretch',
+    dread: 46,
     gore: 'meat',
-    name: 'Проводник',
+    name: 'Разрядник',
     behavior: 'shocker',
     hp: 24,
     speed: 1.4,
@@ -150,6 +158,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
   },
   ram: {
     id: 'ram',
+    dread: 78,
     gore: 'machine',
     name: 'Таран',
     behavior: 'charger',
@@ -165,8 +174,9 @@ export const ENEMIES: Record<string, EnemyDef> = {
   },
   bulwark: {
     id: 'bulwark',
+    dread: 115,
     gore: 'meat',
-    name: 'Переборщик',
+    name: 'Броненосец',
     behavior: 'elite',
     hp: 170,
     speed: 1.09,
@@ -180,8 +190,9 @@ export const ENEMIES: Record<string, EnemyDef> = {
   },
   foreman: {
     id: 'foreman',
+    dread: 920,
     gore: 'machine',
-    name: 'ПРОРАБ',
+    name: 'СТРАЖ I',
     behavior: 'boss',
     hp: 1500,
     speed: 1.64,
@@ -194,6 +205,12 @@ export const ENEMIES: Record<string, EnemyDef> = {
     scale: 3.2,
   },
 };
+
+// Both machines share a chassis. Each has its own lens, armour and HUD channel.
+export const FOREMEN = [
+  ENEMIES.foreman,
+  { ...ENEMIES.foreman, name: 'СТРАЖ II', eyeColor: 0x7ddcff },
+] as const;
 
 /** per-room stat scaling. The 1.25 factor = enemies effectively take 20% less
  * damage (buffing HP instead of resisting damage keeps executions working). */

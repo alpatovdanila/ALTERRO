@@ -472,7 +472,24 @@ export class Particles {
     }
   }
 
-  /** drifting embers for mood */
+  /** Blue glints shed by the rising level-up ring. */
+  levelSparks(pos: THREE.Vector3, count: number) {
+    for (let i = 0; i < count; i++) {
+      const p = this.add.spawn('firefly');
+      const phi = this.rand() * Math.PI * 2;
+      const r = 1.18 + this.rand() * 0.16;
+      const x = Math.cos(phi), z = Math.sin(phi);
+      p.pos.set(pos.x + r * x, 0.1 + this.rand() * 0.37, pos.z + r * z);
+      p.vel.set(x * 0.62 - z * 1.4, 2.1 + this.rand() * 3, z * 0.62 + x * 1.4);
+      p.maxLife = p.life = 0.42 + this.rand() * 0.73;
+      p.size0 = 0.045 + this.rand() * 0.055;
+      p.size1 = 0.009;
+      p.c0.setRGB(0.65, 2.7, 4);
+      p.c1.setRGB(0.025, 0.24, 1.9);
+      p.drag = 0.55;
+    }
+  }
+
   ember(pos: THREE.Vector3, n: number) {
     for (let i = 0; i < n; i++) {
       const p = this.add.spawn('firefly');

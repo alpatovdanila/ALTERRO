@@ -1,3 +1,5 @@
+import { FrameLog } from './frame-log';
+import type { Game } from '../game/game';
 import type { Stage } from '../render/scene';
 import type { Input } from '../core/input';
 
@@ -6,6 +8,7 @@ export function diagnostics(stage: Stage, input: Input, invalidate: () => void) 
   const presets = [
     { id: 'balanced', label: 'Баланс' },
     { id: 'performance', label: 'Скорость' },
+    { id: 'light', label: 'Лёгкий' },
     { id: 'native', label: 'Без лимита' },
   ];
   let preset = 0;
@@ -18,7 +21,17 @@ export function diagnostics(stage: Stage, input: Input, invalidate: () => void) 
   } catch {
     /* session only */
   }
-  stage.setPreset(presets[preset].id);
+  const aa = presets.map(({ id }) => {
+    try {
+      const value = localStorage.getItem('alterro-v3-aa-' + id);
+      if (value === 'on' || value === 'off') return value === 'on';
+    } catch {
+      /* session only */
+    }
+    return id !== 'light';
+  });
+  const apply = () => stage.setPreset(presets[preset].id, aa[preset]);
+  apply();
   const perfEl = document.getElementById('perf')!;
   const glCtx = stage.renderer.getContext() as WebGL2RenderingContext;
   const timerExt = glCtx.getExtension('EXT_disjoint_timer_query_webgl2') as {
@@ -37,6 +50,7 @@ export function diagnostics(stage: Stage, input: Input, invalidate: () => void) 
   let cpu = 0;
   let peakCpu = 0;
   let enabled = false;
+  const log = new FrameLog();
 
   // One reusable, asynchronous query. Never wait for the GPU or accumulate
   // pending timers if the driver is behind.
@@ -55,7 +69,7 @@ export function diagnostics(stage: Stage, input: Input, invalidate: () => void) 
   }
   document.addEventListener('visibilitychange', reset);
 
-  function measure(start: number, ticks: number, draw: () => void) {
+  function measure(start: number, ticks: number, draw: () => void, game: Game | null) {
     if (!enabled) return draw();
     if (timerExt && start >= nextQuery) {
       query ??= glCtx.createQuery();
@@ -76,12 +90,13 @@ export function diagnostics(stage: Stage, input: Input, invalidate: () => void) 
     const dt = start - previous;
     const first = !previous;
     previous = start;
+    const cpuMs = performance.now() - start;
+    if (game) log.record(game, start, first ? 0 : dt, cpuMs, gpuMs, ticks);
     if (first || dt <= 0) return;
     intervals[cursor++ % intervals.length] = dt;
     elapsed += dt;
     frames++;
     simTicks += ticks;
-    const cpuMs = performance.now() - start;
     cpu += cpuMs;
     peakCpu = Math.max(cpuMs, peakCpu);
     if (elapsed < 500) return;
@@ -99,7 +114,7 @@ export function diagnostics(stage: Stage, input: Input, invalidate: () => void) 
     const p99 = sorted[Math.ceil(count * 0.99) - 1];
     const canvas = stage.renderer.domElement;
     const avgCpu = cpu / frames;
-    const { width, height } = stage.worldSize;
+    const { width, height, samples } = stage.worldSize;
     const size =
       width === canvas.width && height === canvas.height ? '' : ' → ' + canvas.width + ' × ' + canvas.height;
     perfEl.textContent =
@@ -107,7 +122,8 @@ export function diagnostics(stage: Stage, input: Input, invalidate: () => void) 
       `CPU  ${avgCpu.toFixed(1)} ms    GPU  ${gpuMs == null ? '—' : gpuMs.toFixed(1) + ' ms'}\n` +
       `P99  ${p99.toFixed(1)} ms    MAX  ${sorted[count - 1].toFixed(1)} ms\n` +
       `>33 ms  ${stalls} / 2 s    CPU MAX  ${peakCpu.toFixed(1)} ms\n` +
-      `${width} × ${height}${size}    F3` +
+      `${width} × ${height}${size}   ${samples ? samples + '× AA' : 'AA выкл'}\n` +
+      `⇧ F3 · Лог  ${log.lastStall}` +
       (input.padId ? '\nPAD  ' + input.padId.slice(0, 24) : '');
     elapsed = frames = simTicks = peakCpu = cpu = 0;
   }
@@ -181,7 +197,8 @@ export function diagnostics(stage: Stage, input: Input, invalidate: () => void) 
     cycleGraphics() {
       preset = (preset + 1) % presets.length;
       const name = presets[preset].id;
-      stage.setPreset(name);
+      apply();
+      log.clear();
       try {
         localStorage.setItem('alterro-v3-graphics', name);
       } catch {
@@ -190,8 +207,26 @@ export function diagnostics(stage: Stage, input: Input, invalidate: () => void) 
       reset();
       invalidate();
     },
+    get antialias() {
+      return aa[preset];
+    },
+    toggleAA() {
+      aa[preset] = !aa[preset];
+      try {
+        localStorage.setItem('alterro-v3-aa-' + presets[preset].id, aa[preset] ? 'on' : 'off');
+      } catch {
+        /* session only */
+      }
+      apply();
+      log.clear();
+      reset();
+      invalidate();
+    },
     get enabled() {
       return enabled;
+    },
+    saveLog() {
+      log.save(stage, presets[preset].id);
     },
     toggle(code: string) {
       if (code === 'F4') {
@@ -199,6 +234,7 @@ export function diagnostics(stage: Stage, input: Input, invalidate: () => void) 
         return;
       }
       enabled = !enabled;
+      if (enabled) log.clear();
       reset();
       document.getElementById('perf-btn')?.setAttribute('aria-pressed', String(enabled));
       perfEl.textContent = 'FPS  —    F3';

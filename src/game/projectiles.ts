@@ -42,6 +42,7 @@ function makeShot(kind: Kind): Shot {
     targetEnemies: false,
     hit: new Set(),
     life: 0,
+    critical: false,
     pierceLeft: 0,
     ricochetLeft: 0,
     burnDps: 0,
@@ -67,6 +68,9 @@ export function prepareShots() {
 
 export class Projectiles {
   private projectiles: Shot[] = [];
+  get count() {
+    return this.projectiles.length;
+  }
   constructor(private g: Game) {}
 
   private spawn(
@@ -113,6 +117,9 @@ export class Projectiles {
     const n = this.g.stats.multishot;
     // Keep even volleys close to the aim line. Extra splits fill the same
     // cone so the outer pair can still hit a crawler six metres away.
+    // Each barrel gains 40% total damage on the first split, 16% more on
+    // the second. Further debug pellets only divide the same damage budget.
+    const perBolt = this.g.stats.damage * (n === 1 ? 1 : n === 2 ? 0.7 : 1.56 / n);
     const spread = Math.min(0.048, 0.096 / Math.max(1, n - 1));
     for (let i = 0; i < n; i++) {
       const off = (i - (n - 1) / 2) * spread;
@@ -127,9 +134,10 @@ export class Projectiles {
         const boltColor = overload ? 0x4aa0ff : crit ? 0xff6a3c : 0xffdf8a;
         const ox = this.g.playerPos.x + right.x * lat;
         const oz = this.g.playerPos.z + right.z * lat;
-        const damage = this.g.stats.damage * (crit ? 2 : 1) * (overload ? this.g.ultPotency : 1);
+        const damage = perBolt * (crit ? 2 : 1) * (overload ? OVERCHARGE.damageScale : 1);
         const p = this.spawn(boltColor, ox, oz, d, speed, damage, 2.2);
         p.mesh.rotation.y = Math.atan2(d.x, d.z);
+        p.critical = crit;
         p.pierceObstacles = overload;
         p.pierceLeft = this.g.stats.pierce;
         p.ricochetLeft = this.g.stats.ricochet;
@@ -207,9 +215,17 @@ export class Projectiles {
   private impact(p: Projectile, e: Enemy) {
     p.hit.add(e);
     const impactDir = p.vel.clone().setY(0).normalize();
-    const isCrit = p.fromPlayer && p.damage > this.g.stats.damage;
+    const isCrit = p.critical;
+    const stats = this.g.stats;
+    const bonus = !p.fromPlayer
+      ? 0
+      : e.hp > 0.7 * e.maxHp
+        ? stats.openingBonus
+        : e.hp < 0.3 * e.maxHp
+          ? stats.finisherBonus
+          : 0;
     if (isCrit) this.g.stage.addShake(0.08); // big hits rumble
-    this.g.damageEnemy(e, p.damage, p.fromPlayer ? 'player' : 'enemy', {
+    this.g.damageEnemy(e, p.damage * (1 + bonus), p.fromPlayer ? 'player' : 'enemy', {
       dir: impactDir,
       kbForce: isCrit ? 5.2 : 3.2, // crits shove HARD
     });
@@ -292,12 +308,14 @@ export class Projectiles {
       this.impact(p, enemy);
       if (p.pierceLeft > 0) {
         p.pierceLeft--;
+        p.damage *= 0.7;
         return true;
       }
       if (p.ricochetLeft > 0) {
         const next = g.nearestEnemy(p.pos, p.hit);
         if (next && p.pos.distanceToSquared(next.pos) < 81) {
           p.ricochetLeft--;
+          p.damage *= 0.6;
           const speed = p.vel.length();
           p.vel.subVectors(next.pos, p.pos).setY(0).setLength(speed);
           p.mesh.rotation.y = Math.atan2(p.vel.x, p.vel.z);

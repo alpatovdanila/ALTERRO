@@ -1,5 +1,6 @@
 import { Bolts } from './bolts';
 import { fitConveyors } from './conveyors';
+import { Ascension } from './ascension';
 import { Detonations } from './detonations';
 import { setAperture } from './skylight';
 import { assignPool, rigFor, supply } from './lighting';
@@ -81,6 +82,7 @@ export class Stage {
   camera: THREE.PerspectiveCamera;
   private pipeline: Pipeline;
   private preset = 'balanced';
+  private antialias = true;
   private readyColor = new THREE.Color();
 
   get worldSize() {
@@ -94,13 +96,26 @@ export class Stage {
     return this.preset === 'native' ? 0 : 1000 / 90 - 0.45;
   }
 
-  setPreset(name: string) {
+  setPreset(name: string, antialias = this.antialias) {
+    const light = name === 'light';
     this.preset = name;
-    this.pipeline.resize(
-      Math.max(innerWidth, 1),
-      Math.max(innerHeight, 1),
-      name === 'performance' ? 2560 * 1440 : Infinity,
-    );
+    this.antialias = antialias;
+    const w = Math.max(innerWidth, 1);
+    const h = Math.max(innerHeight, 1);
+    // On high-DPI laptops even a reduced world can leave an expensive
+    // native-size HDR output pass. Keep the HUD at CSS resolution in all modes.
+    const ratio = Math.min(devicePixelRatio, 2, light ? Math.sqrt((1920 * 1080) / (w * h)) : Infinity);
+    const canvas = this.renderer.domElement;
+    if (canvas.width !== Math.floor(w * ratio) || canvas.height !== Math.floor(h * ratio) ||
+        this.renderer.getPixelRatio() !== ratio) this.renderer.setDrawingBufferSize(w, h, ratio);
+    const shadow = this.key.shadow;
+    const size = light ? 1024 : 2048;
+    if (shadow.mapSize.x !== size) {
+      shadow.mapSize.set(size, size);
+      shadow.map?.setSize(size, size);
+      shadow.needsUpdate = true;
+    }
+    this.pipeline.resize(w, h, name === 'performance' ? 2560 * 1440 : Infinity, antialias, !light);
   }
 
   setReadyColor(cssColor: string) {
@@ -112,6 +127,7 @@ export class Stage {
   }
   private effects: Effects;
   private blasts: Detonations;
+  private ascension: Ascension;
   private bolts: Bolts;
   private elapsed = 0;
   private effectClock = { value: 0 };
@@ -338,6 +354,7 @@ export class Stage {
     this.initFog();
 
     this.pipeline = new Pipeline(this.renderer, this.scene, this.camera, this.effects.backdrop);
+    this.ascension = new Ascension(this.scene, this.effectClock);
     this.tagLightsForFx();
 
     window.addEventListener('resize', () => {
@@ -345,9 +362,6 @@ export class Stage {
       const h = Math.max(window.innerHeight, 1);
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
-      const ratio = Math.min(window.devicePixelRatio, 2);
-      if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio);
-      this.renderer.setSize(w, h);
       this.setPreset(this.preset);
     });
   }
@@ -1120,7 +1134,22 @@ export class Stage {
     flash.userData.flare = true;
   }
 
+  shockField(at: THREE.Vector3, radius: number) {
+    this.effects.storm(at, radius);
+    this.ring(at, radius, 0x479cff, 0.23);
+    const flash = this.lendLight(0x509cff, 76, radius * 1.36);
+    if (!flash) return;
+    flash.position.copy(at).setY(1.7);
+    flash.userData.life = 0.46;
+    flash.userData.flare = true;
+  }
+
+  levelRing(at: THREE.Vector3) {
+    this.ascension.rise(at, this.elapsed, this.lendLight(0x3695ff, 0, 7.5));
+  }
+
   resetEffects() {
+    this.ascension.clear();
     this.blasts.clear();
     this.effects.clear();
     this.trauma = this.camLift = this.camLiftTarget = this.muzzleT = this.muzzle.intensity = 0;
@@ -1145,6 +1174,7 @@ export class Stage {
     instrumentClock.value += dt;
     this.effects.update(dt);
     this.blasts.update(now);
+    this.ascension.update(now);
     for (const l of this.lightPool) {
       if (l.userData.flare) l.intensity *= Math.exp(-dt * 11);
       if (l.userData.life > 0 && (l.userData.life -= dt) <= 0) this.releaseLight(l);

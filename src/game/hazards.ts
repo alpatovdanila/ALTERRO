@@ -5,6 +5,17 @@ import { sfx } from '../core/sfx';
 
 export class Hazards {
   private ambientSparkT = 20;
+  private stillTime = 0;
+
+  // Standing still gives the bombardier an early lock. A moving target
+  // is still vulnerable to the normal, predictive shot on cooldown.
+  trackPlayer(dt: number) {
+    this.stillTime = this.g.moving || this.g.ultRunner.lockPlayer ? 0 : this.stillTime + dt;
+  }
+
+  get easyTarget() {
+    return this.stillTime >= 0.5 - 1e-8;
+  }
   private faults = new Rng(0xa7c);
   private spray = new THREE.Vector3();
   private contact = new THREE.Vector3();
@@ -13,6 +24,7 @@ export class Hazards {
   readonly strikes: { source: Enemy; pos: THREE.Vector3; readonly time: number; friendly: boolean }[] = [];
 
   reset() {
+    this.stillTime = 0;
     this.strikes.length = 0;
   }
 
@@ -20,7 +32,7 @@ export class Hazards {
     const { rules } = this.g;
     if (!rules.interval || this.strikes.length) return;
     const pos = target.clone();
-    if (target === this.g.playerPos) pos.addScaledVector(this.g.playerVel, rules.lead * 0.53);
+    if (target === this.g.playerPos && !this.easyTarget) pos.addScaledVector(this.g.playerVel, rules.lead * 0.53);
     pos.x = THREE.MathUtils.clamp(pos.x, -11.4, 11.4);
     pos.z = THREE.MathUtils.clamp(pos.z, -14.4, 14.4);
     source.state = 'windup';

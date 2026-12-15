@@ -1,7 +1,7 @@
 import { weather } from './patina';
 import * as T from 'three';
 import { loadModel } from './models';
-import type { EnemyDef } from '../data/enemies';
+import { FOREMEN, type EnemyDef } from '../data/enemies';
 import { buildGlob } from './plasma';
 import { contact, halo } from './kit';
 
@@ -81,6 +81,7 @@ function assembleEnemy(def: EnemyDef) {
   if (def.behavior === 'artillery') halo(rig.head!, def.eyeColor, 0, 0.69, 0, 1.46, 0.63);
   else if (rig.head) halo(rig.head, def.eyeColor, 0, 0.074, 0.34, 0.59, 0.31);
   if (def.behavior === 'boss') {
+    paint.color.setHex(def === FOREMEN[1] ? 0x94c9ff : 0xffc97d);
     root.userData.stackL = new T.Vector3(-0.71, 3.06, -0.67);
     root.userData.stackR = new T.Vector3(0.71, 3.06, -0.67);
     halo(rig.torso!, def.eyeColor, 0, 1.21, 1.12, 2.4, 0.51);
@@ -133,10 +134,11 @@ function assembleEnemy(def: EnemyDef) {
   };
 }
 
-const rigs = new Map<string, ReturnType<typeof assembleEnemy>[]>();
+// The same model id can have different armour and shared halo materials.
+const rigs = new Map<EnemyDef, ReturnType<typeof assembleEnemy>[]>();
 function pool(def: EnemyDef): ReturnType<typeof assembleEnemy>[] {
-  let available = rigs.get(def.id);
-  if (!available) rigs.set(def.id, (available = []));
+  let available = rigs.get(def);
+  if (!available) rigs.set(def, (available = []));
   return available;
 }
 

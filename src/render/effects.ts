@@ -254,6 +254,30 @@ export class Effects {
     });
   }
 
+  private fields: Discharge[] = [];
+  storm(pos: T.Vector3, radius: number) {
+    const field = this.fields.pop() ?? new Discharge(true);
+    const center = pos.clone();
+    this.scene.add(field.mesh);
+    let pulse = -1;
+    const advance = (t: number) => {
+      const phase = t * 6;
+      if (Math.floor(phase) !== pulse) {
+        pulse = Math.floor(phase);
+        field.field(center, radius, this.rng);
+      }
+      field.fade(1 - (1 - t) * (1 - 0.48 * (phase - pulse)));
+    };
+    advance(0);
+    this.live.push({
+      object: field.mesh,
+      duration: 0.48,
+      age: 0,
+      advance,
+      release: () => this.fields.push(field),
+    });
+  }
+
   private arcs: Discharge[] = [];
   arc(from: T.Vector3, to: T.Vector3, color: number) {
     const bolt = this.arcs.pop() ?? new Discharge();

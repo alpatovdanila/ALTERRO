@@ -9,7 +9,7 @@ import { sfx } from './core/sfx';
 import { rollCards } from './data/cards';
 import type { TraitId } from './data/traits';
 import { ULTIMATES, type UltimateDef } from './data/ultimates';
-import { Game } from './game/game';
+import { FINAL_ROOM, Game } from './game/game';
 import { Gore } from './game/gore';
 import { Stage } from './render/scene';
 import { Particles, particlesReady } from './render/particles';
@@ -94,17 +94,20 @@ function begin(
     ult,
     trait,
     {
-      onCeremony: () => hud.announce('НОВЫЙ УРОВЕНЬ'),
+      onCeremony: () => hud.announce('НОВЫЙ УРОВЕНЬ', undefined, true),
       onNotify: (title, sub) => hud.announce(title, sub),
       onLevelUp() {
         if (run !== g || g.over) return;
+        const cards = rollCards(3, g.cardCtx, () => g.cardRng.next());
+        if (!cards.length) return;
         enter('upgrade');
         showWheel(
-          rollCards(3, g.cardCtx, () => g.cardRng.next()),
+          cards,
           (card) => {
             card.apply(g.cardCtx);
             enter('active');
           },
+          g.cardRanks,
         );
       },
       onRoomExit() {
@@ -119,7 +122,7 @@ function begin(
         sfx.loseJingle();
         showDeath(
           g.stats2,
-          !g.resurrectUsed,
+          g.revivesLeft,
           () => {
             g.resurrect();
             sfx.setMusicMode('normal');
@@ -239,7 +242,10 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('keydown', (e) => {
   if (e.code === 'F3' || e.code === 'F4') {
     e.preventDefault();
-    if (!e.repeat) monitor.toggle(e.code);
+    if (!e.repeat) {
+      if (e.code === 'F3' && e.shiftKey && monitor.enabled) monitor.saveLog();
+      else monitor.toggle(e.code);
+    }
   } else if (e.code === 'Escape' && !e.repeat) togglePause();
   else if (!screen.inert && screen.childElementCount && e.code.startsWith('Arrow')) {
     e.preventDefault();
@@ -269,13 +275,15 @@ function tick(interpolate: boolean) {
   }
   if (mode !== 'active' || !run) return;
   if (interpolate) motion.capture(stage.scene, stage.camera);
+  worldStep = STEP * run.ultRunner.timeScale;
   run.update(STEP);
-  stage.update(STEP, run.playerPos.x, run.playerPos.z);
+  stage.update(worldStep, run.playerPos.x, run.playerPos.z);
   particles.setCamera(stage.camera);
-  particles.update(STEP);
-  gore.update(STEP);
+  particles.update(worldStep);
+  gore.update(worldStep);
 }
 
+let worldStep = STEP;
 let drawDelay = 0;
 function render() {
   const g = mode === 'active' ? run : null;
@@ -292,15 +300,15 @@ const loop = new Loop(
     if (run && mode === 'active' && !run.over && (steps || needsDraw)) hud.update(run);
     needsDraw = false;
     // Sample the continuous shader fields at the same instant as the camera.
-    drawDelay = mode === 'active' ? (1 - alpha) * STEP : 0;
+    drawDelay = mode === 'active' ? (1 - alpha) * worldStep : 0;
     if (mode === 'active' && alpha < 1) {
       motion.blend(alpha);
       try {
-        monitor.render(start, steps, render);
+        monitor.render(start, steps, render, run);
       } finally {
         motion.restore();
       }
-    } else monitor.render(start, steps, render);
+    } else monitor.render(start, steps, render, mode === 'active' ? run : null);
   },
   () => stage.frameInterval,
 );
@@ -340,9 +348,15 @@ function devTools() {
 
 async function boot() {
   const label = document.getElementById('loader-text')!;
+  const count = document.getElementById('loader-count')!;
+  const fill = document.getElementById('loader-fill')!;
+  const progress = (name: string, done: number, total: number) => {
+    label.textContent = name;
+    count.textContent = String(done).padStart(2, '0') + ' / ' + String(total).padStart(2, '0');
+    fill.style.transform = 'scaleX(' + done / total + ')';
+  };
   try {
-    label.textContent = 'ЗАГРУЗКА МОДЕЛЕЙ И ТЕКСТУР…';
-    await Promise.all([
+    const resources = [
       texturesReady,
       graftedReady,
       particlesReady,
@@ -350,17 +364,26 @@ async function boot() {
       salvageReady,
       sfx.preload(),
       document.fonts.load('600 18px Oswald', 'АЛЬТЕРРО 123'),
-      document.fonts.load('400 14px "Roboto Condensed"', 'Зал 01'),
-    ]);
+      document.fonts.load('400 14px "Roboto Condensed"', 'Сектор 01'),
+    ];
+    let ready = 0;
+    const total = resources.length + 1 + FINAL_ROOM;
+    progress('Загрузка ресурсов', ready, total);
+    await Promise.all(
+      resources.map(async (resource) => {
+        await resource;
+        progress('Загрузка ресурсов', ++ready, total);
+      }),
+    );
     finishModelLoading();
-    label.textContent = 'КОМПИЛЯЦИЯ ШЕЙДЕРОВ…';
+    progress('Компиляция шейдеров', ++ready, total);
     await warmup(stage, gore, particles, input, hud, (step) => {
-      label.textContent = 'ПОДГОТОВКА ЗАЛОВ · ' + step + ' / 15';
+      progress('Подготовка секторов', ready + step, total);
     });
     showMenu();
     if (import.meta.env.DEV) devTools();
     loop.advance(1);
-    document.getElementById('loader')!.classList.add('hidden');
+    document.getElementById('loader')!.remove();
     loop.start();
   } catch (e) {
     console.error(e);

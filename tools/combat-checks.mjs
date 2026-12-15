@@ -2,7 +2,7 @@
 export async function checkCombat() {
   const a = window.__alterro;
   const { ENEMIES: E, SHOCK } = await import('/src/data/enemies.ts');
-  const { CARDS } = await import('/src/data/cards.ts');
+  const { CARDS, rollCards } = await import('/src/data/cards.ts');
   const result = {};
   const expect = (ok, message) => {
     if (!ok) throw Error(message);
@@ -30,6 +30,156 @@ export async function checkCombat() {
   }
   const key = (code, down) => window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code }));
   const round = (x) => +x.toFixed(3);
+  reset('nightmare');
+  const pick = (id) => CARDS.find((c) => c.id === id);
+  const grant = (id) => pick(id).apply(g.cardCtx);
+  for (const id of ['burn', 'pierce', 'leech', 'rebirth']) {
+    grant(id);
+    const values = JSON.stringify(g.stats);
+    grant(id);
+    expect(
+      !pick(id).available(g.cardCtx) && JSON.stringify(g.stats) === values && g.cardRanks[id] === 1,
+      'Duplicate install ' + id,
+    );
+  }
+  grant('split');
+  grant('split');
+  grant('split');
+  expect(g.stats.multishot === 3 && !pick('split').available(g.cardCtx), 'Split cap');
+  expect(g.revivesLeft === 2, 'Extra revive');
+  g.loadRoom(3);
+  grant('crit');
+  g.over = true;
+  g.resurrect();
+  g.restartRoom();
+  expect(!g.stats.critChance && !g.cardRanks.crit && g.revivesLeft === 1, 'Revive and ranks on retry');
+  g.over = true;
+  g.resurrect();
+  g.restartRoom();
+  expect(!g.revivesLeft && !pick('rebirth').available(g.cardCtx), 'Spent revive restored');
+  reset();
+  const total = CARDS.reduce((n, c) => n + c.cap, 0);
+  for (let i = 0; i < total; i++) {
+    const draft = rollCards(3, g.cardCtx, () => g.cardRng.next());
+    const remaining = CARDS.filter((c) => c.available(g.cardCtx));
+    expect(new Set(draft).size === Math.min(3, remaining.length), 'Not enough choices');
+    expect(
+      new Set(draft).size === draft.length && draft.every((c) => c.available(g.cardCtx)),
+      'Unavailable card',
+    );
+    expect(
+      new Set(draft.map((c) => c.group)).size === new Set(remaining.map((c) => c.group)).size,
+      'Single role draft',
+    );
+    draft[0].apply(g.cardCtx);
+  }
+  expect(!rollCards(3, g.cardCtx, () => 0).length, 'Draft past caps');
+  result.upgradeRanks = total;
+
+  // Equal fractions of the same target must pay the same at every deck
+  // depth, including lethal overkill. Elites pay more than light enemies.
+  for (const room of [1, 14]) {
+    reset();
+    g.room = room;
+    const little = spawn('crawler', 1, 0),
+      big = spawn('bulwark', -1, 0);
+    g.damageEnemy(little, little.maxHp / 2, 'player');
+    expect(g.ultCharge === little.def.dread / 2, 'Fractional charge');
+    g.damageEnemy(little, 9999, 'player');
+    expect(g.ultCharge === little.def.dread, 'Overkill minted charge');
+    g.damageEnemy(big, big.maxHp / 2, 'player');
+    expect(
+      g.ultCharge === little.def.dread + big.def.dread / 2 && big.def.dread > little.def.dread,
+      'Threat reward',
+    );
+  }
+  reset();
+  grant('whetted');
+  grant('whetted');
+  g.ultCharge = g.ultChargeNeed;
+  a.input.ultimatePressed = true;
+  a.step(30);
+  expect(g.overloadT > 0 && !g.ultCharge, 'No Overcharge');
+  g.addDread(9999);
+  expect(!g.ultCharge, 'Active module self-charged');
+  a.step(Math.ceil(g.overloadT * 60 - 1e-6));
+  expect(!g.ultActive, 'Overcharge still active');
+  g.addDread(9999);
+  a.step(600);
+  expect(!g.ultReady && g.chargeFraction > 0.98, 'No recharge limit');
+  a.step(6);
+  expect(g.ultReady, 'Banked charge not released');
+  result.charge = true;
+  reset('nightmare');
+  grant('guard');
+  grant('guard');
+  grant('adrenal');
+  g.damagePlayer(50);
+  expect(g.playerHp === 70, 'First guard');
+  g.hurtCdT = 0;
+  g.damagePlayer(50);
+  expect(g.playerHp === 52, 'Second guard + emergency heal');
+  g.hurtCdT = 0;
+  g.damagePlayer(11);
+  expect(g.playerHp === 41, 'Spent defenses reapplied');
+  g.loadRoom(3);
+  g.hurtCdT = 0;
+  g.damagePlayer(10);
+  expect(g.playerHp === 47, 'New room did not reset defenses');
+
+  reset('hard');
+  const artillery = spawn('bombardier', 0, 0);
+  artillery.attackCd = 9;
+  a.step(29);
+  expect(!g.hazards.strikes.length, 'Premature stationary lock');
+  a.step(1);
+  expect(g.hazards.strikes[0]?.source === artillery, 'Bombardier did not punish half-second stop');
+  a.step(145);
+  expect(g.hazards.strikes.length && g.playerHp < 100, 'Bombardier did not repeat');
+
+  // Film time advances normally. World time, cooldowns and actors slow together.
+  reset();
+  const dummy = spawn('husk', 0, 0);
+  dummy.state = 'stun';
+  dummy.stateT = 99;
+  g.ultRunner.start('deadhand');
+  a.step(44);
+  const s = g.ultRunner;
+  expect(s.a.phase === 'lock' && a.sfx.strikeLocked && s.a.marks.length === 1, 'No orbital lock');
+  const t = dummy.stateT;
+  a.step(61);
+  expect(s.timeScale < 0.15 && t - dummy.stateT < 0.3 && !s.a.fired, 'World not slowed');
+  const hold = s.a.t;
+  key('Escape', true);
+  key('Escape', false);
+  a.step(60);
+  expect(s.a.t === hold, 'Paused lock expired');
+  key('Escape', true);
+  key('Escape', false);
+  a.step(53);
+  expect(!s.a.fired && s.a.phase === 'lock', 'Early strike');
+  a.step(7);
+  expect(s.timeScale === 1 && !a.sfx.strikeLocked && s.a.fired === 1, 'Missile or audio failed to return');
+  a.step(16);
+  expect(!s.active && dummy.hp <= 0, 'Missing impact');
+  for (const reason of ['death', 'restart']) {
+    reset();
+    spawn('husk', 0, 0);
+    g.ultRunner.start('deadhand');
+    a.step(70);
+    expect(a.sfx.strikeLocked, 'No strike duck');
+    if (reason === 'death') g.finish('death');
+    else g.restartRoom();
+    expect(
+      !a.sfx.strikeLocked && g.ultRunner.timeScale === 1 && !document.querySelector('.strike-mark'),
+      'Orphaned strike ' + reason,
+    );
+  }
+  reset();
+  g.ultRunner.start('deadhand');
+  a.step(44);
+  expect(!g.ultActive && !a.sfx.strikeLocked, 'Empty room lock');
+  result.orbitalLock = true;
   reset();
   // Single globs retain the original timing, speed and aim at release.
   const single = spawn('spitter', 0, -1);
@@ -63,6 +213,13 @@ export async function checkCombat() {
     expect(d > SHOCK.radius + 0.55 && e.stateT >= 1, 'Electrical escape margin ' + d + ' / ' + e.stateT);
     a.step(66);
     expect(g.playerHp === 100 && e.state === 'recover', 'Hit outside ring');
+    const field = a.stage.effects.live.find((f) => f.duration === 0.48);
+    expect(field?.object.geometry.drawRange.count > 600, 'Missed discharge on dodge');
+    const revision = field.object.geometry.attributes.position.version;
+    a.step(6);
+    expect(field.object.geometry.attributes.position.version > revision, 'Stationary lightning');
+    a.step(26);
+    expect(!field.object.parent, 'Lightning not recycled');
   }
   reset();
   const caster = spawn('wretch', 0, 6);
@@ -95,6 +252,39 @@ export async function checkCombat() {
       'Charge reach ' + id + ' ' + travel,
     );
   }
+  reset();
+  g.loadRoom(15, false);
+  g.invulnT = 100;
+  const pair = g.enemies.filter((e) => e.boss);
+  const turns = [];
+  let previous;
+  for (let t = 0; t < 900; t++) {
+    g.ai.update(1 / 60);
+    const attacking = pair.filter((e) => e.boss.attack !== 'idle');
+    expect(attacking.length <= 1, 'Overlapping boss attacks');
+    const lead = attacking[0];
+    if (lead && lead !== previous) {
+      expect(lead === pair[turns.length % 2], 'Foreman attacked out of turn');
+      turns.push(lead.boss.attack);
+    }
+    previous = lead;
+  }
+  expect(turns.length >= 4, 'Boss queue stalled');
+  result.turns = turns;
+  const waiting = pair.find((e) => e !== g.encounter.bossTurn);
+  g.damageEnemy(waiting, waiting.hp, 'ult');
+  expect(!g.over && g.encounter.bossTurn === g.boss, 'Lost turn on partner death');
+  g.restartRoom();
+  g.invulnT = 60;
+  a.step(60);
+  const retry = g.enemies.filter((e) => e.boss);
+  expect(retry.length === 2 && g.encounter.bossTurn === retry[0], 'Boss retry');
+  g.ultRunner.start('quiet-word');
+  for (let i = 0; i < 180; i++) g.ultRunner.update(1 / 60);
+  expect(
+    retry.every((e) => e.state === 'stun' && Math.abs(e.hp / e.maxHp - 0.7) < 0.001),
+    'Wave hit count',
+  );
   reset();
   const ram = spawn('ram', 0, -5);
   g.fireCd = 0;
@@ -148,7 +338,14 @@ export async function checkCombat() {
         expect(shots.projectiles.length === expected, 'Volley count');
         for (let i = 0; i < 44; i++) shots.update(1 / 60);
         expect(
-          Math.abs(before - e.hp - expected * g.stats.damage) < 1e-5,
+          Math.abs(
+            before -
+              e.hp -
+              expected *
+                g.stats.damage *
+                (count === 1 ? 1 : count === 2 ? 0.7 : 1.56 / count) *
+                (charged ? 0.4 : 1),
+          ) < 1e-5,
           'Split missed the centre ' + [trait, count, charged],
         );
         result.volleyHits += expected;
@@ -180,7 +377,7 @@ export async function checkCombat() {
   expect(
     shots.projectiles.every(
       (p) =>
-        p.damage === g.stats.damage * 2 &&
+        Math.abs(p.damage - g.stats.damage * 2 * 0.7 * 0.4) < 1e-5 &&
         p.ricochetLeft === 1 &&
         p.pierceLeft === 1 &&
         p.burnDps === 6 &&
@@ -188,7 +385,7 @@ export async function checkCombat() {
     ),
     'Missing bolt upgrades',
   );
-  expect(Math.abs(g.fireCd - 1 / 16) < 0.00001, 'Rate upgrade ' + g.fireCd);
+  expect(Math.abs(g.fireCd - 60 / (800 * 1.15)) < 0.00001, 'Rate upgrade ' + g.fireCd);
   g.fireCd = 90;
   a.step(30);
   result.upgrades = enemies.map((e) => round(e.maxHp - e.hp));

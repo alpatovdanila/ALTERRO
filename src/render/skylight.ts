@@ -78,13 +78,29 @@ export function setAperture(room: number, x = 0, z = 0) {
 }
 
 const getKey = 'getDirectionalLightInfo( directionalLight, directLight );';
-const lights = T.ShaderChunk.lights_fragment_begin.replace(
-  getKey,
-  getKey +
-    `
+// Keep Three's fixed light count and shader cache. An idle emitter or a
+// fragment outside its radius contributes exactly zero. Reject these before
+// normalizing, computing falloff and evaluating the physical material.
+const lights = T.ShaderChunk.lights_fragment_begin
+  .replace(
+    /getPointLightInfo\( pointLight,[\s\S]*?RE_Direct\([^;]+;/,
+    (evaluate) => `
+    {
+      vec3 toLamp = pointLight.position - geometryPosition;
+      if (pointLight.color != vec3(0.) && (pointLight.distance <= 0. ||
+           dot(toLamp,toLamp) < pointLight.distance * pointLight.distance)) {
+        ${evaluate}
+      }
+    }
+  `,
+  )
+  .replace(
+    getKey,
+    getKey +
+      `
   directLight.color*=texture2D(skylight,lightCoord).r;
 `,
-);
+  );
 
 export function projectSkylight(s: T.WebGLProgramParametersWithUniforms) {
   s.uniforms.skylight = { value: mask };

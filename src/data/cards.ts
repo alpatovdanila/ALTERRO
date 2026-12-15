@@ -1,199 +1,247 @@
-// The Rite Wheel card pool (DESIGN.md §3.3, §5.4).
-// Cards mutate a CardContext — the slice of run state upgrades may touch.
-
+// Per-run ranks are part of the room checkpoint. Neither a stale choice nor
+// a duplicated input may grant a one-off effect twice.
 export type Rarity = 'common' | 'honed' | 'consecrated' | 'forbidden';
-
 export const RARITY_LABEL: Record<Rarity, string> = {
-  common: 'ОБЫЧНАЯ',
-  honed: 'ЗАТОЧЕННАЯ',
-  consecrated: 'ОСВЯЩЁННАЯ',
-  forbidden: 'ЗАПРЕТНАЯ',
+  common: 'ШТАТНАЯ',
+  honed: 'УСИЛЕННАЯ',
+  consecrated: 'РЕДКАЯ',
+  forbidden: 'ЭКСПЕРИМЕНТАЛЬНАЯ',
 };
-
 const RARITY_WEIGHT: Record<Rarity, number> = {
   common: 100,
-  honed: 55,
-  consecrated: 22,
-  forbidden: 10,
+  honed: 72,
+  consecrated: 44,
+  forbidden: 28,
 };
+export const LEVEL_DAMAGE = 1;
 
 export interface PlayerStats {
   maxHp: number;
   damage: number;
-  /** shots per second while stationary */
   fireRate: number;
   moveSpeed: number;
   multishot: number;
   pierce: number;
   ricochet: number;
-  /** damage per second for 3s, 0 = off */
   burnDps: number;
   lifesteal: number;
   critChance: number;
+  chargeRateBonus: number;
+  openingBonus: number;
+  finisherBonus: number;
+  guardHits: number;
+  emergencyHeal: number;
 }
-
 export interface CardContext {
   stats: PlayerStats;
-  ult: {
-    tier: number; // 1..3
-    chargeRateBonus: number; // additive, capped +0.6 (DESIGN.md §5.6)
-    potency: number;
-    overcharged: boolean;
-  };
+  ranks: Record<string, number>;
   heal(amount: number): void;
-  loseMaxHpPct(pct: number): void;
 }
-
 export interface CardDef {
   id: string;
   name: string;
   desc: string;
-  flavor: string;
   rarity: Rarity;
-  /** hide the card when it no longer applies */
-  available?: (c: CardContext) => boolean;
-  apply: (c: CardContext) => void;
+  group: 'attack' | 'support';
+  cap: number;
+  available(c: CardContext): boolean;
+  apply(c: CardContext): void;
+}
+
+function card(
+  id: string,
+  group: CardDef['group'],
+  rarity: Rarity,
+  cap: number,
+  name: string,
+  desc: string,
+  install?: (s: PlayerStats, c: CardContext) => void,
+): CardDef {
+  const available = (c: CardContext) => (c.ranks[id] ?? 0) < cap;
+  return {
+    id,
+    group,
+    rarity,
+    cap,
+    name,
+    desc,
+    available,
+    apply(c) {
+      if (!available(c)) return;
+      c.ranks[id] = (c.ranks[id] ?? 0) + 1;
+      install?.(c.stats, c);
+    },
+  };
 }
 
 export const CARDS: CardDef[] = [
-  {
-    id: 'sharpened',
-    name: 'Заточенные снаряды',
-    desc: '+25% урона.',
-    flavor: 'Each shell is etched with a name. None of them yours.',
-    rarity: 'common',
-    apply: (c) => { c.stats.damage *= 1.25; },
-  },
-  {
-    id: 'litany',
-    name: 'Чистка оружия',
-    desc: '+20% скорострельности.',
-    flavor: 'Pray faster.',
-    rarity: 'common',
-    apply: (c) => { c.stats.fireRate *= 1.2; },
-  },
-  {
-    id: 'sabatons',
-    name: 'Лёгкие сабатоны',
-    desc: '+15% скорости.',
-    flavor: 'The dead are slow. Be less dead.',
-    rarity: 'common',
-    apply: (c) => { c.stats.moveSpeed *= 1.15; },
-  },
-  {
-    id: 'plate',
-    name: 'Освящённая броня',
-    desc: '+20 макс. здоровья. Исцеляет полностью.',
-    flavor: 'The armor remembers every wound it closed.',
-    rarity: 'common',
-    apply: (c) => { c.stats.maxHp += 20; c.heal(99999); },
-  },
-  {
-    id: 'whetted',
-    name: 'Отточенный ужас',
-    desc: '+20% скорости заряда ульты.',
-    flavor: 'It wants to be used. Let it.',
-    rarity: 'common',
-    available: (c) => c.ult.chargeRateBonus < 0.6,
-    apply: (c) => { c.ult.chargeRateBonus = Math.min(0.6, c.ult.chargeRateBonus + 0.2); },
-  },
-  {
-    id: 'pierce',
-    name: 'Бронебойный снаряд',
-    desc: 'Выстрелы пробивают +1 врага.',
-    flavor: 'Through the first. Into the second.',
-    rarity: 'honed',
-    apply: (c) => { c.stats.pierce += 1; },
-  },
-  {
-    id: 'ricochet',
-    name: 'Могильный рикошет',
-    desc: 'Выстрелы отскакивают в +1 врага.',
-    flavor: 'The bullet is not finished with this room.',
-    rarity: 'honed',
-    apply: (c) => { c.stats.ricochet += 1; },
-  },
-  {
-    id: 'burn',
-    name: 'Зажигательные снаряды',
-    desc: 'Поджигает: 6 урона/с на 3 сек.',
-    flavor: 'Fire is the only honest sacrament.',
-    rarity: 'honed',
-    apply: (c) => { c.stats.burnDps += 6; },
-  },
-  {
-    id: 'leech',
-    name: 'Кровавый оброк',
-    desc: 'Лечение — 4% от нанесённого урона.',
-    flavor: 'Take back what they took.',
-    rarity: 'honed',
-    apply: (c) => { c.stats.lifesteal += 0.04; },
-  },
-  {
-    id: 'crit',
-    name: 'Глаз палача',
-    desc: '+15% шанс двойного урона.',
-    flavor: 'See the seam in everything.',
-    rarity: 'honed',
-    apply: (c) => { c.stats.critChance += 0.15; },
-  },
-  {
-    id: 'split',
-    name: 'Расщеплённая реликвия',
-    desc: '+1 снаряд в залпе.',
-    flavor: 'One barrel was never enough for this much grief.',
-    rarity: 'consecrated',
-    apply: (c) => { c.stats.multishot += 1; },
-  },
-  {
-    id: 'tier-rite',
-    name: 'Обряд возвышения',
-    desc: 'Ульта +1 ранг. Больше. Злее.',
-    flavor: 'The relic drinks, and grows heavier on your back.',
-    rarity: 'consecrated',
-    available: (c) => c.ult.tier < 3,
-    apply: (c) => { c.ult.tier += 1; },
-  },
-  {
-    id: 'overcharge',
-    name: 'Перегрузка',
-    desc: 'Ульта бьёт на 50% сильнее. Выстрел стоит 15% макс. здоровья.',
-    flavor: 'It asked for more. You said yes.',
-    rarity: 'forbidden',
-    available: (c) => !c.ult.overcharged,
-    apply: (c) => { c.ult.overcharged = true; c.ult.potency *= 1.5; },
-  },
-  {
-    id: 'adrenal',
-    name: 'Адреналиновая подпитка',
-    desc: '+40% скорострельности. −20% макс. здоровья.',
-    flavor: 'The armor injects. You stop asking what.',
-    rarity: 'forbidden',
-    apply: (c) => { c.stats.fireRate *= 1.4; c.loseMaxHpPct(0.2); },
-  },
+  card('sharpened', 'attack', 'common', 3, 'Ударное ядро', '+3 к базовому урону выстрела.', (s) => {
+    s.damage += 3;
+  }),
+  card(
+    'litany',
+    'attack',
+    'common',
+    3,
+    'Быстрый затвор',
+    '+0,3 залпа в секунду к базовому темпу стрельбы.',
+    (s) => {
+      s.fireRate += 0.3;
+    },
+  ),
+  card(
+    'crit',
+    'attack',
+    'honed',
+    3,
+    'Баллистический сканер',
+    'Шанс нанести двойной урон растёт на 10% за ранг.',
+    (s) => {
+      s.critChance += 0.1;
+    },
+  ),
+  card(
+    'pierce',
+    'attack',
+    'honed',
+    1,
+    'Сквозной выстрел',
+    'Пробивает одного врага. Сохраняет 70% урона.',
+    (s) => {
+      s.pierce = 1;
+    },
+  ),
+  card(
+    'ricochet',
+    'attack',
+    'consecrated',
+    1,
+    'Рикошет',
+    'После попадания летит к соседней цели с 60% урона.',
+    (s) => {
+      s.ricochet = 1;
+    },
+  ),
+  card(
+    'burn',
+    'attack',
+    'honed',
+    1,
+    'Зажигательные снаряды',
+    'Огонь наносит 6 урона в секунду. Каждое попадание продлевает горение до 3 секунд.',
+    (s) => {
+      s.burnDps = 6;
+    },
+  ),
+  card(
+    'split',
+    'attack',
+    'consecrated',
+    2,
+    'Расщепление',
+    'Два снаряда по 70% урона вместо одного. На втором ранге — три по 52%.',
+    (s) => {
+      s.multishot++;
+    },
+  ),
+  card(
+    'opening',
+    'attack',
+    'honed',
+    1,
+    'Первый натиск',
+    '+25% урона снарядов по целям со здоровьем выше 70%.',
+    (s) => {
+      s.openingBonus = 0.25;
+    },
+  ),
+  card(
+    'finisher',
+    'attack',
+    'honed',
+    1,
+    'Добивающий импульс',
+    '+40% урона снарядов по целям со здоровьем ниже 30%.',
+    (s) => {
+      s.finisherBonus = 0.4;
+    },
+  ),
+  card(
+    'plate',
+    'support',
+    'common',
+    3,
+    'Усиленная броня',
+    '+18 к запасу здоровья. Сразу восстанавливает 25 здоровья.',
+    (s, c) => {
+      s.maxHp += 18;
+      c.heal(25);
+    },
+  ),
+  card('sabatons', 'support', 'common', 2, 'Сервоприводы', '+0,5 м/с к скорости движения.', (s) => {
+    s.moveSpeed += 0.5;
+  }),
+  card('whetted', 'support', 'honed', 2, 'Конденсатор', '+12% от базовой скорости зарядки модуля.', (s) => {
+    s.chargeRateBonus += 0.12;
+  }),
+  // The acquired rank itself is a ticket. Spending it survives room retries.
+  card(
+    'rebirth',
+    'support',
+    'consecrated',
+    1,
+    'Полевой реаниматор',
+    '+1 воскрешение с полным здоровьем до конца операции.',
+  ),
+  card(
+    'leech',
+    'support',
+    'forbidden',
+    1,
+    'Регенератор',
+    'Возвращает в виде здоровья 1% нанесённого оружием урона.',
+    (s) => {
+      s.lifesteal = 0.01;
+    },
+  ),
+  card(
+    'guard',
+    'support',
+    'honed',
+    2,
+    'Демпфер',
+    '−40% урона от первого удара в секторе. На втором ранге защищает от двух ударов.',
+    (s) => {
+      s.guardHits++;
+    },
+  ),
+  card(
+    'adrenal',
+    'support',
+    'consecrated',
+    2,
+    'Автоинъектор',
+    'Если после удара осталось менее 50% здоровья, лечит на 12 за ранг. Раз за сектор.',
+    (s) => {
+      s.emergencyHeal += 12;
+    },
+  ),
 ];
 
-/** roll `n` distinct cards, rarity-weighted, honoring availability */
-export function rollCards(
-  n: number,
-  ctx: CardContext,
-  rand: () => number,
-): CardDef[] {
-  const pool = CARDS.filter((c) => !c.available || c.available(ctx));
+// Draw a combat and a support option while both are available, then a flex
+// slot from the full remaining pool. Shuffle to keep keyboard picks unbiased.
+export function rollCards(n: number, ctx: CardContext, rand: () => number): CardDef[] {
+  const pool = CARDS.filter((c) => c.available(ctx));
   const out: CardDef[] = [];
-  while (out.length < n && pool.length > 0) {
-    const total = pool.reduce((s, c) => s + RARITY_WEIGHT[c.rarity], 0);
-    let r = rand() * total;
-    let idx = 0;
-    for (let i = 0; i < pool.length; i++) {
-      r -= RARITY_WEIGHT[pool[i].rarity];
-      if (r <= 0) {
-        idx = i;
-        break;
-      }
-    }
-    out.push(pool[idx]);
-    pool.splice(idx, 1);
+  while (out.length < n && pool.length) {
+    const group = n < 2 ? undefined : (['attack', 'support'] as const)[out.length];
+    const matching = group && pool.filter((c) => c.group === group);
+    const candidates = matching?.length ? matching : pool;
+    let r = rand() * candidates.reduce((sum, c) => sum + RARITY_WEIGHT[c.rarity], 0);
+    const next = candidates.find((c) => (r -= RARITY_WEIGHT[c.rarity]) <= 0) ?? candidates[0];
+    pool.splice(pool.indexOf(next), 1);
+    const i = Math.floor(rand() * (out.length + 1));
+    out.splice(i, 0, next);
   }
   return out;
 }

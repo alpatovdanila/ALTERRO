@@ -62,6 +62,7 @@ export interface Projectile {
   fromPlayer: boolean;
   /** frenzy-fired enemy shots hurt other enemies */
   targetEnemies: boolean;
+  critical: boolean;
   pierceLeft: number;
   ricochetLeft: number;
   hit: Set<Enemy>;

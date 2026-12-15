@@ -94,7 +94,7 @@
 /* ---------- center announcements ---------- */
 #announce {
   position: absolute;
-  top: 24%;
+  top: 19%;
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 34;
@@ -103,7 +103,7 @@
   flex-direction: column;
   align-items: center;
   font-family: var(--font-display);
-  font-size: min(4vw, 5vh);
+  font-size: min(3.35vw, 4.2vh);
   letter-spacing: 0.075em;
   color: var(--bone);
   text-shadow:
@@ -112,6 +112,18 @@
   opacity: 0;
   white-space: nowrap;
   text-align: center;
+}
+.ann-main {
+  color: #ffdfac;
+  padding: 0.12em 1.3em 0.24em;
+  background: linear-gradient(90deg, transparent, #120e0ad4 25%, #120e0ad4 75%, transparent);
+  border-image: linear-gradient(90deg, transparent, #dbaf736e, transparent) 1;
+  border-block: 1px solid;
+}
+.promotion .ann-main {
+  color: #b4e6ff;
+  background: linear-gradient(90deg, transparent, #08162cd4 25%, #08162cd4 75%, transparent);
+  border-image: linear-gradient(90deg, transparent, #94cbff8f, transparent) 1;
 }
 /* a smaller centered hint sitting under the big announcement line */
 #announce .ann-sub {
@@ -123,26 +135,6 @@
   display: flex;
   align-items: center;
   gap: 9px;
-}
-#announce.show {
-  animation: announce-pop 1.6s ease-out forwards;
-}
-@keyframes announce-pop {
-  0% {
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(1.1);
-  }
-  12% {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
-  }
-  75% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    transform: translate(-50%, -55%) scale(0.98);
-  }
 }
 
 /* ---------- Overload final-seconds countdown ---------- */
@@ -161,32 +153,8 @@
     3px 3px 0 #000,
     0 0 30px rgba(74, 160, 255, 0.95);
 }
-#ult-timer.tick {
-  animation: ult-tick 0.5s ease-out;
-}
-@keyframes ult-tick {
-  0% {
-    opacity: 0.2;
-    transform: translate(-50%, -50%) scale(1.7);
-  }
-  30% {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
-  }
-  100% {
-    opacity: 0.85;
-    transform: translate(-50%, -50%) scale(1);
-  }
-}
 
 /* Performance monitor (F3) and GTAO tuning (F4) */
-#perf-btn::after {
-  content: 'Выкл';
-}
-#perf-btn[aria-pressed='true']::after {
-  content: 'Вкл';
-  color: #97eac6;
-}
 #perf {
   position: absolute;
   right: 12px;

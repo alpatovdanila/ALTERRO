@@ -19,6 +19,7 @@ export function orbitalTrace() {
   return mesh;
 }
 
+const LOCK_SECONDS = 2;
 const scan = document.createElement('div');
 const brackets: HTMLDivElement[] = [];
 
@@ -48,11 +49,11 @@ const HALF_D = ARENA_D / 2;
 
 type Active =
   | { kind: 'gravelight'; orb: THREE.Group; pos: THREE.Vector3; dir: THREE.Vector3; zapT: number }
-  | { kind: 'quiet-word'; t: number; waveR: number; bossHit: boolean }
+  | { kind: 'quiet-word'; t: number; waveR: number; bossHits: Set<Enemy> }
   | { kind: 'red-choir'; t: number }
   | {
       kind: 'deadhand';
-      phase: 'frame' | 'fire';
+      phase: 'frame' | 'lock' | 'fire';
       t: number;
       marks: { e: Enemy | null; pos: THREE.Vector3; el: HTMLDivElement }[];
       fired: number;
@@ -76,6 +77,15 @@ export class UltimateRunner {
 
   constructor(game: Game) {
     this.g = game;
+  }
+
+  // The target lock runs on the fixed real-time clock even as the world slows.
+  get timeScale(): number {
+    const a = this.a;
+    if (a?.kind !== 'deadhand' || a.phase !== 'lock') return 1;
+    const edge = Math.min(LOCK_SECONDS - a.t, a.t);
+    const k = THREE.MathUtils.smoothstep(edge, 0, 0.2);
+    return 1 - 0.86 * k;
   }
 
   get active(): boolean {
@@ -191,7 +201,7 @@ export class UltimateRunner {
         sfx.whisper();
         g.stage.setMood(0x565e78, 0.3, 2.6);
         g.stage.ring(g.playerPos, 28, 0xb8c4ff, 2.1);
-        this.a = { kind: 'quiet-word', t: 0, waveR: 0, bossHit: false };
+        this.a = { kind: 'quiet-word', t: 0, waveR: 0, bossHits: new Set() };
         break;
       }
       case 'red-choir': {
@@ -227,7 +237,7 @@ export class UltimateRunner {
           .sort((x, y) => x.pos.distanceToSquared(g.playerPos) - y.pos.distanceToSquared(g.playerPos))
           .slice(0, count);
         if (targets.length === 0) {
-          g.ultCharge = g.ultChargeNeed * 0.5; // nothing to dance with — refund half
+          g.refundDread(0.5); // nothing to dance with — refund half
           return;
         }
         g.stage.setMood(0x1a1214, 0.3, targets.length * 0.16 + 0.5);
@@ -296,6 +306,10 @@ export class UltimateRunner {
     }
   }
 
+  abortStrike() {
+    if (this.a?.kind === 'deadhand') this.abort();
+  }
+
   abort() {
     if (!this.a) return;
     const g = this.g;
@@ -304,6 +318,7 @@ export class UltimateRunner {
     if (this.a.kind === 'gravelight') g.stage.scene.remove(this.a.orb);
     if (this.a.kind === 'grasp') g.stage.scene.remove(this.a.mesh);
     if (this.a.kind === 'deadhand') {
+      sfx.setStrikeLock(false);
       this.a.frameEl.remove();
       for (const m of this.a.marks) m.el.remove();
       for (const mi of this.a.missiles) g.stage.scene.remove(mi.mesh);
@@ -329,7 +344,7 @@ export class UltimateRunner {
     }
   }
 
-  update(dt: number) {
+  update(dt: number, realDt = dt) {
     if (!this.a) return;
     const g = this.g;
     const a = this.a;
@@ -387,8 +402,8 @@ export class UltimateRunner {
           if (e.state === 'spawn' || e.state === 'doomed') continue;
           if (e.pos.distanceTo(g.playerPos) < a.waveR) {
             if (e.def.behavior === 'boss') {
-              if (!a.bossHit) {
-                a.bossHit = true;
+              if (!a.bossHits.has(e)) {
+                a.bossHits.add(e);
                 const pct = 0.25 + 0.05 * g.ultTier;
                 g.damageEnemy(e, e.maxHp * pct, 'ult');
                 if (e.hp > 0) {
@@ -446,17 +461,26 @@ export class UltimateRunner {
               // and drop the set piece so the camera settles back down.
               g.events.onNotify('ЦЕЛИ НЕ НАЙДЕНЫ');
               sfx.slamWarn();
-              g.ultCharge = g.ultChargeNeed * 0.75; // only 25% spent
+              g.refundDread(0.75); // only 25% spent
               g.stats2.ultUses = Math.max(0, g.stats2.ultUses - 1); // it never fired
               a.frameEl.remove();
               this.a = null;
               break;
             }
             sfx.ready();
-            a.phase = 'fire';
-            a.t = 0.35;
+            a.phase = 'lock';
+            a.t = LOCK_SECONDS;
+            sfx.setStrikeLock(true);
           }
           break;
+        }
+
+        if (a.phase === 'lock') {
+          a.t -= realDt;
+          if (a.t <= 0.16) sfx.setStrikeLock(false);
+          if (a.t > 1e-8) break;
+          a.phase = 'fire';
+          a.t = 0;
         }
 
         // ---- fire: one missile per bracket, staggered ----

@@ -23,7 +23,7 @@ import {
   buildOrb,
   buildXpMote,
 } from './meshes';
-import { ENEMIES } from '../data/enemies';
+import { ENEMIES, FOREMEN, SHOCK } from '../data/enemies';
 import { Gore } from '../game/gore';
 
 // Draw behind the loader. compile() alone skips the shadow, composer,
@@ -67,8 +67,22 @@ export async function warmup(
     stage.scene.add(o);
     dummies.push(o);
   };
+  // Detached limbs can outlive a wave, so rigs stay checked out until
+  // room exit. Cover common late-room counts up front, sharing geometry.
+  const stock: Record<string, number> = {
+    husk: 12,
+    crawler: 18,
+    spitter: 22,
+    ram: 12,
+    polyp: 8,
+    wretch: 12,
+    bombardier: 1,
+    bulwark: 2,
+  };
   const rigs = Object.values(ENEMIES).flatMap((def) =>
-    Array.from({ length: def.behavior === 'boss' ? 1 : 4 }, () => buildEnemy(def)),
+    def.behavior === 'boss'
+      ? FOREMEN.map(buildEnemy)
+      : Array.from({ length: stock[def.id] ?? 4 }, () => buildEnemy(def)),
   );
   for (const rig of rigs) hide(rig.root);
   hide(orbitalTrace());
@@ -106,6 +120,8 @@ export async function warmup(
   particles.update(1 / 60);
   gore.update(1 / 60);
   stage.ring(deep, 1, 0xff603a, 0.5);
+  stage.levelRing(deep);
+  for (let i = 0; i < 4; i++) stage.shockField(deep, SHOCK.radius);
   stage.render();
   telegraph.dispose();
   for (const d of dummies) stage.scene.remove(d);
@@ -116,13 +132,13 @@ export async function warmup(
 
   const random = new Rng(302);
   for (let n = 1; n <= 15; n++) {
-    progress(n);
     if (n === 5) warmWheel();
     for (let i = 0; i < layoutCount(n); i++) {
       stage.resetEffects();
       stage.buildRoom(random, { room: n, boss: n === 15, elite: n === 5 || n === 10 }, i);
       stage.render();
     }
+    progress(n);
     // Yield to the loader, GPU driver and browser event queue between floors.
     await new Promise((resolve) => setTimeout(resolve, 1));
   }

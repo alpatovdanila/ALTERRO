@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LEVEL_DAMAGE } from '../data/cards';
 import type { Game, Enemy } from './game';
 import type { Orb, XpMote } from './entities';
 import { buildOrb, buildXpMote } from '../render/meshes';
@@ -24,6 +25,10 @@ export class Rewards {
   private orbs: Orb[] = [];
   private xpMotes: XpMote[] = [];
   constructor(private g: Game) {}
+
+  get celebrating() {
+    return this.ceremonyT > 0;
+  }
 
   clear(bank: boolean) {
     for (const m of this.xpMotes) {
@@ -85,7 +90,7 @@ export class Rewards {
       }
     }
     // level-up sequence: motes stream in → the moment lands (riff, banner,
-    // gold ring) → only then the Rite Wheel appears
+    // rising halo) → only then the module choices appear
     this.moteGraceT = Math.max(0, this.moteGraceT - dt);
     if (
       this.pendingLevelUps > 0 &&
@@ -95,14 +100,14 @@ export class Rewards {
     ) {
       this.ceremonyT = 1.35;
       sfx.levelUpRiff();
-      this.g.stage.ring(this.g.playerPos, 4.5, 0xd8c25a, 0.9, this.g.playerPos); // rides with the player
-      this.g.stage.addShake(0.3);
-      this.g.particles.electric(this.g.playerPos.clone().setY(1.2), 10, 0xd8c25a);
+      this.g.stage.levelRing(this.g.playerPos);
+      this.g.stage.addShake(0.13);
+      this.g.particles.levelSparks(this.g.playerPos, 22);
       this.g.events.onCeremony();
     }
     if (this.ceremonyT > 0) {
       this.ceremonyT -= dt;
-      if (this.g.rng.chance(dt * 24)) this.g.particles.ember(this.g.playerPos.clone().setY(0.4), 2);
+      if (this.g.rng.chance(dt * 24)) this.g.particles.levelSparks(this.g.playerPos, 2);
       if (this.ceremonyT <= 0) this.consumeLevelUp();
     }
   }
@@ -112,6 +117,8 @@ export class Rewards {
     while (this.g.xp >= this.g.xpNext) {
       this.g.xp -= this.g.xpNext;
       this.g.level++;
+      // A guaranteed baseline lets a defensive draft keep up with room HP.
+      this.g.stats.damage += LEVEL_DAMAGE;
       // steep curve: ~1 level per room early, ~1 per 2 rooms by the deep floors
       this.g.xpNext = 10 + (this.g.level - 1) * 18;
       this.pendingLevelUps++;

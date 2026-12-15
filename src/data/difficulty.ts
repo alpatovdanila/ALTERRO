@@ -1,7 +1,7 @@
 export const difficulties = {
   normal: {
     label: 'Обычная',
-    hint: 'Классический спуск · одно воскрешение',
+    hint: 'Одна реанимация на старте операции',
     speed: 1,
     shotSpeed: 1,
     cooldown: 1,
@@ -31,13 +31,13 @@ export const difficulties = {
     charge: 0.89,
     healing: 0.64,
     warning: 1.38,
-    interval: 5.7,
+    interval: 3.8,
     radius: 2.22,
     artilleryDamage: 34,
   },
   nightmare: {
     label: 'Кошмар',
-    hint: 'Два удара смертельны на старте · можно повторить зал',
+    hint: 'Два удара смертельны на старте · можно повторить сектор',
     speed: 1.28,
     shotSpeed: 1.26,
     cooldown: 0.76,
@@ -49,7 +49,7 @@ export const difficulties = {
     charge: 0.72,
     healing: 0.38,
     warning: 1.1,
-    interval: 3.85,
+    interval: 2.85,
     radius: 2.44,
     artilleryDamage: 55,
   },

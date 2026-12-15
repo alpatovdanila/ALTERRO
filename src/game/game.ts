@@ -47,12 +47,20 @@ export class Game {
     burnDps: 0,
     lifesteal: 0,
     critChance: 0,
+    chargeRateBonus: 0,
+    openingBonus: 0,
+    finisherBonus: 0,
+    guardHits: 0,
+    emergencyHeal: 0,
   };
   private readonly baseFireRate = this.stats.fireRate;
   readonly stats2: RunStats = { kills: 0, damageDealt: 0, ultUses: 0, room: 1, timeSec: 0 };
   playerHp = this.stats.maxHp;
   invulnT = 0;
-  resurrectUsed = false;
+  private spentRevives = 0;
+  get revivesLeft() {
+    return 1 + (this.cardRanks.rebirth ?? 0) - this.spentRevives;
+  }
   resDropT = 0;
   resShieldT = 0;
   recoil = 0;
@@ -63,11 +71,19 @@ export class Game {
   private stepT = 0;
   private redTime = 0;
   private ending: { result: 'victory' | 'death'; delay: number } | null = null;
+  // Wall time feeds the results screen. World time drives animation during a target lock.
+  worldTime = 0;
   ultTier = 1;
   ultCharge = 0;
-  ultChargeRateBonus = 0;
-  ultPotency = 1;
-  ultOvercharged = false;
+  // Charge earned faster than the capacitor recovers is banked, never lost.
+  // Recovery alone cannot grant charge. The first charge has no rate limit.
+  private recovered = 1;
+  get chargeFraction() {
+    return Math.min(this.recovered, this.ultCharge / this.ultChargeNeed);
+  }
+  cardRanks: Record<string, number> = {};
+  private hitsInRoom = 0;
+  private injectorUsed = false;
   ultWindupT = 0;
   overloadT = 0;
   shieldHitT = 0;
@@ -134,25 +150,28 @@ export class Game {
       data: {
         playerHp: this.playerHp,
         ultCharge: this.ultCharge,
+        recovered: this.recovered,
+        worldTime: this.worldTime,
         xp: this.xp,
         xpNext: this.xpNext,
         level: this.level,
         ultTier: this.ultTier,
-        ultChargeRateBonus: this.ultChargeRateBonus,
-        ultPotency: this.ultPotency,
-        ultOvercharged: this.ultOvercharged,
+        cardRanks: { ...this.cardRanks },
       },
     };
   }
 
   restartRoom() {
     // Restore the exact room-entry roll. Restarts cannot farm XP, healing
-    // or charge, and the once-per-run resurrection stays spent.
+    // or charge. Spending either resurrection is permanent.
     this.rng.restore(this.entry.rng);
     this.cardRng.restore(this.entry.cards);
     Object.assign(this.stats, this.entry.stats);
     Object.assign(this.stats2, this.entry.run);
     Object.assign(this, this.entry.data);
+    this.cardRanks = { ...this.entry.data.cardRanks };
+    // A ticket already spent inside a failed room can't be rolled again.
+    if (this.spentRevives > 1) this.cardRanks.rebirth = 1;
     this.rewards.pendingLevelUps = this.entry.pending;
     this.over = false;
     this.ending = null;
@@ -188,6 +207,8 @@ export class Game {
     this.clearRoom(bank);
     this.entry = this.snapshot();
     this.room = n;
+    this.hitsInRoom = 0;
+    this.injectorUsed = false;
     this.stats2.room = Math.max(this.stats2.room, n);
     this.roomCleared = false;
     this.fireCd = this.recoil = this.ultWindupT = this.overloadT = this.shieldHitT = 0;
@@ -239,9 +260,14 @@ export class Game {
   get ultActive() {
     return this.ultRunner.active || this.overloadT > 0;
   }
+  refundDread(fraction: number) {
+    this.ultCharge = this.ultChargeNeed * fraction;
+    this.recovered = 1;
+  }
+
   addDread(points: number) {
     if (this.ultWindupT > 0) return;
-    const rate = (1 + this.ultChargeRateBonus) * this.rules.charge * (this.ultActive ? 0 : 1);
+    const rate = (1 + this.stats.chargeRateBonus) * this.rules.charge * (this.ultActive ? 0 : 1);
     this.ultCharge = Math.min(this.ultChargeNeed, this.ultCharge + points * rate);
   }
 
@@ -267,11 +293,13 @@ export class Game {
   finish(result: 'victory' | 'death') {
     if (this.over) return;
     this.over = true;
+    this.ultRunner.abortStrike();
     this.ending = { result, delay: result === 'victory' ? 1.4 : 1.2 };
   }
 
-  update(dt: number) {
+  update(realDt: number) {
     if (this.paused) return;
+    const dt = realDt * this.ultRunner.timeScale;
     if (this.redTime > 0 && (this.redTime -= dt) <= 0) document.getElementById('fx-red')!.style.opacity = '0';
     if (this.over) {
       if (this.ending && (this.ending.delay -= dt) <= 0) {
@@ -282,12 +310,19 @@ export class Game {
       }
       return;
     }
-    this.stats2.timeSec += dt;
+    this.stats2.timeSec += realDt;
+    this.worldTime += dt;
     this.invulnT = Math.max(0, this.invulnT - dt);
     this.hurtCdT = Math.max(0, this.hurtCdT - dt);
-    if (this.cheatFullUlt && this.ultWindupT <= 0) this.ultCharge = this.ultChargeNeed;
+    if (!this.ultActive && this.ultWindupT <= 0 && this.recovered < 1) {
+      this.recovered = Math.min(1, this.recovered + (dt * (1 + this.stats.chargeRateBonus)) / 12.5);
+    }
+    if (this.cheatFullUlt && this.ultWindupT <= 0) {
+      this.ultCharge = this.ultChargeNeed;
+      this.recovered = 1;
+    }
     sfx.setCombat(this.enemies.length > 0);
-    sfx.tick(dt);
+    sfx.tick(realDt);
     this.flowT -= dt;
     if (this.flowT <= 0) {
       if (this.coverMoved) {
@@ -301,7 +336,7 @@ export class Game {
     for (const e of this.enemies) if (e.mount) e.mount.belt.sample(e.mount.start, e.pos);
     this.updatePlayer(dt);
     if (this.paused) return;
-    this.ultRunner.update(dt);
+    this.ultRunner.update(dt, realDt);
     this.ai.update(dt);
     this.shots.update(dt);
     this.cover.update(dt);
@@ -342,53 +377,23 @@ export class Game {
   }
 
   get cardCtx(): CardContext {
-    const game = this;
     return {
       stats: this.stats,
-      ult: {
-        get tier() {
-          return game.ultTier;
-        },
-        set tier(v: number) {
-          game.ultTier = v;
-        },
-        get chargeRateBonus() {
-          return game.ultChargeRateBonus;
-        },
-        set chargeRateBonus(v: number) {
-          game.ultChargeRateBonus = v;
-        },
-        get potency() {
-          return game.ultPotency;
-        },
-        set potency(v: number) {
-          game.ultPotency = v;
-        },
-        get overcharged() {
-          return game.ultOvercharged;
-        },
-        set overcharged(v: boolean) {
-          game.ultOvercharged = v;
-        },
-      },
+      ranks: this.cardRanks,
       heal: (n) => {
         this.playerHp = Math.min(this.stats.maxHp, this.playerHp + n);
-      },
-      loseMaxHpPct: (p) => {
-        this.stats.maxHp = Math.round(this.stats.maxHp * (1 - p));
-        this.playerHp = Math.min(this.playerHp, this.stats.maxHp);
       },
     };
   }
 
   get ultPotencyMult(): number {
-    return TIER_MULT[this.ultTier - 1] * this.ultPotency;
+    return TIER_MULT[this.ultTier - 1];
   }
   get ultChargeNeed(): number {
     return this.ultDef.chargeNeed;
   }
   get ultReady(): boolean {
-    return this.ultCharge >= this.ultChargeNeed && !this.ultActive && this.ultWindupT <= 0;
+    return this.chargeFraction >= 1 && !this.ultActive && this.ultWindupT <= 0;
   }
   spawnEnemy(def: EnemyDef, x: number, z: number): Enemy {
     const bileFan = def.behavior === 'ranged' && (this.room >= 5 || this.difficulty !== 'normal');
@@ -445,8 +450,8 @@ export class Game {
   }
 
   resurrect() {
-    if (this.resurrectUsed || !this.over) return;
-    this.resurrectUsed = true;
+    if (!this.revivesLeft || !this.over) return;
+    this.spentRevives++;
     this.over = false;
     this.playerHp = this.stats.maxHp;
     this.resDropT = 0.85;
@@ -460,9 +465,19 @@ export class Game {
 
   damagePlayer(amount: number) {
     if (this.invulnT > 0 || this.hurtCdT > 0 || this.over) return;
+    if (++this.hitsInRoom <= this.stats.guardHits) amount *= 0.6;
     this.playerHp -= amount;
+    if (
+      this.stats.emergencyHeal &&
+      !this.injectorUsed &&
+      this.playerHp > 0 &&
+      this.playerHp < this.stats.maxHp / 2
+    ) {
+      this.injectorUsed = true;
+      this.playerHp += this.stats.emergencyHeal;
+    }
     this.hurtCdT = 0.45;
-    this.addDread(amount * 3); // desperation fuel (DESIGN.md §5.1)
+    this.addDread(Math.min(75, amount * 2));
     this.stage.addShake(0.35);
     this.particles.mist(this.playerPos.clone().setY(0.9), 2);
     this.gore.splat(this.playerPos.x, this.playerPos.z, () => this.rng.next(), 1, 0.6);
@@ -544,13 +559,12 @@ export class Game {
       this.ultWindupT -= dt;
       this.invulnT = Math.max(this.invulnT, 0.1);
       if (this.ultWindupT <= 0) {
+        this.ultWindupT = 0;
         this.ultCharge = 0;
         this.stats2.ultUses++;
-        if (this.ultOvercharged) {
-          this.playerHp = Math.max(1, this.playerHp - this.stats.maxHp * 0.15);
-        }
         this.stage.addShake(0.35); // the relic answers
         this.ultRunner.start(this.ultDef.id);
+        if (this.ultActive) this.recovered = 0;
       }
     }
 

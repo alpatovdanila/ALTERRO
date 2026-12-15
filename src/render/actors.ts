@@ -106,8 +106,8 @@ export class Actors {
     this.shieldMesh.visible = this.g.resDropT <= 0 && this.g.resShieldT > 0;
     if (this.shieldMesh.visible) {
       const sm = this.shieldMesh.material as THREE.MeshBasicMaterial;
-      sm.opacity = 0.5 + Math.sin(this.g.stats2.timeSec * 9) * 0.18;
-      this.shieldMesh.scale.setScalar(1 + Math.sin(this.g.stats2.timeSec * 5) * 0.05);
+      sm.opacity = 0.5 + Math.sin(this.g.worldTime * 9) * 0.18;
+      this.shieldMesh.scale.setScalar(1 + Math.sin(this.g.worldTime * 5) * 0.05);
       this.shieldMesh.rotation.y += dt * 0.5; // the weave drifts — never a static ball
     }
 
@@ -120,9 +120,9 @@ export class Actors {
       if (this.g.overloadT <= 3) {
         // warning flash — square-ish blink, accelerating as it runs out
         const rate = 8 + (3 - this.g.overloadT) * 4;
-        gm.opacity = Math.sin(this.g.stats2.timeSec * rate) > 0 ? 0.78 : 0.14;
+        gm.opacity = Math.sin(this.g.worldTime * rate) > 0 ? 0.78 : 0.14;
       } else {
-        gm.opacity = 0.55 + Math.sin(this.g.stats2.timeSec * 6) * 0.16;
+        gm.opacity = 0.55 + Math.sin(this.g.worldTime * 6) * 0.16;
       }
       const pulse = this.g.shieldHitT / 0.16;
       gm.color.setRGB(0.069 + pulse * 0.48, 0.352 + pulse * 0.56, 1);
@@ -142,7 +142,7 @@ export class Actors {
       windup: this.g.ultWindupT,
     });
     // relic glow tracks dread charge; at full charge it arcs and smokes
-    const frac = this.g.ultCharge / this.g.ultChargeNeed;
+    const frac = this.g.chargeFraction;
     this.playerMesh.relicMat.opacity = 0.2 + frac * 0.8;
     const back = new THREE.Vector3(
       -Math.sin(this.g.facing) * 0.45,
@@ -163,7 +163,7 @@ export class Actors {
     }
 
     // enemies
-    const time = this.g.stats2.timeSec;
+    const time = this.g.worldTime;
     for (const e of this.g.enemies) {
       const r = e.mesh.root;
       let y = e.mount ? 0.04 : 0;

@@ -64,7 +64,9 @@ export class Impact {
     const dealt = Math.min(amount, before);
     if (source === 'player') {
       this.g.stats2.damageDealt += dealt;
-      this.g.addDread(dealt);
+      // Pay for the fraction actually removed. Room HP scaling, critical
+      // overkill and a burst of simultaneous pellets can't mint more charge.
+      this.g.addDread(e.def.dread * dealt / e.maxHp);
       if (this.g.stats.lifesteal > 0) {
         this.g.playerHp = Math.min(
           this.g.stats.maxHp,
@@ -230,7 +232,8 @@ export class Impact {
       this.g.gore.pool(e.pos.x, e.pos.z, 2.6);
       this.g.particles.mist(p, 14);
       sfx.bossRoar();
-      this.g.finish('victory');
+      this.g.encounter.passBossTurn(e);
+      if (!this.g.boss) this.g.finish('victory');
       return;
     }
 

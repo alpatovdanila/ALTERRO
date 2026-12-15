@@ -6,7 +6,9 @@
  * node tools/balance.mjs --rooms 1,2,3 --url http://127.0.0.1:5183
  * node tools/balance.mjs --difficulty nightmare --bots expert --retries 2
  *
- * Campaigns keep all earned cards, HP, charge and the one resurrection.
+ * node tools/balance.mjs --builds assault,defense,balanced,chaos,chain --bots expert --runs 3
+ * --late simulates a very lucky draft entering room 12 with a full gauge.
+ * Campaigns keep all earned cards, HP, charge and any remaining resurrections.
  * --rooms instead measures isolated, unupgraded starts with no revive. Avoid
  * comparing those late rooms directly with progression in a campaign.
  * --retries allows extra attempts per Nightmare room, offsetting the reaction
@@ -27,9 +29,11 @@ const { values } = parseArgs({
     seed: { type: 'string', default: '41' },
     difficulty: { type: 'string', default: 'normal' },
     bots: { type: 'string', default: 'still,reactive,expert' },
+    builds: { type: 'string', default: 'balanced' },
     trait: { type: 'string', default: 'runandgun' },
     relic: { type: 'string', default: 'overload' },
     rooms: { type: 'string' },
+    late: { type: 'boolean' },
     limit: { type: 'string', default: '150' },
     url: { type: 'string' },
     json: { type: 'boolean' },
@@ -49,6 +53,7 @@ function integer(name, value, min = 1, max = 0xffffffff) {
 
 const modes = list('difficulty', ['normal', 'hard', 'nightmare']);
 const bots = list('bots', ['still', 'reactive', 'expert']);
+const builds = list('builds', ['assault', 'defense', 'balanced', 'chaos', 'chain']);
 const traits = list('trait', ['runandgun', 'twinbarrel']);
 const relics = list('relic', ['overload', 'deadhand']);
 const starts = values.rooms ? values.rooms.split(',').map((r) => integer('room', r, 1, 15)) : [null];
@@ -61,7 +66,7 @@ async function installBots() {
   const api = window.__alterro;
   api.stage.render = () => {}; // Crossing still uses the normal game loop, without a GPU draw.
   const { RAM, BOSS_RUSH, SHOCK } = await import('/src/data/enemies.ts');
-  const { CARDS } = await import('/src/data/cards.ts');
+  const { CARDS, LEVEL_DAMAGE } = await import('/src/data/cards.ts');
   const { FlowField } = await import('/src/game/flowfield.ts');
   const dirs = [
     [0, 0],
@@ -93,33 +98,68 @@ async function installBots() {
     }
   }
 
-  function upgrade(g, bot) {
+  function upgrade(g, bot, build = 'balanced') {
     const buttons = Array.from(document.querySelectorAll('.wheel-card'));
-    const priority = [
-      'split',
-      'leech',
-      'ricochet',
-      'sharpened',
-      'litany',
-      'pierce',
-      'burn',
-      'plate',
-      'crit',
-      'whetted',
-      'sabatons',
-      'tier-rite',
-      'adrenal',
-      'overcharge',
-    ];
-    if (g.playerHp < g.stats.maxHp * 0.52) priority.unshift('plate');
-    if (g.stats.lifesteal > 0) priority.push(...priority.splice(priority.indexOf('leech'), 1));
+    const priority = {
+      balanced: [
+        'rebirth',
+        'split',
+        'leech',
+        'ricochet',
+        'sharpened',
+        'litany',
+        'pierce',
+        'burn',
+        'plate',
+        'crit',
+        'whetted',
+        'guard',
+        'adrenal',
+        'sabatons',
+        'opening',
+        'finisher',
+      ],
+      assault: [
+        'split',
+        'litany',
+        'sharpened',
+        'crit',
+        'ricochet',
+        'pierce',
+        'finisher',
+        'opening',
+        'burn',
+        'whetted',
+      ],
+      defense: [
+        'rebirth',
+        'plate',
+        'guard',
+        'adrenal',
+        'sabatons',
+        'leech',
+        'whetted',
+        'burn',
+        'opening',
+        'finisher',
+        'pierce',
+        'ricochet',
+        'crit',
+        'sharpened',
+        'litany',
+        'split',
+      ],
+      chain: ['ricochet', 'pierce', 'burn', 'split', 'whetted', 'litany', 'crit', 'finisher', 'sharpened'],
+      chaos: [],
+    }[build];
+    if (build === 'balanced' && g.playerHp < g.stats.maxHp * 0.52) priority.unshift('plate');
     const picks = buttons.map((button) => {
       const card = CARDS.find((c) => c.name === button.querySelector('.c-name').textContent.trim());
       if (!card) throw Error('Unknown wheel card');
       const index = priority.indexOf(card.id);
       return { button, id: card.id, score: index === -1 ? 100 : index };
     });
-    if (bot === 'expert') picks.sort((a, b) => a.score - b.score);
+    if (bot === 'expert' || build !== 'balanced') picks.sort((a, b) => a.score - b.score);
     else if (bot === 'reactive' && g.playerHp < 50)
       picks.sort((a, b) => Number(b.id === 'plate') - Number(a.id === 'plate'));
     picks[0].button.click();
@@ -231,10 +271,12 @@ async function installBots() {
             vz = tz - e.pos.z;
           const along = vx * vector.x + vz * vector.z;
           const across = Math.abs(vx * vector.z - vz * vector.x);
-          const reach = charge ? BOSS_RUSH.speed * BOSS_RUSH.duration
-            : b === 'charger' ? RAM.speed * RAM.duration : 2.7;
-          if (along > 0 && along < reach && across < e.radius + 0.85)
-            score -= 21;
+          const reach = charge
+            ? BOSS_RUSH.speed * BOSS_RUSH.duration
+            : b === 'charger'
+              ? RAM.speed * RAM.duration
+              : 2.7;
+          if (along > 0 && along < reach && across < e.radius + 0.85) score -= 21;
         }
       }
       for (const m of marks) {
@@ -264,17 +306,45 @@ async function installBots() {
     return selected;
   }
 
-  window.runBot = ({ mode, bot, trait, relic, seed, start, limit, revive, retries }) => {
+  window.runBot = ({ mode, bot, build, trait, relic, seed, start, limit, revive, retries, late }) => {
     steer(dirs[0]);
     if (!api.beginRun(relic, trait, seed, mode)) throw Error('Missing loadout');
     const g = api.game;
     if (g.difficulty !== mode) throw Error('Game did not apply ' + mode);
     if (g.cheatFullUlt) throw Error('Cheats must be disabled');
-    if (start && start !== 1) g.loadRoom(start);
+    if (late) {
+      // 13 real picks, both Split and both Capacitor ranks. No stat cheats.
+      const draft = [
+        'sharpened',
+        'litany',
+        'crit',
+        'sharpened',
+        'litany',
+        'crit',
+        'sharpened',
+        'litany',
+        'crit',
+        'split',
+        'split',
+        'whetted',
+        'whetted',
+      ];
+      for (const id of draft) {
+        const c = CARDS.find((c) => c.id === id);
+        if (!c.available(g.cardCtx)) throw Error('Invalid late draft ' + id);
+        g.level++;
+        g.stats.damage += LEVEL_DAMAGE;
+        g.xpNext = 10 + (g.level - 1) * 18;
+        c.apply(g.cardCtx);
+      }
+      g.ultCharge = g.ultChargeNeed;
+      g.loadRoom(12);
+    } else if (start && start !== 1) g.loadRoom(start);
     // A 60 cm wall margin matches constrain() for the player's center.
     const navigation = new FlowField(22.8, 28.8, 0.4);
     const interval = bot === 'expert' ? 8 : 22;
     const rooms = [];
+    let chargingSince = null;
     let attempt = 1;
     while (true) {
       let outcome = 'timeout';
@@ -291,16 +361,18 @@ async function installBots() {
         idle = 0;
       let clearedAt = null,
         previous = dirs[0];
-      const cards = [];
+      const cards = [],
+        recharge = [];
+      if (attempt > 1) chargingSince = null;
       while (frame < limit * 60) {
-        if (api.mode === 'upgrade') cards.push(upgrade(g, bot));
+        if (api.mode === 'upgrade') cards.push(upgrade(g, bot, build));
         if (g.over) {
           if (g.ending?.result === 'victory') {
-            if (room !== 15 || g.boss) throw Error('Victory without defeating the Foreman');
+            if (room !== 15 || g.boss) throw Error('Victory without defeating both sentinels');
             outcome = 'victory';
             break;
           }
-          if (!revive || g.resurrectUsed) {
+          if (!revive || !g.revivesLeft) {
             outcome = 'death';
             break;
           }
@@ -343,12 +415,19 @@ async function installBots() {
           time = g.stats2.timeSec,
           dealt = g.stats2.damageDealt,
           hurt = g.hurtCdT;
+        const wasActive = g.ultActive;
+        const worldStep = g.ultRunner.timeScale / 60;
         g.update(1 / 60);
+        if (wasActive && !g.ultActive) chargingSince = g.stats2.timeSec;
+        if (chargingSince !== null && g.ultReady) {
+          recharge.push(+(g.stats2.timeSec - chargingSince).toFixed(2));
+          chargingSince = null;
+        }
         // Keep cosmetic pools, lighting and oil physics ticking, skip draws.
-        g.stage.update(1 / 60, g.playerPos.x, g.playerPos.z);
+        g.stage.update(worldStep, g.playerPos.x, g.playerPos.z);
         g.particles.setCamera(g.stage.camera);
-        g.particles.update(1 / 60);
-        g.gore.update(1 / 60);
+        g.particles.update(worldStep);
+        g.gore.update(worldStep);
         if (g.hurtCdT > hurt) {
           hits++;
           damage += Math.max(0, hp - g.playerHp);
@@ -386,6 +465,7 @@ async function installBots() {
         kills: g.stats2.kills - before.kills,
         ults: g.stats2.ultUses - before.ultUses,
         overload: Math.round(overload),
+        recharge,
         cards,
       });
       steer(dirs[0]);
@@ -402,7 +482,7 @@ async function installBots() {
       if (g.room !== room + 1) throw Error('Transition stalled in room ' + room);
       attempt = 1;
     }
-    return { seed, mode, bot, trait, relic, start, rooms };
+    return { seed, mode, bot, build, trait, relic, start, late, rooms };
   };
 }
 
@@ -435,7 +515,8 @@ try {
   if (!values.json)
     console.log(starts[0] ? 'Isolated, base stats / no revive' : 'Campaigns with earned upgrades');
 
-  const choices = { mode: modes, bot: bots, trait: traits, relic: relics, start: starts };
+  if (values.late && values.rooms) throw Error('Choose --late or --rooms');
+  const choices = { mode: modes, bot: bots, trait: traits, relic: relics, build: builds, start: starts };
   const scenarios = Object.entries(choices).reduce(
     (cases, [name, options]) => cases.flatMap((c) => options.map((value) => ({ ...c, [name]: value }))),
     [{}],
@@ -443,7 +524,7 @@ try {
   for (const scenario of scenarios) {
     for (let i = 0; i < runs; i++) {
       const revive = !scenario.start && !values['no-revive'];
-      const args = { ...scenario, seed: seed + i, limit, retries, revive };
+      const args = { ...scenario, late: !!values.late, seed: seed + i, limit, retries, revive };
       const result = await p.evaluate((args) => window.runBot(args), args);
       if (errors.length) throw errors[0];
       if (values.json) {
@@ -455,7 +536,7 @@ try {
       const cards = rooms.flatMap((r) => r.cards).join(',') || 'none';
       const sum = (field) => rooms.reduce((total, room) => total + room[field], 0);
       console.log(
-        `${mode} ${bot} ${trait} ${relic} seed ${result.seed}`,
+        `${mode} ${bot} ${trait} ${relic} ${result.build} seed ${result.seed}`,
         `room ${last.room} ${last.outcome} on try ${last.attempt} with ${last.hp} HP`,
         `| totals ${sum('seconds')}s, hits ${sum('hits')}, kills ${sum('kills')}, ults ${sum('ults')},`,
         `revives ${sum('revived')} | cards ${cards}`,

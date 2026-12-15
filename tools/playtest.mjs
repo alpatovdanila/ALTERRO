@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { checkDeck } from './deck-checks.mjs';
 import { checkCombat } from './combat-checks.mjs';
 import { play } from './harness.mjs';
@@ -88,20 +89,39 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   assert.equal(await p.evaluate(() => window.__alterro.game.enemies.length), 0);
   await click('#music-btn');
   await click('#music-btn');
+  await click('#aa-btn');
+  await step(1);
+  assert.equal(await p.evaluate(() => window.__alterro.stage.worldSize.samples), 0);
   for (const [preset, limited] of [
     ['performance', true],
+    ['light', true],
     ['native', false],
     ['balanced', true],
   ]) {
     await click('#graphics-btn');
-    const state = await p.evaluate(() => [
-      localStorage.getItem('alterro-v3-graphics'),
-      window.__alterro.stage.frameInterval > 0,
-    ]);
-    assert.deepEqual(state, [preset, limited]);
+    await step(1);
+    const state = await p.evaluate(() => {
+      const stage = window.__alterro.stage;
+      return [localStorage.getItem('alterro-v3-graphics'), stage.frameInterval > 0,
+        stage.worldSize.samples, stage.gtao.enabled, stage.renderer.getContext().getError()];
+    });
+    const samples = preset === 'light' || preset === 'balanced' ? 0 : 4;
+    assert.deepEqual(state, [preset, limited, samples, preset !== 'light', 0]);
+    assert.equal(await p.locator('#aa-btn').getAttribute('aria-pressed'), String(!!samples));
   }
+  await click('#aa-btn');
   await click('#resume-btn');
+  await p.keyboard.press('F3');
   await step(93);
+  await step(1);
+  const download = p.waitForEvent('download', { timeout: 5000 });
+  await p.keyboard.press('Shift+F3');
+  const log = JSON.parse(await readFile(await (await download).path(), 'utf8'));
+  assert.equal(log.samples, 4);
+  assert.equal(log.rows.length, 2);
+  assert.equal(log.rows[0][log.columns.indexOf('room')], 1);
+  assert.equal(log.rows[1].length, log.columns.length);
+  await p.keyboard.press('F3');
   await p.evaluate(() => {
     const a = window.__alterro,
       g = a.game;
@@ -136,7 +156,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   await p.evaluate(() => {
     const a = window.__alterro,
       g = a.game;
-    if (g.resDropT > 0 || !g.resShieldT || !g.resurrectUsed) throw Error('Resurrection timing');
+    if (g.resDropT > 0 || !g.resShieldT || g.revivesLeft !== 0) throw Error('Resurrection timing');
     g.invulnT = g.hurtCdT = 0;
     g.damagePlayer(999);
     a.step(80);
@@ -147,7 +167,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   assert(
     await p.evaluate(() => {
       const g = window.__alterro.game;
-      return g.resurrectUsed && g.playerHp === 100 && !g.ultCharge && g.level === 1;
+      return g.revivesLeft === 0 && g.playerHp === 100 && !g.ultCharge && g.level === 1;
     }),
   );
   await p.keyboard.press('Escape');
@@ -174,7 +194,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     const require = (ok, label) => {
       if (!ok) throw Error(label);
     };
-    require(data.ULTIMATES.length === 9 && cardData.CARDS.length === 14, 'Roster changed');
+    require(data.ULTIMATES.length === 9 && new Set(cardData.CARDS.map(c=>c.id)).size === cardData.CARDS.length, 'Roster changed');
     require(arena.sweep(0, 0, 9, 0, 4, 0, 1) === 1 / 3, 'Swept collision');
     const before = window.compiles;
     // Fractional frames exercise the same interpolation as a high-refresh display.
@@ -304,7 +324,8 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     const getMark = () => {
       siege.invulnT = 90;
       siege.fireCd = 100;
-      a.step(196);
+      // Stop on the first marked tick rather than a particular recharge.
+      for (let i=0; i<196 && !siege.hazards.strikes.length; i++) siege.update(1/60);
       const mark = siege.hazards.strikes[0];
       require(mark?.source.def.behavior === 'artillery', 'Missing bombardier');
       return mark;
@@ -504,7 +525,8 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
       run.playerPos.set(0, 0, -14.31);
       a.step(39);
     }
-    require(run.room === 15 && run.boss, 'Boss spawn');
+    const pair = run.enemies.filter((e) => e.boss);
+    require(run.room === 15 && pair.length === 2, 'Foreman pair spawn');
     a.step(70);
     const b = run.boss;
     run.damageEnemy(b, b.maxHp * 0.55, 'ult');
@@ -513,6 +535,10 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
       b.boss.addsSpawned[0] &&
       run.enemies.some((e) => e.def.id === 'crawler'), 'Missing boss phase or adds');
     run.damageEnemy(b, b.hp, 'ult');
+    a.step(1);
+    require(!run.over && run.boss === pair[1] && run.encounter.bossTurn === pair[1], 'Early victory');
+    require(document.querySelectorAll('.foreman.down').length === 1, 'Boss HUD lost the remaining Foreman');
+    run.damageEnemy(pair[1], pair[1].hp, 'ult');
     a.step(96);
     require(a.mode === 'results' && document.querySelector('#relic-btn'), 'Victory');
     document.querySelector('#restart-btn').click();

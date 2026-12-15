@@ -1078,7 +1078,7 @@ const hydroponics: ZoneDef = {
 };
 
 const machinery = (deep: boolean): ZoneDef => ({
-  name: deep ? 'Машинный ряд — Глубина' : 'Машинный ряд',
+  name: deep ? 'Турбинный отсек' : 'Машинное отделение',
   doorStyle: 'bulkhead',
   floorTex: 'deck',
   wallTex: 'panel',
@@ -1566,7 +1566,7 @@ const controlDeck: ZoneDef = {
 };
 
 const fireControl: ZoneDef = {
-  name: 'Пост огня',
+  name: 'Пост управления огнём',
   doorStyle: 'blast',
   floorTex: 'deck',
   wallTex: 'panel',

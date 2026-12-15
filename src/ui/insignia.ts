@@ -16,9 +16,11 @@ const signs: Record<string, string> = {
   pierce: 'M3 24h40l-9-9m9 9-9 9 M12 7v11m0 12v11M23 7v11m0 12v11',
   litany: 'M5 18a20 20 0 0 1 36-4l-2-9m2 9-10-1M43 30a20 20 0 0 1-36 4l2 9m-2-9 10 1M14 24h20',
   whetted: 'M6 38 24 20l18 18 M6 24 24 6l18 18M24 31v12',
-  'tier-rite': 'M8 38 24 28l16 10V27L24 17 8 27zM8 15 24 5l16 10',
+  opening: 'M6 38 24 20l18 18 M6 24 24 6l18 18 M12 42h24',
+  guard: 'M6 13 24 5l18 8v12Q38 38 24 43 10 38 6 25z M14 16h20v7Q30 34 24 35 18 34 14 23z',
+  finisher: 'M7 6l17 16L41 6 M7 21l17 16 17-16 M12 43h24',
+  rebirth: 'M5 22l10 3V14l9-10 9 10v11l10-3-7 12-12 9-12-9z M18 25h12m-6-6v12',
   split: 'M24 43V7l-6 6m6-6 6 6M24 38 7 22V12l6 6m11 20 17-16V12l-6 6',
-  overcharge: 'M24 4 5 39h38zM24 15v12m0 4v3',
   vitality: 'M5 24h11l5-15 7 30 5-15h10',
   rank: 'M24 4 43 23 24 42 5 23z M24 15 32 23 24 31 16 23z',
   down: 'M6 12l18 12 18-12 M6 24l18 12 18-12',
@@ -29,9 +31,40 @@ export function sign(id: string) {
     stroke-width="2.6" stroke-linejoin="bevel" stroke-linecap="square"><path d="${signs[id] ?? signs.rank}"/></svg>`;
 }
 
+// The visor and split chevron echo the armour in the hangar.
+export const crest = `<svg class="crest" viewBox="0 0 174 68" fill="currentColor" aria-hidden="true">
+  <g id="wing">
+    <path d="M0 10h61l-4 9H11zm14 13h42l2 8H25zm15 12h30l3 7H39zm15 11h20l6 8H55z"/>
+    <path d="M8 5h53v2H8zm53 15 7-11 13-6v8l-9 5-7 12z"/>
+    <path d="M60 28h6l6 9v10l-5-4z"/>
+  </g><use href="#wing" transform="translate(174 0) scale(-1 1)"/>
+  <path fill-rule="evenodd" d="M84 0h6v9l11 6 6 13-4 6-2 14-9 9v-9H82v9l-9-9-2-14-4-6 6-13 11-6zM72 23l4 9 10 4-2-8zm30 0-4 9-10 4 2-8zm-20 15-3 7h16l-3-7z"/>
+  <path d="m84 51 3-2 3 2v12l-3 4-3-4z"/>
+</svg>`;
+
+export function socket(id: string) {
+  return `<span class="socket" aria-hidden="true">
+    <svg class="dial" viewBox="0 0 100 100" fill="none" stroke="currentColor">
+      <circle cx="50" cy="50" r="44" stroke-width="2" stroke-dasharray="54 15.115"/>
+      <circle cx="50" cy="50" r="39" stroke-width="4" stroke-dasharray="1 4.105"/>
+      <path d="M46 3h8l-4 7zM46 97h8l-4-7zM3 46v8l7-4zM97 46v8l-7-4z" fill="currentColor"/>
+    </svg>${sign(id)}</span>`;
+}
+
 // Single path wordmark, with negative cuts through the heavy strokes.
 export const logo = `<svg class="wordmark" viewBox="0 0 512 76" role="img" aria-label="ALTERRO">
-<g fill="currentColor" fill-rule="evenodd">
+<defs>
+<linearGradient id="stamp-metal" x2="0%" y2="100%">
+  <stop stop-color="#fff5db"/><stop offset=".46" stop-color="#dfd5ba"/>
+  <stop offset=".51" stop-color="#cdc4ad"/><stop offset="1" stop-color="#958971"/>
+</linearGradient>
+<pattern id="worn-stamp" patternUnits="userSpaceOnUse" width="512" height="76">
+  <rect width="512" height="76" fill="url(#stamp-metal)"/>
+  <image href="./pbr/recovery/concrete_floor_02/color.avif" width="512" height="76"
+    preserveAspectRatio="xMidYMid slice" style="mix-blend-mode:overlay"/>
+</pattern>
+</defs>
+<g fill="url(#worn-stamp)" fill-rule="evenodd">
 <path d="M0 75 28 1H51L78 75H56L39 23 22 75Z"/>
 <path fill="var(--ember)" d="m31 66 8-23 8 23Z"/>
 <path d="M84 1h20v57h36v17H84zM132 1h65v17h-22v57h-21V18h-22z"/>

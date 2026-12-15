@@ -68,6 +68,8 @@ class SfxEngine {
   private master!: GainNode;
   private lowpass!: BiquadFilterNode;
   private musicGain!: GainNode;
+  private strikeGain!: GainNode;
+  private strikeLocked = false;
   private buffers = new Map<string, AudioBuffer>();
   private lastPlay = new Map<string, number>();
   private droneNodes: { src: AudioBufferSourceNode; g: GainNode } | null = null;
@@ -97,7 +99,9 @@ class SfxEngine {
         this.lowpass.connect(this.ctx.destination);
         this.musicGain = this.ctx.createGain();
         this.musicGain.gain.value = 0.38; // louder base — tick() rides it from here
-        this.musicGain.connect(this.lowpass);
+        this.strikeGain = this.ctx.createGain();
+        this.strikeGain.gain.value = this.strikeLocked ? 0.025 : 1;
+        this.musicGain.connect(this.strikeGain).connect(this.lowpass);
       } catch {
         return null;
       }
@@ -284,6 +288,19 @@ class SfxEngine {
   setCombat(on: boolean) { this.combat = on; }
   setMusicEnabled(on: boolean) { this.musicOn = on; }
   get musicEnabled(): boolean { return this.musicOn; }
+
+  // Independent of the pause/mute and combat envelopes. Keep playback in sync.
+  setStrikeLock(locked: boolean) {
+    if (this.strikeLocked === locked) return;
+    this.strikeLocked = locked;
+    if (!this.ctx || !this.strikeGain) return;
+    const gain = this.strikeGain.gain;
+    const t = this.ctx.currentTime;
+    const start = gain.value;
+    gain.cancelScheduledValues(t);
+    gain.setValueAtTime(start, t);
+    gain.linearRampToValueAtTime(locked ? 0.025 : 1, t + (locked ? 0.18 : 0.16));
+  }
 
   private musicTarget(): number {
     if (!this.musicOn || this.musicMode === 'off') return 0;

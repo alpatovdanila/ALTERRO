@@ -42,11 +42,13 @@ await play({ width: 1024, height: 576 }, true, async (p) => {
     };
     // Include a live detonation at both sample times on the same simulation clock.
     s.blasts.ignite(a.game.playerPos, 1.6, 4);
+    s.ascension.rise(a.game.playerPos, 4, null);
+    const promotion = s.ascension.ring;
     const fields = meshes.map((m) => {
       scene.add(m);
       const still = pan(0, 0, 4.14),
         shifted = pan(80, 48, 4.14),
-        later = pan(0, 0, 4.28);
+        later = pan(0, 0, m === promotion ? 4.73 : 4.28);
       let n = 0,
         error = 0,
         advance = 0;
@@ -59,9 +61,34 @@ await play({ width: 1024, height: 576 }, true, async (p) => {
           error += Math.abs(still[i] - shifted[j]);
           advance += Math.abs(still[i] - later[i]);
         }
+      let rise;
+      if (m === promotion) {
+        // readPixels starts at the lower-left. A rising halo moves up in
+        // projected screen space, even with a stationary player and camera.
+        const center = (frame) => {
+          let y = 0,
+            weight = 0;
+          for (let i = 2; i < frame.length; i += 4) {
+            y += frame[i] * Math.floor(i / 4096);
+            weight += frame[i];
+          }
+          return y / weight;
+        };
+        rise = center(later) - center(still);
+      }
       m.removeFromParent();
       return {
-        source: m.material.uniforms.density ? 'detonation' : m === heat ? 'heat' : m.renderOrder === 6 ? 'smoke' : 'fire',
+        source:
+          m === promotion
+            ? 'level'
+            : m.material.uniforms.density
+              ? 'detonation'
+              : m === heat
+                ? 'heat'
+                : m.renderOrder === 6
+                  ? 'smoke'
+                  : 'fire',
+        rise,
         pixels: n,
         panDiff: error / n,
         animationDiff: advance / n,
@@ -99,7 +126,14 @@ await play({ width: 1024, height: 576 }, true, async (p) => {
     };
   });
   console.table(stats.fields);
-  assert.equal(stats.fields.length, 4);
+  assert.deepEqual(stats.fields.map((f) => f.source).sort(), [
+    'detonation',
+    'fire',
+    'heat',
+    'level',
+    'smoke',
+  ]);
+  assert(stats.fields.find((f) => f.source === 'level').rise > 10, 'Level halo did not rise');
   assert(
     stats.fields.every((s) => s.pixels > 100 && s.panDiff < 0.1 && s.animationDiff > 0.1),
     'Camera movement changed an atmospheric field',
