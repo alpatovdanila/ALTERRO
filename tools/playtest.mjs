@@ -1,3 +1,5 @@
+import { checkDeck } from './deck-checks.mjs';
+import { checkCombat } from './combat-checks.mjs';
 import { play } from './harness.mjs';
 import assert from 'node:assert/strict';
 
@@ -63,14 +65,14 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
       const g = window.__alterro.game;
       return g.moving && g.shots.projectiles.length >= 2;
     }),
-    'Twin Barrel mobility in Overload',
+    'Twin Barrel mobility in Overcharge',
   );
   await p.keyboard.up('KeyW');
   await p.evaluate(() => {
     const a = window.__alterro,
       g = a.game;
     g.addDread(9999);
-    if (!g.overloadT || g.ultReady || g.ultCharge) throw Error('Overload self-charge');
+    if (!g.overloadT || g.ultReady || g.ultCharge) throw Error('Overcharge self-charge');
     g.invulnT = 0;
     g.damagePlayer(999);
     a.step(80);
@@ -106,6 +108,8 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     await p.keyboard.press(key);
   }
 
+  console.log('Prop, firing lane and conveyor checks',await p.evaluate(checkDeck));
+  console.log('Combat and reward checks', await p.evaluate(checkCombat));
   const result = await p.evaluate(async () => {
     const [data, cardData, enemyData, arena] = await Promise.all([
       import('/src/data/ultimates.ts'),
@@ -201,6 +205,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
       g.solidObstacles = [];
       g.destructibles.length = 0;
       g.encounter.update = () => {};
+      if (difficulty === 'normal') g.room = 5;
       const e = g.spawnEnemy(enemyData.ENEMIES.spitter, 0, -1.5);
       const start = () => {
         e.state = 'chase';
@@ -222,7 +227,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
       const hand = orb.getWorldPosition(e.pos.clone());
       a.step(1);
       require(!orb.visible && e.state === 'recover', 'Charge persisted after release');
-      const count = difficulty === 'normal' ? 1 : 3;
+      const count = 3;
       require(shots.length === count, 'Wrong volley size');
       for (const p of shots) {
         require(Math.abs(p.vel.length() - 3.49 * g.rules.shotSpeed) < 1e-6, 'Glob speed');
@@ -285,7 +290,9 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     const retry = getMark();
     siege.damageEnemy(retry.source, retry.source.maxHp * 0.3, 'player');
     a.step(1);
-    require(!siege.hazards.strikes.length, 'Stagger failed to stop strike');
+    require(siege.hazards.strikes[0] === retry, 'Damage interrupted a marked strike');
+    a.step(90);
+    require(!siege.hazards.strikes.length && retry.source.state !== 'windup', 'Strike did not resolve');
     siege.restartRoom();
     getMark();
     a.step(90);

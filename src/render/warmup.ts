@@ -1,3 +1,4 @@
+import { Bolt } from './bolts';
 import { looseProps } from '../game/cover';
 import { orbitalTrace, warmScan } from '../game/ultimates';
 import { warmWheel } from '../ui/screens';
@@ -19,7 +20,6 @@ import {
   buildSingularity,
   buildMortarOrb,
   buildGlob,
-  buildBolt,
   buildOrb,
   buildXpMote,
 } from './meshes';
@@ -79,7 +79,7 @@ export async function warmup(
   hide(buildSingularity(1));
   hide(buildMortarOrb());
   hide(buildGlob());
-  hide(buildBolt());
+  hide(new Bolt(0xffdf8a));
   hide(buildOrb());
   hide(buildXpMote());
   const barrel = looseProps.barrel[0];
@@ -89,6 +89,7 @@ export async function warmup(
   // Exercise the first impacts, broadphase and contact solver during boot.
   gore.physics.fracture({ kind: 'barrel', pos: deep, r: 0.55, hp: 1, fuse: 0, mesh: barrel, collider: null });
   for (let i = 0; i < 48; i++) gore.physics.update(1 / 60);
+  particles.explosion(deep);
   particles.sparks(deep, 2);
   particles.puff(deep, 2);
   particles.mist(deep, 2);

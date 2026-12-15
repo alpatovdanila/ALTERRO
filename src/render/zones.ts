@@ -1,3 +1,4 @@
+import { Belt, machineryBelts } from '../game/conveyors';
 import { salvage } from './salvage';
 import { barrier, corpse, fits, prop, reservations, spill } from './aftermath';
 import { group, rod, light } from './kit';
@@ -28,7 +29,15 @@ export interface ZoneVent {
   ttl?: number;
 }
 
+export interface FloorCup {
+  x: number;
+  z: number;
+  yaw: number;
+}
+
 export interface RoomBuild {
+  belts?: Belt[];
+  floorCups?: FloorCup[];
   reservations?: Collider[];
   colliders: Collider[];
   vents: ZoneVent[];
@@ -761,11 +770,6 @@ const quarters: ZoneDef = {
         z = i < 5 ? -3.34 + Math.sin(i * 3.86) * 0.362 : -2.91 + Math.sin(i * 2.83) * 1.13;
       panelPart(0.2, 0.009, 0.28, std(0xc6bca2, 0.97, 0), x, 0.02, z, g, rng.next() * 3);
     }
-    const lampMat = new THREE.MeshBasicMaterial({ color: 0xffe8be });
-    panelPart(0.14, 0.2, 0.14, lampMat, -4.25, 0.12, -11.53, g);
-    const pl = pointLight(0xffe8be, 6, 5, -4.25, 0.61, -11.53, g);
-    fx.pulseLight(pl, 6, 1.5, 11); // guttering
-    fx.blink(lampMat, 0xffe8be, 0x554a38, 11, 2);
 
     // people LIVED here — the deck lighting still runs warm and steady
     for (const [wx, wz] of [
@@ -832,6 +836,7 @@ const messHall: ZoneDef = {
   decorate(g, rng, fx) {
     const colliders: Collider[] = [];
     const vents: ZoneVent[] = [];
+    const floorCups: FloorCup[] = [];
     const table = std(0x4e4438, 0.7, 0.35);
     const bench = std(0x3c3830, 0.75, 0.3);
     // four long mess tables — cover spines in both halves of the hall
@@ -863,14 +868,12 @@ const messHall: ZoneDef = {
       if (broken) {
         barrier(colliders, x + 1.52 * Math.sin(yaw), z + 1.52 * Math.cos(yaw), yaw - 0.19, length, 0.32);
         for (let i = 0; i < 8; i++) {
-          const cup = prop(hall, 'Cup', i * 0.476 - 1.6, 0.088, -1.24 - rng.range(0, 1.35), i * 0.94);
-          cup.rotateX(Math.PI / 2);
-          const p = cup.position;
-          reservations(g).push({
-            x: x + p.x * Math.cos(yaw) + p.z * Math.sin(yaw),
-            z: z + p.z * Math.cos(yaw) - p.x * Math.sin(yaw),
-            r: 0.14,
-          });
+          // Cache only the spill layout. Each visit gets fresh, breakable cups.
+          const u = i * 0.476 - 1.6;
+          const v = -1.24 - rng.range(0, 1.35);
+          const cx = x + u * Math.cos(yaw) + v * Math.sin(yaw);
+          const cz = z + v * Math.cos(yaw) - u * Math.sin(yaw);
+          floorCups.push({ x: cx, z: cz, yaw: yaw + i * 0.94 });
         }
         spill(hall, -0.12, -1.38, 4, 1.2, 0.25, 0x70472e);
         spill(hall, -0.72, 0.54, 4.77, 0.57, -0.39, 0x261d1a);
@@ -918,7 +921,7 @@ const messHall: ZoneDef = {
     corpse(g, rng, -5.16, -5.46, false, 0.19);
     corpse(g, rng, 7.44, 6.85, false, -0.49);
     corpse(g, rng, 3.24, 8.48, false, 1.42);
-    return { colliders, vents };
+    return { colliders, vents, floorCups };
   },
 };
 
@@ -1180,7 +1183,7 @@ const machinery = (deep: boolean): ZoneDef => ({
     colliders.push({ x: deskX, z: deskZ, r: 0.7 });
     if (deep) corpse(g, rng, -6.03, -6.21, true, 1.28);
     else corpse(g, rng, 4.5, -5.39, false, -0.61);
-    return { colliders, vents };
+    return { colliders, vents, belts: machineryBelts(deep) };
   },
 });
 
@@ -1199,6 +1202,7 @@ const coolantDucts: ZoneDef = {
     const colliders: Collider[] = [];
     const vents: ZoneVent[] = [];
     const pipeMat = std(0x46525e, 0.4, 0.85);
+    const belts: Belt[] = [];
     // floor trunk lines you have to move around
     for (const pz of [-8.5, -1, 7]) {
       const gap = (pz < -3 ? -3.93 : pz > 0 ? -1.67 : 3.88) + rng.range(-0.47, 0.47);
@@ -1259,6 +1263,21 @@ const coolantDucts: ZoneDef = {
         }
       }
       reservations(g).push({ x: gap, z: pz, r: 1.78 });
+      // Feed each crossing from the side wall into the actual pipe gap.
+      // Both openings shift between the two cached cooling layouts.
+      if (pz < 0) {
+        const z = pz < -3 ? -4.76 : 3.04;
+        belts.push(
+          new Belt(
+            'express',
+            [
+              [pz < -3 ? 10.83 : -10.83, z],
+              [gap, z],
+            ],
+            9.6,
+          ),
+        );
+      }
     }
     // wall pipe tiers — the loop wraps the whole chamber
     for (const side of [-1, 1]) {
@@ -1289,7 +1308,7 @@ const coolantDucts: ZoneDef = {
       const cl = pointLight(0x8ec8ff, 20, 14, 0, 2.6, lz, g);
       fx.pulseLight(cl, 20, 2, 0.5, lz);
     }
-    return { colliders, vents };
+    return { colliders, vents, belts };
   },
 };
 

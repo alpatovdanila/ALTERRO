@@ -1,0 +1,146 @@
+export async function checkDeck() {
+  const a = window.__alterro;
+  const assert = (ok, reason) => {
+    if (!ok) throw Error(reason);
+  };
+  const key = (code, down) => window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code }));
+  const before = window.compiles;
+  a.beginRun('overload', 'runandgun', 724, 'hard');
+  const g = a.game;
+  const results = { mugs: [] };
+
+  function clear(n) {
+    g.loadRoom(n, false);
+    g.enemies.length = 0;
+    g.fireCd = g.invulnT = 100;
+    g.encounter.update = () => {};
+  }
+
+  for (let visit = 0; visit < 2; visit++) {
+    clear(7);
+    const mugs = g.destructibles.filter((d) => d.kind === 'cup');
+    results.mugs.push(mugs.length);
+    assert(mugs.length >= 11, 'Missing floor cups');
+    for (const d of mugs) {
+      if (!g.destructibles.includes(d)) continue;
+      g.playerPos.copy(d.pos);
+      a.step(1);
+      assert(!d.mesh.parent && !g.destructibles.includes(d), 'Cup survived a footstep at ' + d.pos.toArray());
+    }
+    assert(!g.destructibles.some((d) => d.kind === 'cup'), 'Unbroken table spill');
+  }
+
+  const barrel = g.destructibles.find((d) => d.slide);
+  const c = barrel.collider;
+  c.x = c.z = 0;
+  barrel.mesh.position.copy(barrel.pos.set(0, 0, 0));
+  g.obstacles = [c, { x: 0, z: -5, r: 1 }];
+  g.refreshSolidObstacles();
+  g.playerPos.set(0, 0, 1.18);
+  g.playerVel.setScalar(0);
+  key('KeyW', true);
+  a.step(42);
+  assert(c.z < -2 && barrel.pos.z === c.z && barrel.mesh.position.z === c.z, 'Barrel and hitbox diverged');
+  assert(g.gore.physics.cover.get(c).position.z === c.z, 'Stale debris collider');
+  a.step(55);
+  key('KeyW', false);
+  assert(c.z >= -3.4 && c.z < -3.2 && g.playerPos.z >= c.z + 1.149, 'Pushed barrel through cover');
+  results.push = +(-c.z).toFixed(2);
+  let impact;
+  const explosion = g.particles.explosion.bind(g.particles);
+  g.particles.explosion = (p, ...args) => {
+    impact = p.clone();
+    explosion(p, ...args);
+  };
+  g.damageDestructible(barrel, 999);
+  assert(impact?.z === c.z && !g.obstacles.includes(c) && !barrel.mesh.parent, 'Explosion at old location');
+  g.particles.explosion = explosion;
+
+  const { losClear } = await import('/src/game/flowfield.ts');
+  for (const n of [9, 10, 11]) {
+    g.loadRoom(n, false);
+    assert(g.belts.filter((b) => b.drive === 'express').length === (n === 11 ? 2 : 0), 'Express layout ' + n);
+    const riders = g.enemies.filter((e) => e.mount);
+    assert(riders.length === (n === 9 ? 4 : n === 10 ? 2 : 0), 'Mounted turrets ' + n);
+    for (const e of g.enemies.filter((e) => !e.def.speed)) {
+      const p = g.playerPos;
+      const props = g.destructibles.map(({ pos, r }) => ({ x: pos.x, z: pos.z, r }));
+      assert(
+        losClear(e.pos.x, e.pos.z, p.x, p.z, g.obstacles, 0.25) &&
+          losClear(e.pos.x, e.pos.z, p.x, p.z, props, 0.15),
+        'Hidden mortar ' + n,
+      );
+      assert(e.pos.distanceTo(p) >= 6 && e.pos.distanceTo(p) <= 12, 'Bad mortar range');
+    }
+    const original = riders.map((e) => e.pos.clone());
+    for (const belt of g.belts) {
+      assert(
+        g.obstacles.every((o) => !belt.overlaps(o.x, o.z, o.r)),
+        'Cover on belt ' + n,
+      );
+      assert(
+        g.destructibles.every((d) => !belt.overlaps(d.pos.x, d.pos.z, d.r)),
+        'Loose prop on belt ' + n,
+      );
+    }
+    g.enemies.splice(0, g.enemies.length, ...riders);
+    g.invulnT = g.fireCd = 120;
+    a.step(72);
+    assert(
+      riders.every((e, i) => e.pos.distanceTo(original[i]) > 0.4),
+      'Motion missing ' + n,
+    );
+    if (n === 9) {
+      const e = riders[1];
+      g.shots.fireVolley(e);
+      a.step(1, 0.5);
+      const stream = a.stage.bolts.batches[0];
+      assert(
+        stream.trail.count === 1 && stream.light.count === 1 && stream.tip.count === 1,
+        'Missing streak',
+      );
+      a.step(46);
+      assert(stream.trail.count === 0, 'Spent shot still visible');
+      assert(e.hp < e.maxHp, 'Auto-fire missed a moving turret');
+      const belt = e.mount.belt;
+      const start = e.pos.clone();
+      a.step(Math.round((60 * belt.length) / belt.speed));
+      assert(e.pos.distanceTo(start) < 0.04, 'Loop seam or drift');
+      results.lap = +(belt.length / belt.speed).toFixed(2);
+    }
+    if (n === 10) {
+      const belt = riders[0].mount.belt;
+      a.step(562);
+      const far = riders[0].pos.z;
+      a.step(180);
+      assert(far < -7 && riders[0].pos.z > far + 1 && belt.direction.value < 0, 'Shuttle failed to reverse');
+    }
+    g.restartRoom();
+    assert(
+      g.belts.every((b) => b.time === 0 && b.travel === 0),
+      'Moving tracks retained previous room time',
+    );
+    g.enemies.length = 0;
+    for (const b of g.belts.filter((b) => b.drive === 'express')) {
+      const p = g.playerPos;
+      g.playerVel.setScalar(0);
+      b.sample(0.25 - b.travel, p);
+      const origin = p.clone();
+      a.step(60);
+      assert(Math.abs(p.distanceTo(origin) - 9.6) < 0.01, 'Express speed ' + n + ' ' + p.distanceTo(origin));
+      a.step(120);
+      const end = b.stops.at(-1);
+      assert(Math.hypot(p.x - end.x, p.z - end.z) < 0.01, 'Express overshoot ' + n);
+      g.playerVel.setScalar(0);
+      b.sample(0.25 - b.travel, p);
+      key(n === 11 ? 'KeyW' : 'KeyD', true);
+      a.step(45);
+      key(n === 11 ? 'KeyW' : 'KeyD', false);
+      assert(!b.overlaps(p.x, p.z, 0), 'Cannot step off belt ' + n);
+    }
+  }
+  g.loadRoom(12, false);
+  assert(!g.belts.length, 'Active belt in reactor');
+  assert(window.compiles === before, 'Late shader compilation on deck');
+  return results;
+}

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Game, Enemy } from './game';
-import { BILE, ENEMIES } from '../data/enemies';
+import { BILE, BOSS_RUSH, RAM, SHOCK, ENEMIES } from '../data/enemies';
 import { HALF_D, HALF_W, constrain, separate } from './arena';
 import { losClear } from './flowfield';
 import { sfx } from '../core/sfx';
@@ -19,6 +19,8 @@ export class Behavior {
       e.attackCd = Math.max(0, e.attackCd - dt / this.g.rules.cooldown);
 
       // knockback integrates for everything, even mid-attack
+      // Keep the advertised electrical field fixed throughout its channel.
+      if (e.def.behavior === 'shocker' && e.state === 'windup') e.kb.set(0, 0, 0);
       if (e.kb.lengthSq() > 0.001) {
         e.pos.addScaledVector(e.kb, dt);
         e.kb.multiplyScalar(Math.exp(-7 * dt));
@@ -116,11 +118,11 @@ export class Behavior {
           this.enemyChase(e, dt);
           break;
         case 'windup':
-          // Resolve the spore after this tick's impacts so the last shot can stop it.
+          // Resolve the spore after impacts so a lethal hit can still stop it.
           if (e.def.behavior === 'artillery') break;
           // Track during growth. Once full, the orb and the volley share a locked heading.
-          if (e.def.behavior === 'ranged' && e.stateT > BILE.hold) {
-            const target = this.predict(e, BILE.speed);
+          if (e.bileFan && e.stateT > BILE.hold) {
+            const target = this.predict(e, BILE.fanSpeed);
             if (target) e.facing = Math.atan2(target.x - e.pos.x, target.z - e.pos.z);
           }
           e.stateT -= dt;
@@ -130,7 +132,8 @@ export class Behavior {
           }
           if (e.stateT <= 0) {
             if (e.def.behavior === 'ranged') {
-              if (!e.frenzied || this.acquireTargetPos(e)) this.g.shots.fireBile(e);
+              const target = e.bileFan ? this.acquireTargetPos(e) : this.predict(e, BILE.singleSpeed);
+              if (target) this.g.shots.fireBile(e, target);
               e.state = 'recover';
               e.stateT = BILE.recovery;
             } else if (e.def.behavior === 'turret') {
@@ -144,7 +147,7 @@ export class Behavior {
               e.stateT = 1.2;
             } else if (e.def.behavior === 'charger') {
               e.state = 'lunge';
-              e.stateT = 0.9;
+              e.stateT = RAM.duration;
               e.lungeHit = false;
             } else {
               e.state = 'lunge';
@@ -156,7 +159,7 @@ export class Behavior {
         case 'lunge': {
           e.stateT -= dt;
           const isRam = e.def.behavior === 'charger';
-          e.pos.addScaledVector(e.lungeDir, e.def.speed * (isRam ? 7 : 3.6) * dt);
+          e.pos.addScaledVector(e.lungeDir, (isRam ? RAM.speed : e.def.speed * 3.6) * dt);
           e.walkPhase += dt * 12;
           e.animSpeed = 1;
           this.tryContactHit(e);
@@ -179,7 +182,7 @@ export class Behavior {
               break;
             }
           }
-          if (e.stateT <= 0) {
+          if (e.stateT <= 1e-8) {
             e.state = 'recover';
             e.stateT = e.def.behavior === 'elite' ? 0.9 : isRam ? 0.8 : 0.5;
           }
@@ -256,7 +259,11 @@ export class Behavior {
 
     // rooted mortar: aim, wait, lob — the whole room is in range
     if (e.def.behavior === 'turret') {
-      if (e.attackCd <= 0) {
+      // Hold fire behind a piston and wind up when the lane opens again.
+      if (
+        e.attackCd <= 0 &&
+        losClear(e.pos.x, e.pos.z, targetPos.x, targetPos.z, this.g.solidObstacles, 0.12)
+      ) {
         e.state = 'windup';
         e.stateT = 0.9;
         e.attackCd = 2.9; // mortars land more often
@@ -275,7 +282,9 @@ export class Behavior {
         e.animSpeed = 1;
       } else if (e.attackCd <= 0) {
         e.state = 'windup';
-        e.stateT = 0.9;
+        e.stateT = SHOCK.windup;
+        e.animSpeed = 0;
+        e.kb.set(0, 0, 0);
         e.attackCd = 3.0;
       }
       return;
@@ -283,7 +292,7 @@ export class Behavior {
 
     // charger: stalk, then wind up a room-crossing ram (aim locks at windup start)
     if (e.def.behavior === 'charger' && !e.frenzied) {
-      if (dist > 8 || e.attackCd > 0) {
+      if (dist > RAM.trigger || e.attackCd > 0) {
         const nav = this.navDir(e, targetPos, dir);
         e.pos.addScaledVector(nav, e.def.speed * speedMult * dt);
         e.facing = Math.atan2(nav.x, nav.z);
@@ -291,7 +300,7 @@ export class Behavior {
         e.animSpeed = 1;
       } else {
         e.state = 'windup';
-        e.stateT = 0.9;
+        e.stateT = RAM.windup;
         e.attackCd = 4.2;
         e.lungeDir.copy(dir);
         sfx.slamWarn();
@@ -315,8 +324,8 @@ export class Behavior {
       e.animSpeed = 0.7;
       if (e.attackCd <= 0 && dist < range + 2) {
         e.state = 'windup';
-        e.stateT = BILE.grow + BILE.hold;
-        e.animSpeed = 0;
+        e.stateT = e.bileFan ? BILE.grow + BILE.hold : 0.55;
+        if (e.bileFan) e.animSpeed = 0;
         e.attackCd = 1.9; // spitters keep the air busy
       }
       return;
@@ -337,8 +346,8 @@ export class Behavior {
       e.animSpeed = 1;
     } else if (e.attackCd <= 0) {
       e.state = 'windup';
-      // Frenzied spitters close to melee range but still telegraph the full volley.
-      if (e.def.behavior === 'ranged') {
+      // Frenzied fan attacks still telegraph the full volley at melee range.
+      if (e.bileFan) {
         e.stateT = BILE.grow + BILE.hold;
         e.animSpeed = 0;
       } else {
@@ -351,7 +360,7 @@ export class Behavior {
 
   /** shocker discharge: instant arc to its target if still in range — outrange it during the channel */
   private shockerZap(e: Enemy) {
-    const range = (e.def.range ?? 5) + 1.5;
+    const range = SHOCK.radius;
     const from = e.pos.clone().setY(1.4 * e.def.scale);
     const targetPos = this.acquireTargetPos(e);
     if (!targetPos) return;
@@ -455,7 +464,7 @@ export class Behavior {
         if (b.cooldown <= 0) {
           if (dist > 4.5) {
             b.attack = 'charge-warn';
-            b.attackT = 0.7;
+            b.attackT = BOSS_RUSH.windup;
             b.chargeDir.copy(dir);
             sfx.bossRoar();
           } else {
@@ -471,16 +480,19 @@ export class Behavior {
       }
       case 'charge-warn':
         b.attackT -= dt;
-        if (b.attackT > 0.28) b.chargeDir.copy(dir); // commit before launch
+        if (b.attackT > 0.28)
+          b.chargeDir.copy(dir); // commit before launch
+        else e.facing = Math.atan2(b.chargeDir.x, b.chargeDir.z);
         if (b.attackT <= 0) {
           b.attack = 'charging';
-          b.attackT = 1.1;
+          b.attackT = BOSS_RUSH.duration;
           b.chargeHit = false;
         }
         break;
       case 'charging': {
         b.attackT -= dt;
-        e.pos.addScaledVector(b.chargeDir, 9 * dt);
+        e.facing = Math.atan2(b.chargeDir.x, b.chargeDir.z);
+        e.pos.addScaledVector(b.chargeDir, BOSS_RUSH.speed * dt);
         if (!b.chargeHit && e.pos.distanceTo(this.g.playerPos) < e.radius + 0.7) {
           b.chargeHit = true;
           this.g.damagePlayer(e.damage * 1.4);
@@ -490,7 +502,7 @@ export class Behavior {
           e.pos.x >= HALF_W - e.radius ||
           e.pos.z <= -HALF_D + e.radius ||
           e.pos.z >= HALF_D - e.radius;
-        if (hitWall || b.attackT <= 0) {
+        if (hitWall || b.attackT <= 1e-8) {
           this.g.stage.addShake(0.5);
           sfx.slamWarn();
           b.attack = 'idle';

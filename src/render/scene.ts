@@ -1,3 +1,6 @@
+import { Bolts } from './bolts';
+import { fitConveyors } from './conveyors';
+import { Detonations } from './detonations';
 import { setAperture } from './skylight';
 import { assignPool, rigFor, supply } from './lighting';
 import { weatherParts } from './patina';
@@ -77,6 +80,8 @@ export class Stage {
   camera: THREE.PerspectiveCamera;
   private pipeline: Pipeline;
   private effects: Effects;
+  private blasts: Detonations;
+  private bolts: Bolts;
   private elapsed = 0;
   private effectClock = { value: 0 };
   get gtao() {
@@ -102,6 +107,7 @@ export class Stage {
   private doorGlow!: THREE.PointLight;
   private doorLampMat!: THREE.MeshBasicMaterial;
   private roomGroup: THREE.Group | null = null;
+  private belts: RoomBuild['belts'];
   /** walls / perimeter / door — rebuilt per room to match the zone's theme */
   private shellGroup: THREE.Group | null = null;
   private wallMat!: THREE.MeshStandardMaterial;
@@ -160,6 +166,8 @@ export class Stage {
     const doorY = this.doorSlab.position.y;
     return () => {
       Object.assign(this, state);
+      this.belts = build.belts;
+      this.belts?.forEach((belt) => belt.reset());
       for (const [mesh, parent] of fixtures ?? []) if (!mesh.parent) parent.add(mesh);
       this.spins.forEach((s, i) => s.o.quaternion.copy(originals[i]));
       this.scene.add(state.roomGroup, state.shellGroup);
@@ -229,6 +237,8 @@ export class Stage {
     this.scene.matrixAutoUpdate = false;
     this.scene.matrixWorldAutoUpdate = false;
     this.effects = new Effects(this.scene, this.effectClock);
+    this.bolts = new Bolts(this.scene);
+    this.blasts = new Detonations(this.scene, this.effectClock);
     this.scene.background = new THREE.Color(0x08080a);
     this.scene.fog = new THREE.FogExp2(0x0a0908, 0.011);
 
@@ -909,6 +919,7 @@ export class Stage {
       piston: (o, amp, speed, phase = 0) => this.pistons.push({ o, baseY: o.position.y, amp, speed, phase }),
     };
     const build = zone.decorate(this.roomGroup, rng, fx);
+    if (build.belts) fitConveyors(this.roomGroup, build.belts);
     this.details = detailRoom(this.roomGroup, zone, opts.room, build);
     this.surface.stamp(opts.room, zone, build, key);
 
@@ -992,7 +1003,9 @@ export class Stage {
   }
 
   addShake(amount: number) {
-    this.trauma = Math.min(1, this.trauma + amount);
+    // A volley may land dozens of times in a tick. Preserve a heavy blast
+    // without pinning camera shake at maximum throughout sustained fire.
+    this.trauma = Math.min(1, Math.max(this.trauma, amount) + 0.18 * Math.min(this.trauma, amount));
   }
 
   /** live GTAO tuning (F4 dev panel): blend intensity + material params */
@@ -1039,6 +1052,7 @@ export class Stage {
     l.position.set(0, -50, 0);
     l.userData.free = true;
     l.userData.life = 0;
+    l.userData.flare = false;
   }
 
   releaseAllLights() {
@@ -1061,7 +1075,17 @@ export class Stage {
     this.effects.pulse(...args);
   }
 
+  detonate(pos: THREE.Vector3, size: number) {
+    this.blasts.ignite(pos, size, this.elapsed);
+    const flash = this.lendLight(0xff923d, 62 * size, 7 * size);
+    if (!flash) return;
+    flash.position.set(pos.x, pos.y + 0.9 * size, pos.z);
+    flash.userData.life = 0.44;
+    flash.userData.flare = true;
+  }
+
   resetEffects() {
+    this.blasts.clear();
     this.effects.clear();
     this.trauma = this.camLift = this.camLiftTarget = this.muzzleT = this.muzzle.intensity = 0;
     this.mood = null;
@@ -1082,7 +1106,9 @@ export class Stage {
     const now = (this.elapsed += dt);
     instrumentClock.value += dt;
     this.effects.update(dt);
+    this.blasts.update(now);
     for (const l of this.lightPool) {
+      if (l.userData.flare) l.intensity *= Math.exp(-dt * 11);
       if (l.userData.life > 0 && (l.userData.life -= dt) <= 0) this.releaseLight(l);
     }
     // The damaged work lights dim independently. Each fixture and its pool fade
@@ -1171,7 +1197,8 @@ export class Stage {
     // Follow the player's feet, keeping the same viewing angle and field of view.
     // Ease off horizontally only near the hull, where there is no more deck.
     this.trauma = Math.max(0, this.trauma - dt * 2.6);
-    const sh = this.trauma * 0.55;
+    const sh = this.trauma * 0.19;
+    const t = this.elapsed;
     const edge = playerX / (ARENA_W / 2);
     const width = THREE.MathUtils.clamp((this.camera.aspect - 0.6) * 0.19, 0, 0.32);
     const camX = playerX * (0.985 - width * edge * edge);
@@ -1181,9 +1208,9 @@ export class Stage {
       target + THREE.MathUtils.clamp((this.camFocusZ - target) * Math.exp(-dt * 13), -0.65, 0.65);
     this.camLift += (this.camLiftTarget - this.camLift) * Math.min(1, dt * 3);
     this.camera.position.set(
-      this.camBase.x + camX + (Math.random() - 0.5) * sh * 1.0,
-      this.camBase.y + this.camLift + (Math.random() - 0.5) * sh * 0.8,
-      this.camBase.z + this.camFocusZ + (Math.random() - 0.5) * sh * 0.6,
+      this.camBase.x + camX + sh * (0.61 * Math.sin(t * 61) + 0.39 * Math.sin(t * 85)),
+      this.camBase.y + this.camLift + sh * 0.75 * Math.cos(t * 72),
+      this.camBase.z + this.camFocusZ + sh * 0.51 * Math.sin(t * 52),
     );
     this.camera.lookAt(tmpV.set(camX, 0, this.camFocusZ));
   }
@@ -1191,6 +1218,7 @@ export class Stage {
   /** Tear down the room and return to the hangar lighting. */
   clearRoom() {
     this.details = undefined;
+    this.belts = undefined;
     this.gateOpen = false;
     this.resetEffects();
     this.fogMesh.count = 0;
@@ -1239,9 +1267,11 @@ export class Stage {
 
   render(delay = 0) {
     this.effectClock.value = this.elapsed - delay;
+    if (this.belts) for (const belt of this.belts) belt.draw(delay);
     this.matchLights();
     this.scene.updateMatrixWorld();
     this.key.shadow.needsUpdate = !this.hangar.root.parent;
+    this.bolts.draw(this.camera);
     this.pipeline.render(this.trauma);
   }
 }

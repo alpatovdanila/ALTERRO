@@ -1,4 +1,4 @@
-import { BILE } from '../data/enemies';
+import { BILE, RAM } from '../data/enemies';
 import type { Enemy } from '../game/game';
 import type { AnimRig } from './meshes';
 
@@ -21,6 +21,36 @@ function walk(rig: AnimRig, phase: number, amount: number, armScale = 0.7) {
 export function animateEnemy(e: Enemy, time: number) {
   const rig = e.mesh.rig;
   const b = e.def.behavior;
+
+  if (e.bileFan) {
+    const winding = e.state === 'windup';
+    const growth = winding ? Math.min(1, (BILE.grow + BILE.hold - e.stateT) / BILE.grow) : 0;
+    // Cup both claws around the seed, then let the arms fall away after release.
+    const lift = winding
+      ? 1 - (1 - growth) ** 5
+      : e.state === 'recover'
+        ? Math.max(0, 1 - (BILE.recovery - e.stateT) / 0.28) ** 2
+        : 0;
+    const gait = e.animSpeed * (1 - lift);
+    walk(rig, e.walkPhase, 0.55 * gait, 0);
+    const swing = 0.38 * Math.sin(e.walkPhase) * gait;
+    const pitch = -1.08 * lift;
+    rig.armL?.rotation.set(pitch - swing, 0.43 * lift, 0, 'YXZ');
+    rig.armR?.rotation.set(pitch + swing, -0.43 * lift, 0, 'YXZ');
+    if (rig.torso) {
+      rig.torso.rotation.x = 0.025 * Math.sin(time * 1.9 + e.walkPhase) * (1 - lift);
+      rig.torso.rotation.z = Math.sin(e.walkPhase) * 0.07 * gait;
+    }
+    if (rig.head) rig.head.rotation.y = Math.sin(time * 0.9 + e.walkPhase) * 0.12 * (1 - lift);
+    if (rig.charge) {
+      rig.charge.visible = winding;
+      if (winding) {
+        rig.charge.position.set(0, 0.42 + 0.43 * lift, BILE.reach - 0.23 * (1 - lift));
+        rig.charge.scale.setScalar(0.06 + 0.94 * growth);
+      }
+    }
+    return;
+  }
 
   switch (b) {
     case 'artillery': {
@@ -52,35 +82,6 @@ export function animateEnemy(e: Enemy, time: number) {
       }
       break;
     }
-    case 'ranged': {
-      const winding = e.state === 'windup';
-      const growth = winding ? Math.min(1, (BILE.grow + BILE.hold - e.stateT) / BILE.grow) : 0;
-      // Cup both claws around the seed, then let the arms fall away after release.
-      const lift = winding
-        ? 1 - (1 - growth) ** 5
-        : e.state === 'recover'
-          ? Math.max(0, 1 - (BILE.recovery - e.stateT) / 0.28) ** 2
-          : 0;
-      const gait = e.animSpeed * (1 - lift);
-      walk(rig, e.walkPhase, 0.55 * gait, 0);
-      const swing = 0.38 * Math.sin(e.walkPhase) * gait;
-      const pitch = -1.08 * lift;
-      rig.armL?.rotation.set(pitch - swing, 0.43 * lift, 0, 'YXZ');
-      rig.armR?.rotation.set(pitch + swing, -0.43 * lift, 0, 'YXZ');
-      if (rig.torso) {
-        rig.torso.rotation.x = 0.025 * Math.sin(time * 1.9 + e.walkPhase) * (1 - lift);
-        rig.torso.rotation.z = Math.sin(e.walkPhase) * 0.07 * gait;
-      }
-      if (rig.head) rig.head.rotation.y = Math.sin(time * 0.9 + e.walkPhase) * 0.12 * (1 - lift);
-      if (rig.charge) {
-        rig.charge.visible = winding;
-        if (winding) {
-          rig.charge.position.set(0, 0.42 + 0.43 * lift, BILE.reach - 0.23 * (1 - lift));
-          rig.charge.scale.setScalar(0.06 + 0.94 * growth);
-        }
-      }
-      break;
-    }
     case 'shocker': {
       walk(rig, e.walkPhase, 0.5 * e.animSpeed, 0.3);
       if (rig.torso) rig.torso.rotation.z = Math.sin(e.walkPhase) * 0.06 * e.animSpeed;
@@ -98,7 +99,7 @@ export function animateEnemy(e: Enemy, time: number) {
       walk(rig, e.walkPhase * 1.6, 0.7 * e.animSpeed, 0);
       if (rig.torso) {
         if (e.state === 'windup') {
-          rig.torso.position.y = 0.42 - 0.1 * (1 - e.stateT / 0.9); // crouch
+          rig.torso.position.y = 0.42 - 0.1 * (1 - e.stateT / RAM.windup); // crouch
           rig.torso.rotation.x = 0.12;
         } else if (e.state === 'lunge') {
           rig.torso.position.y = 0.42;
@@ -126,7 +127,7 @@ export function animateEnemy(e: Enemy, time: number) {
       break;
     }
     default: {
-      // melee / elite bipeds
+      // melee / single-shot ranged / elite bipeds
       const heavy = b === 'elite';
       walk(rig, e.walkPhase, (heavy ? 0.35 : 0.55) * e.animSpeed);
       if (rig.torso) {

@@ -1,3 +1,4 @@
+import type { Stage } from './scene';
 import { changed, preparePool } from './instances';
 import * as THREE from 'three';
 import { FX_LAYER } from './pipeline';
@@ -57,7 +58,7 @@ function makeP(): P {
 }
 
 // ---------------------------------------------------------------- atlas
-// Small sparks, splashes and detonations use public/particles frame
+// Small sparks and splashes use public/particles frame
 // sequences packed into ONE 256×256 atlas (8×8 grid of 32px cells) at boot.
 // Each particle carries a frame range and flips through it over its life.
 
@@ -96,7 +97,6 @@ export const particlesReady = (async () => {
   const ctx = atlasCanvas.getContext('2d')!;
   const seq = (base: string, n: number) => Array.from({ length: n }, (_, i) => `particles/${base}_${i}.png`);
   const families: [string, string[]][] = [
-    ['explosion', seq('explosion', 16)],
     ['effect', seq('effect', 8)],
     ['generic', seq('generic', 8)],
     ['splash', seq('splash', 4)],
@@ -314,7 +314,11 @@ export class Particles {
   private smoke: Pool;
   private rand: () => number;
 
-  constructor(scene: THREE.Scene, rand: () => number) {
+  constructor(
+    private stage: Stage,
+    rand: () => number,
+  ) {
+    const scene = stage.scene;
     this.rand = rand;
     this.add = new Pool(scene, ADD_MAX, THREE.AdditiveBlending, 1);
     this.smoke = new Pool(scene, SMOKE_MAX, THREE.NormalBlending, 0.34);
@@ -417,17 +421,37 @@ export class Particles {
     }
   }
 
-  /** one-shot detonation flipbook — barrels, orbital strikes, big deaths */
   explosion(pos: THREE.Vector3, size = 1) {
-    const p = this.add.spawn('explosion');
-    p.pos.set(pos.x, Math.max(pos.y, 1.0 * size), pos.z);
-    p.vel.set(0, 0.4, 0);
-    p.maxLife = p.life = 0.55;
-    p.size0 = 2.2 * size;
-    p.size1 = 2.9 * size;
-    p.c0.setRGB(1, 1, 1);
-    p.c1.setRGB(1, 0.85, 0.7);
-    p.spin = (this.rand() - 0.5) * 0.8;
+    this.stage.detonate(pos, size);
+    // Expanding skirt of ground dust with heavier, ballistic embers above it.
+    const start = this.rand() * 2 * Math.PI;
+    for (let i = 0; i < 9; i++) {
+      const a = start + (i + this.rand() * 0.6) * ((2 * Math.PI) / 9);
+      const dx = Math.cos(a),
+        dz = Math.sin(a);
+      const p = this.smoke.spawn('smoke');
+      const speed = size * (4 + 4 * this.rand());
+      p.pos.set(pos.x + dx * 0.3, 0.15, pos.z + dz * 0.3);
+      p.vel.set(dx * speed, 0.6 + this.rand(), dz * speed);
+      p.maxLife = p.life = 0.6 + this.rand() * 0.72;
+      p.size0 = 0.28 * size;
+      p.size1 = (1.3 + this.rand()) * size;
+      p.c0.setRGB(0.65, 0.24, 0.063);
+      p.c1.setRGB(0.055, 0.05, 0.045);
+      p.drag = 4.5;
+      p.spin = this.rand() - 0.5;
+      const hot = this.add.spawn('firefly');
+      hot.pos.copy(pos);
+      hot.vel.set(dx * speed, 2 + this.rand() * 5, dz * speed);
+      hot.maxLife = hot.life = 0.4 + this.rand() * 0.56;
+      hot.size0 = 0.046 + this.rand() * 0.07;
+      hot.size1 = 0.014;
+      hot.c0.setRGB(5, 1.26, 0.13);
+      hot.c1.setRGB(0.4, 0.024, 0.002);
+      hot.drag = 1.8;
+      hot.gravity = -15;
+      hot.stretch = true;
+    }
   }
 
   /** crackling electricity — shocker channels, relic at full charge, zap hits */

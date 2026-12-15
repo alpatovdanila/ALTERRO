@@ -1,4 +1,6 @@
 import type { Game } from './game';
+import { losClear } from './flowfield';
+import { firingPosition } from './firing-position';
 import { ENEMIES, type EnemyDef } from '../data/enemies';
 import { HALF_W, HALF_D, FINAL_ROOM } from './arena';
 import { sfx } from '../core/sfx';
@@ -139,6 +141,28 @@ export class Encounter {
     const { rules, difficulty } = this.g;
     let budget = (3.5 + n * 1.1) * 1.21 * rules.wave;
     const picks: EnemyDef[] = [];
+    // The opening battery replaces part of the existing wave. Never stack
+    // extra static mortars on top of it. Stagger the first salvo.
+    let riders = 0;
+    if (!reinforcement && this.g.belts.length) {
+      const g = this.g,
+        p = g.playerPos;
+      const props = g.destructibles.map(({ pos, r }) => ({ x: pos.x, z: pos.z, r }));
+      for (const belt of g.belts) {
+        for (const start of belt.mounts) {
+          const point = { x: 0, z: 0 };
+          belt.sample(start, point);
+          const { x, z } = point;
+          const distance = Math.hypot(x - p.x, z - p.z);
+          if (distance < 6 || distance > 12 || !losClear(x, z, p.x, p.z, g.obstacles, 0.28)) continue;
+          if (!losClear(x, z, p.x, p.z, props, 0.18)) continue;
+          const e = g.spawnEnemy(ENEMIES.polyp, x, z);
+          e.mount = { belt, start };
+          e.attackCd = (1 + 0.58 * riders++) / rules.cooldown;
+          budget -= e.def.cost;
+        }
+      }
+    }
     if (!reinforcement && (n === 5 || n === 10 || (n > 10 && this.g.rng.chance(0.35)))) {
       picks.push(ENEMIES.bulwark);
       budget -= ENEMIES.bulwark.cost;
@@ -162,7 +186,7 @@ export class Encounter {
       if (difficulty === 'nightmare') picks.push(n % 2 ? ENEMIES.ram : ENEMIES.spitter);
       budget -= n <= 3 ? 0 : 2.5;
     }
-    const pool = this.roomPool(n);
+    const pool = this.roomPool(n).filter(({ def }) => !riders || def.behavior !== 'turret');
     let guard = 60;
     while (budget > 0.4 && guard-- > 0) {
       const def = this.pickWeighted(pool);
@@ -172,11 +196,15 @@ export class Encounter {
     }
 
     const placed: { x: number; z: number }[] = [];
-    for (const def of picks) {
-      let x = 0;
-      let z = 0;
-      let valid = false;
-      for (let attempt = 0; attempt < 100; attempt++) {
+    for (const pick of picks) {
+      const fixed = pick.speed === 0;
+      const lane = fixed ? firingPosition(this.g, pick) : null;
+      // Preserve the wave when there is no clear lane. A spitter can reposition.
+      const def = fixed && !lane ? ENEMIES.spitter : pick;
+      let x = lane?.x ?? 0;
+      let z = lane?.z ?? 0;
+      let valid = !!lane;
+      for (let attempt = 0; !valid && attempt < 100; attempt++) {
         x = this.g.rng.range(-HALF_W + 1.6, HALF_W - 1.6);
         z = this.g.rng.range(-HALF_D + 1.6, HALF_D - 7.5);
         if (difficulty !== 'normal' && placed.length < 3 && attempt < 32) {
@@ -185,7 +213,6 @@ export class Encounter {
         }
         const dp = Math.hypot(x - this.g.playerPos.x, z - this.g.playerPos.z);
         if (dp < 6) continue;
-        if (def.behavior === 'artillery' && (dp > 12 || z > this.g.playerPos.z - 3.5)) continue;
         if (placed.some((p) => Math.hypot(p.x - x, p.z - z) < 1.4)) continue;
         if (
           this.g.obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + Math.max(0.8, def.radius + 0.25))

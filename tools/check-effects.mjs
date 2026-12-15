@@ -40,6 +40,8 @@ await play({ width: 1024, height: 576 }, true, async (p) => {
       camera.projectionMatrix.elements[9] -= (2 * y) / 576;
       return capture();
     };
+    // Include a live detonation at both sample times on the same simulation clock.
+    s.blasts.ignite(a.game.playerPos, 1.6, 4);
     const fields = meshes.map((m) => {
       scene.add(m);
       const still = pan(0, 0, 4.14),
@@ -59,7 +61,7 @@ await play({ width: 1024, height: 576 }, true, async (p) => {
         }
       m.removeFromParent();
       return {
-        source: m === heat ? 'heat' : m.renderOrder === 6 ? 'smoke' : 'fire',
+        source: m.material.uniforms.density ? 'detonation' : m === heat ? 'heat' : m.renderOrder === 6 ? 'smoke' : 'fire',
         pixels: n,
         panDiff: error / n,
         animationDiff: advance / n,
@@ -97,7 +99,7 @@ await play({ width: 1024, height: 576 }, true, async (p) => {
     };
   });
   console.table(stats.fields);
-  assert.equal(stats.fields.length, 3);
+  assert.equal(stats.fields.length, 4);
   assert(
     stats.fields.every((s) => s.pixels > 100 && s.panDiff < 0.1 && s.animationDiff > 0.1),
     'Camera movement changed an atmospheric field',

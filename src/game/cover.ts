@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Game, Destructible } from './game';
-import { zoneForRoom, type Collider } from '../render/zones';
+import { zoneForRoom, type Collider, type FloorCup } from '../render/zones';
 import { buildExplosiveBarrel, buildSmallProp } from '../render/meshes';
 import { HALF_D, HALF_W, FINAL_ROOM } from './arena';
 import { sfx } from '../core/sfx';
@@ -11,7 +11,7 @@ export const looseProps = {
   barrel: Array.from({ length: 2 }, () => buildExplosiveBarrel()),
   crate: Array.from({ length: 5 }, () => buildSmallProp('crate')),
   canister: Array.from({ length: 5 }, () => buildSmallProp('canister')),
-  cup: Array.from({ length: 5 }, () => buildSmallProp('cup')),
+  cup: Array.from({ length: 5 + 8 }, () => buildSmallProp('cup')),
 };
 
 export class Cover {
@@ -22,6 +22,7 @@ export class Cover {
     room: number,
     reserved: Collider[],
     zoneExplosives?: { x: number; z: number; r: number; mesh: THREE.Object3D }[],
+    floorCups: FloorCup[] = [],
   ) {
     // zone-authored explosives (ammo racks, fuel piles) become live barrels
     for (const ex of zoneExplosives ?? []) {
@@ -43,6 +44,8 @@ export class Cover {
         const x = this.g.rng.range(-HALF_W + 2, HALF_W - 2);
         const z = this.g.rng.range(-HALF_D + 2.5, HALF_D - 7);
         if (Math.abs(x) < 2.64 && (z < -10 || z > 6.7)) continue;
+        if (this.g.belts.some((b) => b.overlaps(x, z, 0.68))) continue;
+        if (floorCups.some((c) => Math.hypot(c.x - x, c.z - z) < 0.93)) continue;
         if (reserved.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + 0.67)) continue; // door lane
         if (this.g.obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + 1.2)) continue;
         if (this.g.destructibles.some((d) => Math.hypot(d.pos.x - x, d.pos.z - z) < 2)) continue;
@@ -65,6 +68,7 @@ export class Cover {
           kind: 'barrel',
           pos: new THREE.Vector3(s.x, 0, s.z),
           r: 0.55,
+          slide: new THREE.Vector3(),
           hp: 10,
           mesh,
           collider,
@@ -97,6 +101,22 @@ export class Cover {
         fuse: 0,
       });
     }
+    for (let i = 0; i < floorCups.length; i++) {
+      const { x, z, yaw } = floorCups[i];
+      const mesh = looseProps.cup[5 + i];
+      mesh.position.set(x, 0.088, z);
+      mesh.rotation.set(Math.PI / 2, yaw, 0, 'YXZ');
+      this.g.stage.scene.add(mesh);
+      this.g.destructibles.push({
+        kind: 'cup',
+        pos: new THREE.Vector3(x, 0, z),
+        r: 0.22,
+        hp: 1,
+        mesh,
+        collider: null,
+        fuse: 0,
+      });
+    }
   }
 
   damage(d: Destructible, amount: number) {
@@ -120,8 +140,7 @@ export class Cover {
       sfx.explosion();
       this.g.stage.addShake(0.55);
       this.g.stage.ring(d.pos, 4, 0xff8a3a, 0.4);
-      this.g.particles.explosion(p, 1.5); // the pack's detonation flipbook
-      this.g.particles.fire(p, 10, 1.6);
+      this.g.particles.explosion(p, 1.5);
       this.g.particles.sparks(p, 10, undefined, 1.6);
       this.g.particles.puff(p.clone().setY(0.8), 4, { size: 1.3, dark: true, life: 1.8 });
       this.g.gore.burst(p, rand, 10, 1.6, 'metal');
@@ -164,7 +183,7 @@ export class Cover {
       }
       if (d.collider) continue;
       if (
-        d.pos.distanceToSquared(this.g.playerPos) < (0.43 + d.r) ** 2 ||
+        d.pos.distanceToSquared(this.g.playerPos) < (0.55 + d.r) ** 2 ||
         this.g.enemies.some(
           (e) => e.state !== 'spawn' && d.pos.distanceToSquared(e.pos) < (e.radius + d.r * 0.82) ** 2,
         )

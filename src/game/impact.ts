@@ -35,15 +35,19 @@ export class Impact {
       if (this.g.rng.chance(0.3)) this.g.particles.electric(e.pos.clone().setY(0.7 * e.def.scale), 2);
     }
     e.aggroed = true; // pain wakes the distant ones
-    if (opts.dir && e.def.behavior !== 'boss' && e.def.behavior !== 'artillery') {
-      const force = (opts.kbForce ?? 3.2) / Math.max(0.5, e.def.scale);
+    if (opts.dir && !e.mount && e.def.behavior !== 'boss' && e.def.behavior !== 'artillery') {
+      let force = (opts.kbForce ?? 3.2) / Math.max(0.5, e.def.scale);
+      // A sustained volley used to shove a ram back faster than it could walk.
+      if (source === 'player' && e.def.behavior === 'charger') {
+        force *= e.state === 'windup' || e.state === 'lunge' ? 0 : 0.25;
+      }
       e.kb.addScaledVector(opts.dir, force);
       if (e.kb.length() > 10) e.kb.setLength(10);
     }
     // heavy hits on the living: flinch, and sometimes something comes off
     if (e.hp > 0 && amount > e.maxHp * 0.25 && e.def.behavior !== 'boss') {
-      if (e.state === 'windup') {
-        if (e.def.behavior === 'artillery') this.g.hazards.cancel(e);
+      // Damage alone cannot cancel a marked area attack. Death and explicit stuns still can.
+      if (e.state === 'windup' && e.def.behavior !== 'artillery' && e.def.behavior !== 'shocker') {
         e.state = 'recover';
         e.stateT = 0.3; // staggered out of the attack
       }
@@ -182,6 +186,7 @@ export class Impact {
       if (opts.dir)
         this.g.gore.spray(e.pos.x, e.pos.z, opts.dir.x, opts.dir.z, 6, 1.1 * e.def.scale, machine);
       if (machine) {
+        this.g.particles.explosion(p, isBoss ? 1.9 : 0.87);
         this.g.particles.sparks(p, 12, undefined, 1.4);
         this.g.particles.electric(p, 6);
         this.g.particles.puff(p, 3, { size: 0.9, dark: true });

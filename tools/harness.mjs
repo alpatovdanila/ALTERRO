@@ -5,8 +5,9 @@ import { strict as assert } from 'node:assert';
 // Use the same game entry point as the player. A private Vite port prevents
 // a running editor session or hot reload from invalidating the measurements.
 export async function play(viewport, manual, inspect, viteOptions = {}) {
+  const { audio = false, ...serverOptions } = viteOptions;
   const vite = await createServer({
-    ...viteOptions,
+    ...serverOptions,
     server: { host: '127.0.0.1', port: 0, strictPort: false, hmr: false },
     logLevel: 'error',
   });
@@ -26,17 +27,20 @@ export async function play(viewport, manual, inspect, viteOptions = {}) {
     page.on('response', (r) => {
       if (r.status() >= 400) errors.push([r.status(), r.url()].join(' '));
     });
-    await page.addInitScript((manual) => {
-      window.AudioContext = undefined;
-      if (manual) window.requestAnimationFrame = () => 0;
-      window.compiles = 0;
-      const gl = WebGL2RenderingContext.prototype,
-        compile = gl.compileShader;
-      gl.compileShader = function (shader) {
-        window.compiles++;
-        return compile.call(this, shader);
-      };
-    }, manual);
+    await page.addInitScript(
+      ({ manual, audio }) => {
+        if (!audio) window.AudioContext = undefined;
+        if (manual) window.requestAnimationFrame = () => 0;
+        window.compiles = 0;
+        const gl = WebGL2RenderingContext.prototype,
+          compile = gl.compileShader;
+        gl.compileShader = function (shader) {
+          window.compiles++;
+          return compile.call(this, shader);
+        };
+      },
+      { manual, audio },
+    );
     await page.goto(vite.resolvedUrls.local[0], { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#begin-btn', { timeout: 90000, state: 'attached' }).catch((error) => {
       throw Error(errors.join('\n') || error.message);

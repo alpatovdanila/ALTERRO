@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { getTexLib } from './textures';
 import type { Game } from '../game/game';
+import { BOSS_RUSH, RAM, SHOCK } from '../data/enemies';
 import { sweep } from '../game/arena';
 import { buildMortarOrb } from './meshes';
 
@@ -94,7 +95,7 @@ export class Telegraphs {
     u.trail.value = 0;
     u.ink.value.setHex(color).multiplyScalar(1.48);
     m.visible = true;
-    m.position.copy(pos).setY(0.063);
+    m.position.copy(pos).setY(0.094);
     m.rotation.set(-Math.PI / 2, 0, 0, 'YXZ');
     if (dir) {
       m.position.addScaledVector(dir, length / 2);
@@ -130,13 +131,19 @@ export class Telegraphs {
       const b = e.boss;
       if (e.state === 'spawn') this.mark(e.pos, e.radius + 0.24, 1 - e.stateT / 0.8, 0xff772e);
       if (b?.attack === 'charge-warn')
-        this.mark(e.pos, e.radius + 0.7, 1 - b.attackT / 0.7, 0xff4216, b.chargeDir, 10);
+        this.mark(
+          e.pos,
+          e.radius + 0.7,
+          1 - b.attackT / BOSS_RUSH.windup,
+          0xff4216,
+          b.chargeDir,
+          BOSS_RUSH.speed * BOSS_RUSH.duration,
+        );
       if (b?.attack === 'slam-warn') this.mark(e.pos, 4.6, 1 - b.attackT / 0.8, 0xff4018);
       if (e.state !== 'windup' || e.frenzied) continue;
-      if (e.def.behavior === 'shocker')
-        this.mark(e.pos, (e.def.range ?? 5) + 1.5, 1 - e.stateT / 0.9, 0x765dff);
+      if (e.def.behavior === 'shocker') this.mark(e.pos, SHOCK.radius, 1 - e.stateT / SHOCK.windup, 0x478eff);
       if (e.def.behavior === 'charger') {
-        let d = 8.82;
+        let d = RAM.speed * RAM.duration;
         for (const obs of this.g.obstacles) {
           const t = sweep(
             e.pos.x,
@@ -149,7 +156,7 @@ export class Telegraphs {
           );
           if (t < 1) d *= t;
         }
-        this.mark(e.pos, e.radius + 0.5, 1 - e.stateT / 0.9, 0xff631f, e.lungeDir, d);
+        this.mark(e.pos, e.radius + 0.5, 1 - e.stateT / RAM.windup, 0xff631f, e.lungeDir, d);
       }
     }
     for (let i = this.count; i < this.marks.length; i++) this.marks[i].visible = false;

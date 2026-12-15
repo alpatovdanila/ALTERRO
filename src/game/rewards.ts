@@ -11,7 +11,8 @@ const dir = new THREE.Vector3();
 export function preparePickups() {
   while (motes.length < 24)
     motes.push({ mesh: buildXpMote(), pos: new THREE.Vector3(), xp: 0, flying: false, flyT: 0, t: 0 });
-  while (heals.length < 6) heals.push({ mesh: buildOrb(), pos: new THREE.Vector3(), t: 0 });
+  while (heals.length < 6)
+    heals.push({ mesh: buildOrb(), pos: new THREE.Vector3(), t: 0, flying: false, flyT: 0 });
 }
 
 export class Rewards {
@@ -30,6 +31,7 @@ export class Rewards {
       m.mesh.removeFromParent();
       motes.push(m);
     }
+    if (bank && this.g.roomCleared) this.heal(this.orbs.length);
     for (const o of this.orbs) {
       o.mesh.removeFromParent();
       heals.push(o);
@@ -58,10 +60,11 @@ export class Rewards {
       this.xpMotes.push(m);
     }
     if (this.g.rng.chance(0.1)) {
-      const orb = heals.pop() ?? { mesh: buildOrb(), pos: new THREE.Vector3(), t: 0 };
+      const orb = heals.pop() ?? { mesh: buildOrb(), pos: new THREE.Vector3(), t: 0, flying: false, flyT: 0 };
       orb.pos.set(e.pos.x, 0, e.pos.z);
       orb.mesh.position.set(e.pos.x, 0.4, e.pos.z);
-      orb.t = 0;
+      orb.flying = false;
+      orb.flyT = orb.t = 0;
       this.g.stage.scene.add(orb.mesh);
       this.orbs.push(orb);
     }
@@ -76,7 +79,10 @@ export class Rewards {
     this.updateXpMotes(dt);
     if (this.harvest > 0) {
       this.harvest -= dt;
-      if (this.harvest <= 0) for (const m of this.xpMotes) m.flying = true;
+      if (this.harvest <= 0) {
+        for (const m of this.xpMotes) m.flying = true;
+        for (const o of this.orbs) o.flying = true;
+      }
     }
     // level-up sequence: motes stream in → the moment lands (riff, banner,
     // gold ring) → only then the Rite Wheel appears
@@ -120,6 +126,18 @@ export class Rewards {
     return true;
   }
 
+  // XP and health follow the same accelerating path, even if the player is sprinting away.
+  private home(o: Orb, dt: number) {
+    o.flyT += dt;
+    dir.set(this.g.playerPos.x - o.pos.x, 0.8 - o.pos.y, this.g.playerPos.z - o.pos.z);
+    const step = (7 + o.flyT * 26) * dt;
+    if (dir.length() < Math.max(1.1, step) || o.flyT > 2.5) return true;
+    o.pos.addScaledVector(dir.normalize(), step);
+    o.mesh.position.copy(o.pos);
+    o.mesh.rotation.y += dt * 10;
+    return false;
+  }
+
   private updateXpMotes(dt: number) {
     for (let i = this.xpMotes.length - 1; i >= 0; i--) {
       const m = this.xpMotes[i];
@@ -130,14 +148,7 @@ export class Rewards {
         m.mesh.rotation.y += dt * 2;
         continue;
       }
-      // direct homing — no inertia, so nothing can end up orbiting the player;
-      // speed ramps with flight time and a timeout hard-collects stragglers
-      m.flyT += dt;
-      dir.set(this.g.playerPos.x - m.pos.x, 0.8 - m.pos.y, this.g.playerPos.z - m.pos.z);
-      const dist = dir.length();
-      const speed = 7 + m.flyT * 26;
-      const step = speed * dt;
-      if (dist < Math.max(1.1, step) || m.flyT > 2.5) {
+      if (this.home(m, dt)) {
         this.grantXp(m.xp);
         this.moteCombo++;
         this.moteGraceT = 0.45;
@@ -145,36 +156,39 @@ export class Rewards {
         m.mesh.removeFromParent();
         motes.push(m);
         this.xpMotes.splice(i, 1);
-        continue;
       }
-      m.pos.addScaledVector(dir.normalize(), step);
-      m.mesh.position.copy(m.pos);
-      m.mesh.rotation.y += dt * 10;
     }
     if (this.xpMotes.length === 0) this.moteCombo = 0;
+  }
+
+  private heal(count: number) {
+    if (!count || this.g.over) return;
+    this.g.playerHp = Math.min(
+      this.g.stats.maxHp,
+      this.g.playerHp + count * Math.round(15 * this.g.rules.healing),
+    );
   }
 
   private updateOrbs(dt: number) {
     for (let i = this.orbs.length - 1; i >= 0; i--) {
       const o = this.orbs[i];
-      o.t += dt;
-      const d = o.pos.distanceTo(this.g.playerPos);
-      if (d < 2.6) {
-        dir.subVectors(this.g.playerPos, o.pos).normalize();
-        o.pos.addScaledVector(dir, 8 * dt);
+      if (o.flying) {
+        if (!this.home(o, dt)) continue;
+      } else {
+        o.t += dt;
+        const d = o.pos.distanceTo(this.g.playerPos);
+        if (d < 2.6) {
+          dir.subVectors(this.g.playerPos, o.pos).normalize();
+          o.pos.addScaledVector(dir, 8 * dt);
+        }
+        o.mesh.position.set(o.pos.x, 0.35 + Math.sin(o.t * 4) * 0.1, o.pos.z);
+        if (d >= 0.6) continue;
       }
-      o.mesh.position.set(o.pos.x, 0.35 + Math.sin(o.t * 4) * 0.1, o.pos.z);
-      if (d < 0.6) {
-        this.g.playerHp = Math.min(
-          this.g.stats.maxHp,
-          this.g.playerHp + Math.round(15 * this.g.rules.healing),
-        );
-        sfx.pickup();
-        o.mesh.removeFromParent();
-        heals.push(o);
-
-        this.orbs.splice(i, 1);
-      }
+      this.heal(1);
+      sfx.pickup();
+      o.mesh.removeFromParent();
+      heals.push(o);
+      this.orbs.splice(i, 1);
     }
   }
 }

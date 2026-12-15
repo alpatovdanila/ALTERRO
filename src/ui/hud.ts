@@ -83,9 +83,17 @@ export class Hud {
     this.lastAnnounceAt = performance.now();
   }
 
-  /** the hall introduces itself as you step through the door — name only */
+  /** the hall introduces itself as you step through the door — with a short hint for moving floors */
   announceRoom(n: number) {
-    this.announce(n === FINAL_ROOM ? 'ЛИТЕЙНЫЙ ДОК' : zoneForRoom(n).name.toUpperCase());
+    const tip =
+      n === 9
+        ? 'Турели движутся по периметру'
+        : n === 10
+          ? 'Боковые ленты меняют направление'
+          : n === 11
+            ? 'Бирюзовые ленты ведут к проходам между трубами'
+            : undefined;
+    this.announce(n === FINAL_ROOM ? 'ЛИТЕЙНЫЙ ДОК' : zoneForRoom(n).name.toUpperCase(), tip);
   }
 
   warmCharge() {
@@ -200,7 +208,7 @@ export class Hud {
       this.announce('УЛЬТА ГОТОВА', ULT_HINT);
     }
 
-    // Overload's last 5 seconds: a big ticking countdown, notification-style
+    // Overcharge's last 5 seconds: a big ticking countdown, notification-style
     const ot = g.overloadT;
     if (ot > 0 && ot <= 5 && !g.paused && !g.over) {
       const sec = Math.max(1, Math.ceil(ot));

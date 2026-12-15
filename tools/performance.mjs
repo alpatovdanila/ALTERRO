@@ -1,13 +1,18 @@
 import { play } from './harness.mjs';
 
 // Real rAF intervals including first use, room loads, maximum overhead and
-// forced bursts. Dev server and headless Chrome, no audio or GPU timer stalls.
+// forced bursts. Set STRESS_ROOM9=1 to isolate the moving crossfire test.
+// Example: STRESS_ROOM9=1 BENCH_WIDTH=3840 BENCH_HEIGHT=2160 npm run test:performance
+const stress = process.env.STRESS_ROOM9 === '1';
 const width = Number(process.env.BENCH_WIDTH ?? 1600);
 const height = Number(process.env.BENCH_HEIGHT ?? 900);
 console.log('Viewport', width, height);
 await play({ width, height }, false, async (p) => {
+  if (stress) await p.mouse.click(10, 10);
   const report = await p.evaluate(
-    async ({ duration, relic }) => {
+    async ({ duration, relic, stress }) => {
+      const { ENEMIES } = await import('/src/data/enemies.ts');
+      if (stress) await document.documentElement.requestFullscreen().catch(() => {});
       const a = window.__alterro,
         s = a.stage,
         r = s.renderer,
@@ -45,16 +50,17 @@ await play({ width, height }, false, async (p) => {
       let hitCount = 0;
       const records = [];
       let before = await next();
-      for (let n = 1; n <= 15; n++) {
+      const first = stress ? 9 : 1;
+      for (let n = first; n <= (stress ? 9 : 15); n++) {
         const count = window.compiles;
         const programs = new Set(r.info.programs.map((p) => p.id));
         const started = performance.now();
-        if (n === 1) a.beginRun(relic, 'runandgun', 724, 'hard');
+        if (n === first) a.beginRun(relic, 'runandgun', 724, 'hard');
         const g = a.game;
         if (n !== 1) g.loadRoom(n);
         const load = performance.now() - started;
         // Track the impact frame plus two frames of presentation latency.
-        if (n === 1) {
+        if (n === first) {
           const impact = g.shots.impact.bind(g.shots);
           g.shots.impact = (...args) => {
             hitCount++;
@@ -68,6 +74,46 @@ await play({ width, height }, false, async (p) => {
         s.snapCamera(4);
         if (n === 1) g.encounter.entrance = 0.1;
         const times = [];
+        let peakShots = 0;
+        if (stress) {
+          Object.assign(g.stats, {
+            multishot: 3,
+            fireRate: 3.36,
+            pierce: 1,
+            ricochet: 1,
+            burnDps: 6,
+            critChance: 0.3,
+          });
+          const ids = [
+            'spitter',
+            'polyp',
+            'ram',
+            'spitter',
+            'wretch',
+            'spitter',
+            'polyp',
+            'ram',
+            'wretch',
+            'ram',
+            'wretch',
+            'spitter',
+          ];
+          for (const [i, id] of ids.entries()) {
+            const angle = (2 * Math.PI * i) / ids.length;
+            const e = g.spawnEnemy(ENEMIES[id], 8 * Math.cos(angle), 7 * Math.sin(angle));
+            e.hp = e.maxHp = 2500;
+          }
+          // The comparison remains reproducible with no keyboard focus.
+          g.input.move = () => {
+            const elapsed = g.stats2.timeSec - entryTime;
+            const x = 6 * Math.sin(elapsed * 1.25) - g.playerPos.x;
+            const z = 6 * Math.cos(elapsed) - g.playerPos.z;
+            const dx = Math.abs(x) > 0.32 ? Math.sign(x) : 0;
+            const dz = Math.abs(z) > 0.32 ? Math.sign(z) : 0;
+            const k = dx && dz ? Math.SQRT1_2 : 1;
+            return { x: k * dx, z: k * dz };
+          };
+        }
         const entryTime = g.stats2.timeSec;
         const initialUses = g.stats2.ultUses;
         let upgradeAt = 0,
@@ -82,6 +128,7 @@ await play({ width, height }, false, async (p) => {
               at: Math.round(performance.now() - started),
               frame: times.length,
             });
+          peakShots = Math.max(peakShots, g.shots.projectiles.length);
           if (hits !== hitCount) {
             hits = hitCount;
             watch = 3;
@@ -105,7 +152,7 @@ await play({ width, height }, false, async (p) => {
           if (a.mode === 'active' && !burst && performance.now() - started > duration * 0.58) {
             burst = true;
             for (const d of [...g.destructibles]) if (d.kind === 'barrel') g.damageDestructible(d, 100);
-            if (n === 15 || n === 4 || n === 11) {
+            if (stress || n === 15 || n === 4 || n === 11) {
               g.ultCharge = g.ultChargeNeed;
               a.input.ultimatePressed = true;
             }
@@ -119,6 +166,7 @@ await play({ width, height }, false, async (p) => {
         const pct = (q) => +ordered[Math.floor((ordered.length - 1) * q)].toFixed(2);
         records.push({
           room: n,
+          peakShots,
           loadMs: +load.toFixed(2),
           frames: times.length,
           active: +active.toFixed(2),
@@ -162,7 +210,8 @@ await play({ width, height }, false, async (p) => {
       };
     },
     {
-      duration: +(process.env.MS_PER_ROOM || 3400),
+      stress,
+      duration: +(process.env.MS_PER_ROOM || (stress ? 24000 : 3400)),
       relic: process.env.RELIC === 'deadhand' ? 'deadhand' : 'overload',
     },
   );
@@ -183,4 +232,4 @@ await play({ width, height }, false, async (p) => {
   if (!report.records.some((r) => r.ultimates > 0)) throw Error('Relic activation was not measured');
   if (report.lateLoads) throw Error('New visual asset requests during gameplay');
   if (report.extra) throw Error('Shader compilation after startup');
-});
+}, { audio: stress });

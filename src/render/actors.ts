@@ -1,3 +1,4 @@
+import { OVERCHARGE } from '../data/ultimates';
 import { Telegraphs } from './telegraphs';
 import * as THREE from 'three';
 import type { Game } from '../game/game';
@@ -78,8 +79,8 @@ export class Actors {
     this.shieldMesh.layers.set(FX_LAYER); // additive glow — AO must not touch it
     this.shieldMesh.visible = false;
     this.playerMesh.root.add(this.shieldMesh);
-    // Overload aura — electric blue halo while the relic runs hot
-    this.overloadGlow = new THREE.Mesh(fieldGeo(1.15), aura);
+    // Overcharge uses the same radius for the shield and projectile interception.
+    this.overloadGlow = new THREE.Mesh(fieldGeo(OVERCHARGE.radius), aura);
     this.overloadGlow.position.y = 0.9;
     this.overloadGlow.layers.set(FX_LAYER);
     this.overloadGlow.visible = false;
@@ -110,7 +111,7 @@ export class Actors {
       this.shieldMesh.rotation.y += dt * 0.5; // the weave drifts — never a static ball
     }
 
-    // Overload aura: solid blue glow while hot, hard flashing in the final 3
+    // Overcharge shield: solid blue glow while hot, hard flashing in the final 3
     // seconds, gone the instant the ult ends
     const glowOn = this.g.overloadT > 0;
     this.overloadGlow.visible = glowOn;
@@ -123,7 +124,9 @@ export class Actors {
       } else {
         gm.opacity = 0.55 + Math.sin(this.g.stats2.timeSec * 6) * 0.16;
       }
-      this.overloadGlow.scale.setScalar(1 + Math.sin(this.g.stats2.timeSec * 7) * 0.06);
+      const pulse = this.g.shieldHitT / 0.16;
+      gm.color.setRGB(0.069 + pulse * 0.48, 0.352 + pulse * 0.56, 1);
+      gm.opacity = Math.min(1, gm.opacity + 0.65 * pulse);
       this.overloadGlow.rotation.y += dt * 0.9; // energy weave spins while hot
     }
     const targetRot = this.g.facing;
@@ -163,7 +166,7 @@ export class Actors {
     const time = this.g.stats2.timeSec;
     for (const e of this.g.enemies) {
       const r = e.mesh.root;
-      let y = 0;
+      let y = e.mount ? 0.04 : 0;
       if (e.state === 'spawn') {
         y = -1.2 * (e.stateT / 0.8);
       }

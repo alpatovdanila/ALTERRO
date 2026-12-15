@@ -26,7 +26,7 @@ const fade = document.getElementById('fx-fade')!;
 const stage = new Stage(document.getElementById('canvas-host')!);
 const rng = new Rng(0x5eed);
 const gore = new Gore(stage.scene, () => rng.next());
-const particles = new Particles(stage.scene, () => rng.next());
+const particles = new Particles(stage, () => rng.next());
 const input = new Input();
 const hud = new Hud();
 const motion = new Motion();
@@ -146,11 +146,12 @@ function begin(
     difficulty,
   );
   run = g;
+  if (cheats.room > 1) g.loadRoom(cheats.room, false);
   stage.update(0, 0, g.playerPos.z);
   g.cheatFullUlt = cheats.fullUlt;
   enter('active');
   hud.setRingColor(ult.cssColor, ult.id);
-  hud.announceRoom(1);
+  hud.announceRoom(g.room);
 }
 
 function togglePause() {

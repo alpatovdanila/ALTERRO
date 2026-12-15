@@ -60,6 +60,7 @@ const retries = integer('retries', values.retries, 0);
 async function installBots() {
   const api = window.__alterro;
   api.stage.render = () => {}; // Crossing still uses the normal game loop, without a GPU draw.
+  const { RAM, BOSS_RUSH, SHOCK } = await import('/src/data/enemies.ts');
   const { CARDS } = await import('/src/data/cards.ts');
   const { FlowField } = await import('/src/game/flowfield.ts');
   const dirs = [
@@ -220,7 +221,8 @@ async function installBots() {
         const radius = e.radius + (e.boss ? 4.5 : b === 'shocker' ? 5.8 : b === 'ranged' ? 3 : 2.4);
         score -= Math.max(0, radius - dist) * (b === 'turret' ? 1.5 : 5);
         if (!expert) continue;
-        if (b === 'shocker' && e.state === 'windup' && dist < 6.65) score -= 16 + 12 * (6.65 - dist);
+        if (b === 'shocker' && e.state === 'windup' && dist < SHOCK.radius + 0.15)
+          score -= 16 + 12 * (SHOCK.radius + 0.15 - dist);
         if (e.boss?.attack === 'slam-warn' && dist < 5) score -= 35;
         const charge = e.boss?.attack === 'charging' || e.boss?.attack === 'charge-warn';
         if (e.state === 'lunge' || e.state === 'windup' || charge) {
@@ -229,7 +231,9 @@ async function installBots() {
             vz = tz - e.pos.z;
           const along = vx * vector.x + vz * vector.z;
           const across = Math.abs(vx * vector.z - vz * vector.x);
-          if (along > 0 && along < (charge || b === 'charger' ? 10 : 2.7) && across < e.radius + 0.85)
+          const reach = charge ? BOSS_RUSH.speed * BOSS_RUSH.duration
+            : b === 'charger' ? RAM.speed * RAM.duration : 2.7;
+          if (along > 0 && along < reach && across < e.radius + 0.85)
             score -= 21;
         }
       }

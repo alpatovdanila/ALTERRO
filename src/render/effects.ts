@@ -144,7 +144,7 @@ class Plumes {
   burn(zones: readonly Burn[]) {
     let count = this.fixed;
     for (const z of zones) {
-      this.outlet.setXYZW(count, z.x, 0.076, z.z, z.r);
+      this.outlet.setXYZW(count, z.x, 0.092, z.z, z.r);
       this.flow.setXYZW(count++, -1, 0, 1, Math.min(1, z.t * 2.7));
     }
     this.geo.instanceCount = count;
@@ -230,7 +230,7 @@ export class Effects {
     mat.uniforms.age.value = 0;
     disk.layers.set(FX_LAYER);
     disk.rotation.x = -Math.PI / 2;
-    disk.position.set(pos.x, 0.075, pos.z);
+    disk.position.set(pos.x, 0.093, pos.z);
     disk.scale.setScalar(converge ? radius : 0.05);
     disk.renderOrder = 3;
     this.scene.add(disk);
@@ -240,7 +240,7 @@ export class Effects {
       age: 0,
       advance: (t) => {
         const r = 0.05 + radius * (converge ? 1 - t : t);
-        if (track) disk.position.set(track.x, 0.075, track.z);
+        if (track) disk.position.set(track.x, 0.093, track.z);
         disk.scale.set(r, r, 1);
         mat.uniforms.age.value = converge ? t ** 5 : t;
       },

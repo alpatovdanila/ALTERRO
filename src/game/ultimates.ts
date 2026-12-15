@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Game, Enemy } from './game';
-import type { UltimateId } from '../data/ultimates';
+import { OVERCHARGE, type UltimateId } from '../data/ultimates';
 import { buildGravelightOrb, buildCasket, buildSingularity, type BuiltMesh } from '../render/meshes';
 import { sfx } from '../core/sfx';
 import { ARENA_W, ARENA_D } from '../render/scene';
@@ -88,7 +88,7 @@ export class UltimateRunner {
   }
 
   /** extra camera height a set piece wants — the orbital strike pulls back so
-   * the whole arena (and every target bracket) is in frame, like Overload */
+   * the whole arena (and every target bracket) is in frame, like Overcharge */
   get camLift(): number {
     return this.a?.kind === 'deadhand' ? 10 : 0;
   }
@@ -108,16 +108,10 @@ export class UltimateRunner {
     g.gore.physics.blast(mark.pos, 5, 10);
     g.stage.ring(mark.pos, 3.2, 0xff8a3a, 0.35);
     g.particles.explosion(p, 1.7);
-    g.particles.fire(p, 8, 1.8);
     g.particles.sparks(p, 7, undefined, 1.6);
     g.particles.puff(p.clone().setY(0.9), 3, { size: 1.3, dark: true, life: 1.8 });
     g.gore.scorch(mark.pos.x, mark.pos.z, this.rand, 1.8);
     this.igniteOil(mark.pos.x, mark.pos.z, 2.4, 5);
-    const l = g.stage.lendLight(0xffa050, 90, 14);
-    if (l) {
-      l.position.set(mark.pos.x, 1.6, mark.pos.z);
-      l.userData.life = 0.28;
-    }
     if (this.rand() < 0.5) {
       g.stage.vents.push({ pos: p.clone().setY(0.25), kind: 'smoke', rate: 3.5, ttl: 5 });
     }
@@ -160,7 +154,7 @@ export class UltimateRunner {
       case 'overload': {
         // NOT a set piece — no `this.a`, so ultRunner stays inactive and the
         // fight (waves, enemy fire) keeps running. The buff lives on the game.
-        g.overloadT = 10 + (g.ultTier - 1) * 2;
+        g.overloadT = OVERCHARGE.duration + (g.ultTier - 1) * 2;
         g.stage.setMood(0x0a1c34, 0.6, 1.2); // a cold blue flash as it kicks in
         g.stage.addShake(0.5);
         // the charge GATHERS: a wide ring collapses inward onto the crusader
@@ -537,7 +531,7 @@ export class UltimateRunner {
             if (e.state === 'spawn' || e.def.behavior === 'boss') continue;
             const d = new THREE.Vector3().subVectors(a.center, e.pos).setY(0);
             const dist = d.length();
-            if (dist > 0.2) {
+            if (!e.mount && dist > 0.2) {
               d.divideScalar(dist);
               e.pos.addScaledVector(d, Math.min(9, 3 + 14 / Math.max(1, dist)) * dt);
             }

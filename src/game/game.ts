@@ -7,7 +7,7 @@ import type { Gore } from './gore';
 import type { PlayerStats, CardContext } from '../data/cards';
 import type { TraitId } from '../data/traits';
 import type { Destructible, Enemy, GameEvents, RunStats } from './entities';
-import { type UltimateDef, TIER_MULT } from '../data/ultimates';
+import { OVERCHARGE, type UltimateDef, TIER_MULT } from '../data/ultimates';
 import { type EnemyDef, scaleDamage, scaleHp } from '../data/enemies';
 import { Rng } from '../core/rng';
 import { sfx } from '../core/sfx';
@@ -21,6 +21,8 @@ import { Impact } from './impact';
 import { Projectiles } from './projectiles';
 import { Rewards } from './rewards';
 import { FlowField, losClear } from './flowfield';
+import type { Belt } from './conveyors';
+import { pushBarrels } from './barrels';
 import { UltimateRunner } from './ultimates';
 import { HALF_D, HALF_W, FINAL_ROOM, constrain } from './arena';
 
@@ -46,7 +48,7 @@ export class Game {
     lifesteal: 0,
     critChance: 0,
   };
-  readonly baseDamage = this.stats.damage;
+  private readonly baseFireRate = this.stats.fireRate;
   readonly stats2: RunStats = { kills: 0, damageDealt: 0, ultUses: 0, room: 1, timeSec: 0 };
   playerHp = this.stats.maxHp;
   invulnT = 0;
@@ -68,6 +70,7 @@ export class Game {
   ultOvercharged = false;
   ultWindupT = 0;
   overloadT = 0;
+  shieldHitT = 0;
   cheatFullUlt = false;
   level = 1;
   xp = 0;
@@ -83,10 +86,12 @@ export class Game {
   readonly enemies: Enemy[] = [];
   readonly destructibles: Destructible[] = [];
   obstacles: Collider[] = [];
+  belts: Belt[] = [];
   reservations: Collider[] = [];
   solidObstacles: Collider[] = [];
   readonly flow = new FlowField(2 * HALF_W, 2 * HALF_D);
   private flowT = 0;
+  private coverMoved = false;
   readonly ultRunner = new UltimateRunner(this);
   readonly encounter = new Encounter(this);
   readonly shots = new Projectiles(this);
@@ -185,7 +190,7 @@ export class Game {
     this.room = n;
     this.stats2.room = Math.max(this.stats2.room, n);
     this.roomCleared = false;
-    this.fireCd = this.recoil = this.ultWindupT = this.overloadT = 0;
+    this.fireCd = this.recoil = this.ultWindupT = this.overloadT = this.shieldHitT = 0;
     this.playerPos.set(0, 0, HALF_D - 2);
     this.playerVel.setScalar(0);
     this.moving = false;
@@ -196,8 +201,9 @@ export class Game {
       elite: n === 5 || n === 10,
     });
     this.obstacles = build.colliders;
+    this.belts = build.belts ?? [];
     this.reservations = build.reservations ?? [];
-    this.cover.place(n, this.reservations, build.explosives);
+    this.cover.place(n, this.reservations, build.explosives, build.floorCups);
     this.refreshSolidObstacles();
     this.stage.snapCamera(this.playerPos.z);
     this.stage.setDoorOpen(false);
@@ -284,9 +290,15 @@ export class Game {
     sfx.tick(dt);
     this.flowT -= dt;
     if (this.flowT <= 0) {
+      if (this.coverMoved) {
+        this.flow.setObstacles(this.obstacles);
+        this.coverMoved = false;
+      }
       this.flow.compute(this.playerPos.x, this.playerPos.z);
       this.flowT = 0.25;
     }
+    for (const belt of this.belts) belt.step(dt);
+    for (const e of this.enemies) if (e.mount) e.mount.belt.sample(e.mount.start, e.pos);
     this.updatePlayer(dt);
     if (this.paused) return;
     this.ultRunner.update(dt);
@@ -318,13 +330,14 @@ export class Game {
     }
     if (this.resShieldT > 0) this.resShieldT -= dt;
     if (this.overloadT > 0) {
-      this.overloadT -= dt;
+      this.overloadT = this.overloadT <= dt + 1e-8 ? 0 : this.overloadT - dt;
+      this.shieldHitT = Math.max(0, this.shieldHitT - dt);
       // ambient blue crackle around the crusader while the relic runs hot
       if (this.rng.chance(dt * 10)) {
         this.particles.electric(this.playerPos.clone().setY(0.9 + this.rng.next()), 1, 0x4aa0ff);
       }
     }
-    // pull the camera up an extra 10m while Overload OR the orbital strike runs
+    // pull the camera up an extra 10m while Overcharge OR the orbital strike runs
     this.stage.setCamLift(Math.max(this.overloadT > 0 ? 10 : 0, this.ultRunner.camLift));
   }
 
@@ -378,6 +391,7 @@ export class Game {
     return this.ultCharge >= this.ultChargeNeed && !this.ultActive && this.ultWindupT <= 0;
   }
   spawnEnemy(def: EnemyDef, x: number, z: number): Enemy {
+    const bileFan = def.behavior === 'ranged' && (this.room >= 5 || this.difficulty !== 'normal');
     const mesh = buildEnemy(def);
     this.rigs.push(mesh);
     mesh.root.position.set(x, -1.2, z);
@@ -395,6 +409,7 @@ export class Game {
       kb: new THREE.Vector3(),
       lungeDir: new THREE.Vector3(),
       lungeHit: false,
+      bileFan,
       mesh,
       hitFlashT: 0,
       burnT: 0,
@@ -482,6 +497,7 @@ export class Game {
     const k = 1 - Math.exp(-(this.moving ? 9 : 13) * dt);
     this.playerVel.x += (mv.x * this.stats.moveSpeed * sprint * (locked ? 0 : 1) - this.playerVel.x) * k;
     this.playerVel.z += (mv.z * this.stats.moveSpeed * sprint * (locked ? 0 : 1) - this.playerVel.z) * k;
+    if (!locked) for (const belt of this.belts) belt.carry(this.playerPos, this.playerVel, dt);
     this.playerPos.x += this.playerVel.x * dt;
     this.playerPos.z += this.playerVel.z * dt;
     if (this.moving) {
@@ -497,19 +513,23 @@ export class Game {
       }
     }
     this.recoil *= Math.exp(-11 * dt);
+    if (pushBarrels(this, this.playerVel, dt)) this.coverMoved = true;
     constrain(this.playerPos, 0.55, this.obstacles, 0.6);
 
-    // Twin Barrel needs a planted stance except during Overload.
+    // Twin Barrel needs a planted stance except during Overcharge.
     this.fireCd -= dt;
     const canFire = (!this.moving || this.trait === 'runandgun' || this.overloadT > 0) && !locked;
     if (canFire && this.fireCd <= 0) {
-      // Overload sees and shoots through cover — LOS no longer matters
+      // Overcharge sees and shoots through cover — LOS no longer matters
       const target =
         this.overloadT > 0 ? this.nearestEnemy(this.playerPos) : this.nearestVisibleEnemy(this.playerPos);
       if (target) {
         this.shots.fireVolley(target);
-        // Overload: a FIXED 800 RPM — ROF upgrades do not stack with it
-        const rof = this.overloadT > 0 ? 800 / 60 : this.stats.fireRate;
+        // Apply the same rate upgrades to both firing modes.
+        const rof =
+          this.overloadT > 0
+            ? (OVERCHARGE.rpm / 60) * (this.stats.fireRate / this.baseFireRate)
+            : this.stats.fireRate;
         this.fireCd = Math.max(-dt, this.fireCd) + 1 / rof;
       }
     }

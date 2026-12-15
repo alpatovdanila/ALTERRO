@@ -58,6 +58,15 @@ export class DebrisWorld {
     return body;
   }
 
+  moveCover(o: Collider) {
+    const body = this.cover.get(o);
+    if (!body) return;
+    body.position.x = o.x;
+    body.position.z = o.z;
+    body.aabbNeedsUpdate = true;
+    this.world.broadphase.dirty = true;
+  }
+
   setCover(obstacles: Collider[]) {
     for (const o of this.cover.keys())
       if (!obstacles.includes(o)) {

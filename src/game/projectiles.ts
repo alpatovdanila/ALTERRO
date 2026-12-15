@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import type { Enemy, Game, Destructible } from './game';
+import { aimAtRider } from './conveyors';
 import type { Projectile } from './entities';
-import { buildBolt, buildMortarOrb, buildGlob } from '../render/meshes';
+import { Bolt } from '../render/bolts';
+import { buildMortarOrb, buildGlob } from '../render/meshes';
 import { HALF_D, HALF_W, sweep } from './arena';
+import { OVERCHARGE } from '../data/ultimates';
 import { BILE } from '../data/enemies';
 import { losClear } from './flowfield';
 import { sfx } from '../core/sfx';
@@ -28,7 +31,7 @@ function reserve(kind: Kind) {
 // Kind-specific pools keep meshes, hit sets and transforms between rooms.
 // A free shot must never retain a reference to an enemy or a live light.
 function makeShot(kind: Kind): Shot {
-  const mesh = kind === 'mortar' ? buildMortarOrb() : kind === 'glob' ? buildGlob() : buildBolt(kind);
+  const mesh = kind === 'mortar' ? buildMortarOrb() : kind === 'glob' ? buildGlob() : new Bolt(kind);
   return {
     kind,
     mesh,
@@ -50,7 +53,7 @@ function makeShot(kind: Kind): Shot {
 
 export function prepareShots() {
   const sizes: [Kind, number][] = [
-    [0x4aa0ff, 64],
+    [0x4aa0ff, 128],
     [0xffdf8a, 16],
     [0xff6a3c, 8],
     ['glob', 24],
@@ -100,7 +103,11 @@ export class Projectiles {
   }
 
   fireVolley(target: Enemy) {
-    const dir = new THREE.Vector3().subVectors(target.pos, this.g.playerPos).setY(0).normalize();
+    const speed = 18;
+    const dir = aimAtRider(target, this.g.playerPos, speed, new THREE.Vector3())
+      .sub(this.g.playerPos)
+      .setY(0)
+      .normalize();
     // A moving marine keeps his stride heading even on the exact tick of a shot.
     if (!this.g.moving) this.g.facing = Math.atan2(dir.x, dir.z);
     const n = this.g.stats.multishot;
@@ -114,22 +121,17 @@ export class Projectiles {
       const right = new THREE.Vector3(d.z, 0, -d.x);
       const overload = this.g.overloadT > 0;
       for (const lat of lateral) {
-        // Overload is a FIXED-power mode: base damage, no crit/burn/pierce/
-        // ricochet, fixed rate. Only projectile COUNT (multishot + twin barrel)
-        // carries through — damage/ROF/modifier upgrades do NOT stack with it.
-        const crit = overload ? false : this.g.rng.chance(this.g.stats.critChance);
+        const crit = this.g.rng.chance(this.g.stats.critChance);
         const boltColor = overload ? 0x4aa0ff : crit ? 0xff6a3c : 0xffdf8a;
         const ox = this.g.playerPos.x + right.x * lat;
         const oz = this.g.playerPos.z + right.z * lat;
-        const damage = overload
-          ? this.g.baseDamage * this.g.ultPotency
-          : this.g.stats.damage * (crit ? 2 : 1);
-        const p = this.spawn(boltColor, ox, oz, d, 18, damage, 2.2);
+        const damage = this.g.stats.damage * (crit ? 2 : 1) * (overload ? this.g.ultPotency : 1);
+        const p = this.spawn(boltColor, ox, oz, d, speed, damage, 2.2);
         p.mesh.rotation.y = Math.atan2(d.x, d.z);
         p.pierceObstacles = overload;
-        p.pierceLeft = overload ? 0 : this.g.stats.pierce;
-        p.ricochetLeft = overload ? 0 : this.g.stats.ricochet;
-        p.burnDps = overload ? 0 : this.g.stats.burnDps;
+        p.pierceLeft = this.g.stats.pierce;
+        p.ricochetLeft = this.g.stats.ricochet;
+        p.burnDps = this.g.stats.burnDps;
         p.light = this.g.stage.lendLight(overload ? 0x4aa0ff : 0xffb054, 6, 5);
       }
     }
@@ -138,8 +140,7 @@ export class Projectiles {
     const volleyBolts = n * (this.g.trait === 'twinbarrel' ? 2 : 1);
     this.g.recoil = 0.14;
     this.g.stage.muzzleFlash(this.g.playerPos.x, this.g.playerPos.z);
-    // Overload rattles the whole screen — real mayhem, twice the rumble
-    const shakeMul = this.g.overloadT > 0 ? 2.2 : 1;
+    const shakeMul = this.g.overloadT > 0 ? 1.18 : 1;
     this.g.stage.addShake(Math.min(0.17, 0.05 + volleyBolts * 0.018) * shakeMul);
     const muzzle = this.g.playerPos.clone().addScaledVector(dir, 0.75);
     muzzle.y = 1.05;
@@ -152,22 +153,24 @@ export class Projectiles {
     sfx.shot();
   }
 
-  fireBile(from: Enemy) {
+  fireBile(from: Enemy, target: THREE.Vector3) {
+    // Singles aim at release and fire from the body. Fans keep their committed heading.
+    const yaw = from.bileFan ? from.facing : Math.atan2(target.x - from.pos.x, target.z - from.pos.z);
+    const speed = from.bileFan ? BILE.fanSpeed : BILE.singleSpeed;
     const x = from.pos.x + Math.sin(from.facing) * BILE.reach;
     const z = from.pos.z + Math.cos(from.facing) * BILE.reach;
     // Keep the normal collision path if the hands would reach through cover.
-    const clear = losClear(from.pos.x, from.pos.z, x, z, this.g.obstacles, 0.15);
+    const clear = from.bileFan && losClear(from.pos.x, from.pos.z, x, z, this.g.obstacles, 0.15);
     const ox = clear ? x : from.pos.x;
     const oz = clear ? z : from.pos.z;
-    const fan = this.g.room >= 5 || this.g.difficulty !== 'normal';
-    for (const offset of fan ? spreadAngles : single) {
-      const yaw = from.facing + offset;
+    for (const offset of from.bileFan ? spreadAngles : single) {
+      const angle = yaw + offset;
       const p = this.spawn(
         'glob',
         ox,
         oz,
-        globDir.set(Math.sin(yaw), 0, Math.cos(yaw)),
-        BILE.speed * this.g.rules.shotSpeed,
+        globDir.set(Math.sin(angle), 0, Math.cos(angle)),
+        speed * this.g.rules.shotSpeed,
         from.damage * (from.frenzied ? 2 : 1),
         3.5,
       );
@@ -266,7 +269,8 @@ export class Projectiles {
         }
       }
     } else {
-      const t = sweep(x, z, dx, dz, g.playerPos.x, g.playerPos.z, p.hitRadius);
+      const reach = g.overloadT > 0 ? OVERCHARGE.radius : p.hitRadius;
+      const t = sweep(x, z, dx, dz, g.playerPos.x, g.playerPos.z, reach);
       if (t < first) {
         first = t;
         player = true;
@@ -275,7 +279,13 @@ export class Projectiles {
     }
     p.pos.addScaledVector(p.vel, dt * Math.min(first, 1));
     if (prop) g.damageDestructible(prop, p.damage);
-    if (player) g.damagePlayer(p.damage);
+    if (player) {
+      if (g.overloadT > 0) {
+        g.shieldHitT = 0.16;
+        p.mesh.position.set(p.pos.x, 0.85, p.pos.z);
+        g.particles.electric(p.mesh.position, 6, 0x66dbff);
+      } else g.damagePlayer(p.damage);
+    }
     if (enemy) {
       this.impact(p, enemy);
       if (p.pierceLeft > 0) {

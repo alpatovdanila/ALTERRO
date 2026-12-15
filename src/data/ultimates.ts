@@ -1,6 +1,8 @@
 // Ultimate definitions (DESIGN.md §5.5). Runtime behavior lives in game/ultimates.ts;
 // this module is pure data so the roster can grow without engine changes.
 
+export const OVERCHARGE = { duration: 13, radius: 1.15, rpm: 800 } as const;
+
 export type UltimateId =
   | 'overload'
   | 'gravelight'
@@ -38,10 +40,10 @@ export function chargeLabel(u: UltimateDef): string {
 export const ULTIMATES: UltimateDef[] = [
   {
     id: 'overload',
-    name: 'Перегрузка',
+    name: 'Overcharge',
     epithet: 'FULL AUTO',
-    desc: 'For 10 seconds the weapon screams at 800 RPM. No arena wipe — outmanoeuvre and mow them down. Movement is everything.',
-    short: '10 секунд — 800 выстрелов в минуту. Двигайся и коси.',
+    desc: `For ${OVERCHARGE.duration} seconds, fire at ${OVERCHARGE.rpm} base RPM with all upgrades. The shield absorbs incoming projectiles.`,
+    short: `${OVERCHARGE.duration} сек. • ${OVERCHARGE.rpm} выстр./мин, все улучшения и щит от снарядов.`,
     flavor: 'The relic does not cool. Neither do you.',
     chargeNeed: 700,
     color: 0x4aa0ff,

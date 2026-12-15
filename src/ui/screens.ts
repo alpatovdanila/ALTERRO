@@ -8,7 +8,13 @@ import { hint, kbd, padBtn } from './glyphs';
 import { logo, sign } from './insignia';
 
 const screen = document.getElementById('screen')!;
-export const cheats = { fullUlt: false };
+const query = new URLSearchParams(location.search);
+const debug = import.meta.env.DEV || query.has('cheats');
+const startRoom = Number(query.get('room'));
+export const cheats = {
+  fullUlt: false,
+  room: debug && Number.isInteger(startRoom) && startRoom > 1 && startRoom <= FINAL_ROOM ? startRoom : 1,
+};
 let handlers = new AbortController();
 
 export function clearScreen() {
@@ -38,7 +44,6 @@ export function showStart(
   onBegin: (u: UltimateDef, t: TraitId, difficulty: Difficulty) => void,
   onChange: (u: UltimateDef | null, t: TraitId | null) => void,
 ) {
-  const debug = import.meta.env.DEV || new URLSearchParams(location.search).has('cheats');
   const relics = ULTIMATES.filter((u) => !u.locked);
   let difficulty: Difficulty = 'normal';
   let saved: string | null = null;
@@ -82,7 +87,7 @@ export function showStart(
         <div class="risk-hint"></div>
       </section>
       <footer>
-        <button class="btn primary" id="begin-btn" disabled>Начать спуск ${sign('down')}</button>
+        <button class="btn primary" id="begin-btn" disabled>${cheats.room === 1 ? 'Начать спуск' : 'Тест зала ' + String(cheats.room).padStart(2, '0')} ${sign('down')}</button>
         <div class="hint-line">${hint(
           kbd('WASD') + ' Движение　' + kbd('ПРОБЕЛ', true) + ' Ульта　' + kbd('ESC') + ' Пауза',
           'Стик — движение　' + padBtn() + ' / RT — ульта　 START — пауза',

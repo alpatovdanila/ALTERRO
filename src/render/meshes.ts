@@ -12,18 +12,6 @@ export const buildExplosiveBarrel = () => model('Fuel');
 export const buildSmallProp = (kind: 'crate' | 'cup' | 'canister') =>
   model({ crate: 'Crate', cup: 'Cup', canister: 'Canister' }[kind]);
 
-const streak = casting('Flare')
-  .clone()
-  .scale(0.15, 1.24, 0.15)
-  .rotateX(-Math.PI / 2);
-export function buildBolt(color = 0xffdf8a) {
-  const g = new T.Group();
-  part(g, streak, light(color, 3.8), 0, 0, -0.54);
-  part(g, casting('Flux'), light(0xfffee6, 6), 0, 0, 0, 0.068, 0.071, 0.15);
-  halo(g, color, 0, 0, -0.074, 0.89, 0.73);
-  return g;
-}
-
 const moteGeo = casting('Sliver').clone().scale(0.19, 0.35, 0.19);
 export function buildXpMote() {
   const m = new T.Mesh(moteGeo, light(0xffbd36, 3.5));

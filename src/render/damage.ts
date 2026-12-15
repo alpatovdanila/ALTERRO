@@ -117,6 +117,7 @@ function lines(scene: T.Group, root: T.Group, kit: T.Group, rng: Rng, room: numb
 export function damage(scene: T.Group, root: T.Group, kit: T.Group, build: RoomBuild, room: number) {
   const rng = new Rng(734119 * room);
   const blocks = [...build.colliders, ...reservations(scene), ...(build.explosives ?? [])];
+  blocks.push(...(build.floorCups ?? []).map(({ x, z }) => ({ x, z, r: 0.22 })));
   if (room > 2 && !(room >= 9 && room <= 11)) lines(scene, root, kit, rng, room, blocks);
   const shard = casting('Sliver');
   const scree = casting('Scree');
@@ -132,6 +133,7 @@ export function damage(scene: T.Group, root: T.Group, kit: T.Group, build: RoomB
       const size = rng.range(0.038, 0.24) * (1 - (0.37 * d) / radius);
       const r = size * 0.52;
       if (Math.abs(u) + r > maxX || Math.abs(v) + r > 14.1 || (Math.abs(u) < 2 && Math.abs(v) > 10)) continue;
+      if (build.belts?.some((b) => b.overlaps(u, v, r))) continue;
       if (blocks.some((o) => (o.x - u) ** 2 + (o.z - v) ** 2 < (o.r + r) ** 2)) continue;
       if (occupied.some((o) => (o.x - u) ** 2 + (o.z - v) ** 2 < (o.r + r) ** 2)) continue;
       if (

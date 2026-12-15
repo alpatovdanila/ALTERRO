@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import type { Collider } from '../render/zones';
 import type { BuiltMesh } from '../render/meshes';
+import type { Mount } from './conveyors';
 import type { EnemyDef } from '../data/enemies';
 
 export type EnemyState = 'spawn' | 'chase' | 'windup' | 'lunge' | 'recover' | 'stun' | 'doomed';
@@ -19,6 +20,8 @@ export interface Enemy {
   kb: THREE.Vector3;
   lungeDir: THREE.Vector3;
   lungeHit: boolean;
+  readonly bileFan: boolean;
+  mount?: Mount;
   mesh: BuiltMesh;
   hitFlashT: number;
   burnT: number;
@@ -77,6 +80,8 @@ export interface Orb {
   pos: THREE.Vector3;
   mesh: THREE.Object3D;
   t: number;
+  flying: boolean;
+  flyT: number;
 }
 
 /** breakable set dressing — barrels explode, the rest just shatters */
@@ -88,19 +93,14 @@ export interface Destructible {
   mesh: THREE.Object3D;
   /** barrels block movement — their collider entry, removed on death */
   collider: Collider | null;
+  slide?: THREE.Vector3;
   /** chain-reaction delay */
   fuse: number;
 }
 
 /** dropped experience — sits where the enemy died, harvested on room clear */
-export interface XpMote {
-  pos: THREE.Vector3;
-  mesh: THREE.Mesh;
+export interface XpMote extends Orb {
   xp: number;
-  flying: boolean;
-  /** flight time — speed ramps with it, and it hard-collects on timeout */
-  flyT: number;
-  t: number;
 }
 
 export interface GameEvents {

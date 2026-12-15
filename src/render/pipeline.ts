@@ -15,24 +15,83 @@ import { DECAL_LAYER } from './instances';
  */
 export const FX_LAYER = 1;
 
-// The depth and normal prepass only needs solids. In particular, treating
-// transparent splats as opaque rectangles adds false shadows on every hit.
-// The levels use meshes, with billboards and decals on dedicated layers.
+// Build the half-resolution AO input from the resolved opaque depth. The
+// previous normal-material pass submitted every visible mesh a second time.
+// Reconstruct once here, so all 16 denoising taps share the same normals.
 class HalfResGTAOPass extends GTAOPass {
-  private mask = 0;
-  resolutionScale = 0.5;
-  overrideVisibility() {
-    this.mask = this.camera.layers.mask;
-    this.camera.layers.disable(DECAL_LAYER);
+  private normals: THREE.ShaderMaterial;
+
+  constructor(
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    w: number,
+    h: number,
+    depth: THREE.DepthTexture,
+  ) {
+    super(scene, camera, w, h);
+    this.normals = new THREE.ShaderMaterial({
+      depthFunc: THREE.AlwaysDepth,
+      blending: THREE.NoBlending,
+      uniforms: {
+        worldDepth: { value: depth },
+        inverseProjection: { value: camera.projectionMatrixInverse },
+      },
+      vertexShader: `
+        varying vec2 coord;
+        void main() {
+          coord = uv;
+          gl_Position = vec4(position.xy, 0., 1.);
+        }`,
+      fragmentShader: `
+        varying vec2 coord;
+        uniform highp sampler2D worldDepth;
+        uniform mat4 inverseProjection;
+        float readZ(ivec2 p) { return texelFetch(worldDepth,p,0).x; }
+        vec3 view(ivec2 p,float z,vec2 size) {
+          vec4 v=inverseProjection*vec4((vec2(p)+.5)*2./size-1.,z*2.-1.,1.);
+          return v.xyz/v.w;
+        }
+        // Choose the neighbour on the same surface at silhouettes.
+        vec3 tangentAt(ivec2 p,ivec2 d,float z,vec3 centre,vec2 size) {
+          float left=readZ(p-d), right=readZ(p+d);
+          float dl=abs(2.*left-readZ(p-2*d)-z);
+          float dr=abs(2.*right-readZ(p+2*d)-z);
+          return dl<dr ? centre-view(p-d,left,size) : view(p+d,right,size)-centre;
+        }
+        void main() {
+          ivec2 size=textureSize(worldDepth,0);
+          ivec2 pixel=ivec2(coord*vec2(size));
+          float z=readZ(pixel);
+          gl_FragDepth=z;
+          vec3 n=vec3(0.,0.,1.);
+          if(z<1. && all(greaterThanEqual(pixel,ivec2(2))) && all(lessThan(pixel,size-2))) {
+            vec3 c=view(pixel,z,vec2(size));
+            vec3 dx=tangentAt(pixel,ivec2(1,0),z,c,vec2(size));
+            vec3 dy=tangentAt(pixel,ivec2(0,1),z,c,vec2(size));
+            n=normalize(cross(dx,dy));
+          }
+          gl_FragColor=vec4(n*.5+.5,1.);
+        }`,
+    });
   }
-  restoreVisibility() {
-    this.camera.layers.mask = this.mask;
+
+  // This pass reads no scene objects. The world depth already excludes
+  // non-depth-writing splats and the separate FX layer.
+  overrideVisibility() {}
+  restoreVisibility() {}
+  renderOverride(
+    renderer: THREE.WebGLRenderer,
+    _material: THREE.MeshNormalMaterial,
+    target: THREE.WebGLRenderTarget | null,
+  ) {
+    this.renderPass(renderer, this.normals, target);
+  }
+  dispose() {
+    this.normals.dispose();
+    super.dispose();
   }
   setSize(width: number, height: number) {
-    super.setSize(
-      Math.max(1, Math.round(width * this.resolutionScale)),
-      Math.max(1, Math.round(height * this.resolutionScale)),
-    );
+    super.setSize(Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2)));
   }
 }
 
@@ -143,7 +202,7 @@ export class Pipeline {
     composer.readBuffer.samples = 4;
     composer.readBuffer.depthTexture = new THREE.DepthTexture(w, h);
     composer.addPass(new RenderPass(scene, camera));
-    this.gtao = new HalfResGTAOPass(scene, camera, w, h);
+    this.gtao = new HalfResGTAOPass(scene, camera, w, h, composer.readBuffer.depthTexture);
     composer.addPass(this.gtao);
     composer.addPass(new FxOverlayPass(scene, camera, this.gtao, backdrop));
     composer.addPass(new HalfResBloomPass(new THREE.Vector2(w, h), 0.285, 0.49, 1.08));
