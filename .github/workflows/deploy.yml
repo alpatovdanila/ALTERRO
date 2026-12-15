@@ -3,38 +3,75 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+  # Keep the protected Pages deployment on main, including after a v3 push.
+  workflow_run:
+    workflows: [Check v3]
+    branches: [v3]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.head_repository.full_name == github.repository &&
+         github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Check out original
+        uses: actions/checkout@v6
+        with:
+          path: original
+          persist-credentials: false
+      - name: Check out remaster
+        uses: actions/checkout@v6
+        with:
+          ref: refs/heads/v3
+          path: remaster
+          persist-credentials: false
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm run build
-      - uses: actions/configure-pages@v5
+          cache-dependency-path: |
+            original/package-lock.json
+            remaster/package-lock.json
+      - name: Build original
+        working-directory: original
+        run: |
+          npm ci
+          npm run build
+      - name: Build remaster
+        working-directory: remaster
+        run: |
+          npm ci
+          npm run build
+      - name: Assemble both games in one Pages site
+        run: |
+          mv original/dist site
+          mv remaster/dist site/v3
+          test -s site/index.html
+          test -s site/v3/index.html
+      - uses: actions/upload-pages-artifact@v4
         with:
-          enablement: true
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
+          path: site
 
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
