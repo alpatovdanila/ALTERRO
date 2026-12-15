@@ -10,7 +10,7 @@ import { UltimateRunner } from './ultimates';
 import { Input } from '../core/input';
 import { Rng } from '../core/rng';
 import { sfx } from '../core/sfx';
-import { ENEMIES, type EnemyDef, scaleHp, scaleDamage } from '../data/enemies';
+import { BILE, ENEMIES, type EnemyDef, scaleHp, scaleDamage } from '../data/enemies';
 import { sphereGeo } from '../render/geocache';
 import { FX_LAYER } from '../render/scene';
 import type { PlayerStats, CardContext } from '../data/cards';
@@ -1109,29 +1109,36 @@ export class Game {
     sfx.shot();
   }
 
-  fireEnemyGlob(from: Enemy, targetPos: THREE.Vector3, atEnemies: boolean, angleOffset = 0) {
-    const dir = new THREE.Vector3().subVectors(targetPos, from.pos).setY(0).normalize();
-    if (angleOffset !== 0) dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), angleOffset);
-    const mesh = buildGlob();
-    mesh.position.set(from.pos.x, 0.8, from.pos.z);
-    this.stage.scene.add(mesh);
-    this.projectiles.push({
-      pos: from.pos.clone().setY(0),
-      vel: dir.multiplyScalar(6.98), // −7%: dodgeable by reading, not by luck
-      damage: from.damage * (atEnemies ? 2 : 1),
-      fromPlayer: false,
-      targetEnemies: atEnemies,
-      pierceLeft: 0,
-      ricochetLeft: 0,
-      hit: new Set([from]),
-      burnDps: 0,
-      mesh,
-      life: 3.5,
-      hitRadius: 0.5,
-      // fan volleys only light their center glob — the pool is small
-      light: angleOffset === 0 ? this.stage.lendLight(0x9dff4a, 5, 4) : null,
-    });
-    if (angleOffset === 0) sfx.enemyShot();
+  private fireBile(from: Enemy) {
+    const x = from.pos.x + Math.sin(from.facing) * BILE.reach;
+    const z = from.pos.z + Math.cos(from.facing) * BILE.reach;
+    // Keep the normal collision path if the hands would reach through cover.
+    const clear = losClear(from.pos.x, from.pos.z, x, z, this.obstacles, 0.15);
+    const ox = clear ? x : from.pos.x;
+    const oz = clear ? z : from.pos.z;
+    for (const offset of this.room >= 5 ? [-0.32, 0, 0.32] : [0]) {
+      const yaw = from.facing + offset;
+      const mesh = buildGlob();
+      mesh.position.set(ox, 0.85, oz);
+      this.stage.scene.add(mesh);
+      this.projectiles.push({
+        pos: new THREE.Vector3(ox, 0, oz),
+        vel: new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).multiplyScalar(BILE.speed),
+        damage: from.damage * (from.frenzied ? 2 : 1),
+        fromPlayer: false,
+        targetEnemies: from.frenzied,
+        pierceLeft: 0,
+        ricochetLeft: 0,
+        hit: new Set([from]),
+        burnDps: 0,
+        mesh,
+        life: 3.5,
+        hitRadius: 0.5,
+        // Fan volleys only light their center glob.
+        light: offset === 0 ? this.stage.lendLight(0x9dff4a, 5, 4) : null,
+      });
+    }
+    sfx.enemyShot();
   }
 
   /** turret mortar: big, slow, glowing — the whole point is walking out of the way */
@@ -1537,6 +1544,11 @@ export class Game {
           this.enemyChase(e, dt);
           break;
         case 'windup':
+          // Track during growth. Once full, the orb and the volley share a locked heading.
+          if (e.def.behavior === 'ranged' && e.stateT > BILE.hold) {
+            const target = this.acquireTargetPos(e);
+            if (target) e.facing = Math.atan2(target.x - e.pos.x, target.z - e.pos.z);
+          }
           e.stateT -= dt;
           // shocker channels crackle while building
           if (e.def.behavior === 'shocker' && this.rng.chance(dt * 22)) {
@@ -1544,17 +1556,9 @@ export class Game {
           }
           if (e.stateT <= 0) {
             if (e.def.behavior === 'ranged') {
-              const tp = this.rangedTargetPos(e);
-              if (tp) {
-                // deeper decks: spitters volley a three-glob fan — walk BETWEEN them
-                if (this.room >= 5) {
-                  for (const off of [-0.32, 0, 0.32]) this.fireEnemyGlob(e, tp, e.frenzied, off);
-                } else {
-                  this.fireEnemyGlob(e, tp, e.frenzied);
-                }
-              }
+              if (!e.frenzied || this.acquireTargetPos(e)) this.fireBile(e);
               e.state = 'recover';
-              e.stateT = 0.6;
+              e.stateT = BILE.recovery;
             } else if (e.def.behavior === 'turret') {
               const tp = this.acquireTargetPos(e);
               if (tp) this.fireMortar(e, tp);
@@ -1627,10 +1631,6 @@ export class Game {
     }
     if (this.tauntPos && e.pos.distanceTo(this.tauntPos) < 7) return this.tauntPos;
     return this.playerPos;
-  }
-
-  private rangedTargetPos(e: Enemy): THREE.Vector3 | null {
-    return this.acquireTargetPos(e);
   }
 
   /**
@@ -1726,7 +1726,8 @@ export class Game {
       e.animSpeed = 0.7;
       if (e.attackCd <= 0 && dist < range + 2) {
         e.state = 'windup';
-        e.stateT = 0.55;
+        e.stateT = BILE.grow + BILE.hold;
+        e.animSpeed = 0;
         e.attackCd = 1.9; // spitters keep the air busy
       }
       return;
@@ -1747,7 +1748,13 @@ export class Game {
       e.animSpeed = 1;
     } else if (e.attackCd <= 0) {
       e.state = 'windup';
-      e.stateT = e.def.behavior === 'swarm' ? 0.55 : e.def.behavior === 'elite' ? 0.7 : 0.5;
+      // Frenzied spitters close to melee range but still telegraph the full volley.
+      if (e.def.behavior === 'ranged') {
+        e.stateT = BILE.grow + BILE.hold;
+        e.animSpeed = 0;
+      } else {
+        e.stateT = e.def.behavior === 'swarm' ? 0.55 : e.def.behavior === 'elite' ? 0.7 : 0.5;
+      }
       e.attackCd = e.def.behavior === 'swarm' ? 1.1 : 1.6;
       e.lungeDir.copy(dir);
     }

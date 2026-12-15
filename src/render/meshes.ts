@@ -13,6 +13,9 @@ export interface AnimRig {
   legR2?: THREE.Object3D;
   armL?: THREE.Object3D;
   armR?: THREE.Object3D;
+  clawL?: THREE.Object3D;
+  clawR?: THREE.Object3D;
+  charge?: THREE.Object3D;
   torso?: THREE.Object3D;
   head?: THREE.Object3D;
   gun?: THREE.Object3D;
@@ -202,6 +205,44 @@ export function buildPlayer(
 }
 
 // ---------------------------------------------------------------- enemies
+// One mirrored mesh for each spitter forelimb. Each ring defines its
+// center and width, from the shoulder down to the three hooked fingers.
+function spitterClaw() {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  function loft(rings: number[][]) {
+    for (let j = 0; j < rings.length; j++) {
+      const [x, y, z, r] = rings[j];
+      const start = positions.length / 3;
+      for (let i = 0; i < 8; i++) {
+        const a = i * Math.PI / 4;
+        positions.push(x + Math.cos(a) * r, y, z + Math.sin(a) * r);
+        if (!j) continue;
+        const p = start + i, q = start + (i + 1) % 8;
+        indices.push(p - 8, q - 8, p, q - 8, q, p);
+      }
+    }
+  }
+  loft([
+    [0, 0.065, 0, 0], [0, 0.015, 0, 0.098], [0.02, -0.085, -0.01, 0.089],
+    [0.05, -0.25, -0.053, 0.061], [0.045, -0.33, -0.038, 0.095],
+    [0.025, -0.46, 0.008, 0.048], [0.007, -0.53, 0.055, 0.079], [0, -0.57, 0.07, 0],
+  ]);
+  for (const i of [-1, 0, 1]) {
+    const z = 0.075 + i * 0.046;
+    loft([
+      [0, -0.523, z, 0.033], [0.003, -0.582, z + i * 0.025, 0.027],
+      [-0.015, -0.636, z + i * 0.035, 0.019], [-0.071, -0.68, z + i * 0.043, 0],
+    ]);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+const clawGeo = spitterClaw();
+
 export function buildEnemy(def: EnemyDef): BuiltMesh {
   const root = new THREE.Group();
   const rig: AnimRig = {};
@@ -281,6 +322,17 @@ export function buildEnemy(def: EnemyDef): BuiltMesh {
       sac.position.set(0, 0.18 * s, 0.14 * s);
       torso.add(sac);
       root.userData.sac = sac;
+      // Keep these as casting joints so the original dismemberment table stays intact.
+      for (const side of [-1, 1]) {
+        const claw = new THREE.Mesh(clawGeo, fleshDark);
+        claw.position.set(side * 0.25 * s, 0.45 * s, 0);
+        claw.scale.set(side * s, s, s);
+        torso.add(claw);
+        rig[side === -1 ? 'clawL' : 'clawR'] = claw;
+      }
+      rig.charge = buildGlob();
+      rig.charge.visible = false;
+      root.add(rig.charge);
       // feeder tubes into the sac
       cyl(0.035 * s, 0.035 * s, 0.3 * s, flesh, -0.14 * s, 0.4 * s, 0.12 * s, torso).rotation.z = 0.7;
       cyl(0.035 * s, 0.035 * s, 0.3 * s, flesh, 0.14 * s, 0.4 * s, 0.12 * s, torso).rotation.z = -0.7;
@@ -484,16 +536,14 @@ export function buildBolt(color = 0xffdf8a): THREE.Group {
   return g;
 }
 
-/** enemy bile glob */
-export function buildGlob(scale = 1): THREE.Group {
+const bileShell = new THREE.MeshBasicMaterial({ color: 0x86c22c, transparent: true, opacity: 0.75 });
+const bileCore = new THREE.MeshBasicMaterial({ color: 0xd8ff7a });
+
+/** Same materials and geometry on the enemy's claws and in flight. */
+export function buildGlob(): THREE.Group {
   const g = new THREE.Group();
-  const outer = new THREE.Mesh(
-    sphereGeo(0.17 * scale, 10, 8),
-    new THREE.MeshBasicMaterial({ color: 0x86c22c, transparent: true, opacity: 0.75 }),
-  );
-  g.add(outer);
-  const core = new THREE.Mesh(sphereGeo(0.09 * scale, 8, 6), new THREE.MeshBasicMaterial({ color: 0xd8ff7a }));
-  g.add(core);
+  g.add(new THREE.Mesh(sphereGeo(0.17, 10, 8), bileShell));
+  g.add(new THREE.Mesh(sphereGeo(0.09, 8, 6), bileCore));
   return g;
 }
 
