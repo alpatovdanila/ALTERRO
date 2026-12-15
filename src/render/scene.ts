@@ -9,6 +9,7 @@ import { reservations } from './aftermath';
 import { deck as floorGrid } from './forge';
 import { Surfaces } from './surfaces';
 import { detailRoom } from './scenery';
+import { gardenPlayer } from './orangery';
 import { Hangar } from './hangar';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -79,6 +80,36 @@ export class Stage {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   private pipeline: Pipeline;
+  private preset = 'balanced';
+  private readyColor = new THREE.Color();
+
+  get worldSize() {
+    return this.pipeline.worldSize;
+  }
+
+  get frameInterval() {
+    // Stay on a fixed, even divisor of the display rate. 90 on a 180 Hz
+    // display, 80 on 160, 72 on 144, 60 on 120 or 60. Allow for rounded
+    // rAF timestamps without alternating between short and long frames.
+    return this.preset === 'native' ? 0 : 1000 / 90 - 0.45;
+  }
+
+  setPreset(name: string) {
+    this.preset = name;
+    this.pipeline.resize(
+      Math.max(innerWidth, 1),
+      Math.max(innerHeight, 1),
+      name === 'performance' ? 2560 * 1440 : Infinity,
+    );
+  }
+
+  setReadyColor(cssColor: string) {
+    this.readyColor.setStyle(cssColor, THREE.LinearSRGBColorSpace);
+  }
+
+  setWarning(ready: boolean, low: boolean) {
+    this.pipeline.setWarning(ready, low, this.readyColor, this.elapsed);
+  }
   private effects: Effects;
   private blasts: Detonations;
   private bolts: Bolts;
@@ -314,8 +345,10 @@ export class Stage {
       const h = Math.max(window.innerHeight, 1);
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
+      const ratio = Math.min(window.devicePixelRatio, 2);
+      if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio);
       this.renderer.setSize(w, h);
-      this.pipeline.resize(w, h);
+      this.setPreset(this.preset);
     });
   }
 
@@ -494,7 +527,7 @@ export class Stage {
 
     // corner work lights (mid-wall pair cut — four cover the room, and every
     // extra point light taxes every lit fragment on screen). Some zones kill
-    // them entirely: the control deck is lit by its screens alone.
+    // them entirely, as on the control deck with its ceiling diffusers.
     const corners: [number, number][] = zone.noCornerLights
       ? []
       : [
@@ -506,7 +539,7 @@ export class Stage {
     for (let i = 0; i < corners.length; i++) {
       const [x, z] = corners[i];
       // interiors run brighter: the work lights actually work
-      const light = new THREE.PointLight(0xff7b1c, 25, 13, 1.7);
+      const light = new THREE.PointLight(zone.accent, 25, 13, 1.7);
       light.position.set(x, 2.4, z);
       g.add(light);
       const post = new THREE.Mesh(
@@ -516,7 +549,7 @@ export class Stage {
       post.position.set(x, 1.2, z);
       post.castShadow = true;
       g.add(post);
-      const lampMat = new THREE.MeshBasicMaterial({ color: 0xffa04a });
+      const lampMat = new THREE.MeshBasicMaterial({ color: zone.lamp });
       const lamp = new THREE.Mesh(plateGeo(0.3, 0.22, 0.3), lampMat);
       lamp.position.set(x, 2.45, z);
       g.add(lamp);
@@ -540,12 +573,13 @@ export class Stage {
   }
 
   /** wall material clone with tiling fit to the wall's world length. Cached by
-   * (texture, tint, tiling): the ~5 walls of a room round to only 3-4 distinct
+   * (texture, finish, tiling): the ~5 walls of a room round to only 3-4 distinct
    * lengths, and rooms sharing a wall set reuse the same materials. */
   private wallFitCache = new Map<string, THREE.MeshStandardMaterial>();
   private wallFitMat(length: number): THREE.MeshStandardMaterial {
     const rx = Math.max(1, Math.round(length / 3));
-    const key = `${this.wallMat.map?.uuid}|${this.wallMat.color.getHex()}|${rx}`;
+    const clean = [6, 7, 8, 13].includes(this.rig.room);
+    const key = `${this.wallMat.map?.uuid}|${clean}|${rx}`;
     const hit = this.wallFitCache.get(key);
     if (hit) return hit;
     const m = this.wallMat.clone();
@@ -558,6 +592,9 @@ export class Stage {
         m[mkey] = c;
       }
     }
+    m.metalness = clean ? 0.066 : 0.43;
+    m.normalScale.setScalar(clean ? 0.08 : 0.23);
+    this.surface.bindWall(m);
     this.wallFitCache.set(key, m);
     return m;
   }
@@ -849,10 +886,11 @@ export class Stage {
       if (t) t.repeat.set(repX, repY);
     }
     this.floorMat.aoMap = fset.aoMap ?? null;
+    this.floorMat.aoMapIntensity = zone.outdoor ? 1 : zone.floorTex === 'tile' ? 0 : 0.18;
     this.floorMat.color
       .setHex(zone.floorTint)
       .multiplyScalar(zone.outdoor ? 1.32 : zone.floorTex === 'tile' ? 1.07 : 1.55);
-    this.floorMat.metalness = zone.floorTex === 'ground' ? 0.05 : 0.45;
+    this.floorMat.metalness = zone.outdoor ? 0.05 : zone.floorTex === 'tile' ? 0.079 : 0.43;
     // per-zone floor finish: 1 = dead matte, lower = worn metal / waxed tile
     // (the roughness map still varies it per-texel — scratches shine first)
     this.floorMat.roughness = zone.floorGloss ?? 1;
@@ -884,10 +922,12 @@ export class Stage {
     this.key.position.set(x, 14, z);
     setAperture(opts.room, x, z);
     this.hemi.intensity = fill * 1.65;
+    this.hemi.color.setHex(this.rig.sky);
+    this.hemi.groundColor.setHex(this.rig.bounce);
     this.scene.environmentIntensity = fill;
 
     const fog = this.scene.fog as THREE.FogExp2;
-    fog.color.setHex(zone.outdoor ? 0x263244 : 0x172636);
+    fog.color.setHex(this.rig.haze);
     fog.density = zone.fogDensity * 0.93;
 
     const cached = this.layouts.get(key);
@@ -905,10 +945,6 @@ export class Stage {
     this.pistons = [];
     this.vents = [];
     this.buildShell(zone, rng);
-    for (const c of this.cornerLights) {
-      c.light.color.setHex(zone.accent);
-      c.lamp.color.setHex(zone.lamp);
-    }
     const fx: FxReg = {
       blink: (mat, on, off, speed, phase = 0) =>
         this.blinks.push({ mat, on: new THREE.Color(on), off: new THREE.Color(off), speed, phase }),
@@ -1103,6 +1139,8 @@ export class Stage {
       this.doorSlab.visible = t < 1;
     }
     this.details?.update(dt);
+    this.effects.marine.value.set(playerX, 0.93, playerZ);
+    if (this.rig.room === 8) gardenPlayer.value.copy(this.effects.marine.value);
     const now = (this.elapsed += dt);
     instrumentClock.value += dt;
     this.effects.update(dt);

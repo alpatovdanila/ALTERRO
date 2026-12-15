@@ -53,8 +53,29 @@ class Loom {
 }
 const rubber = new T.MeshStandardMaterial({ vertexColors: true, metalness: 0.23, roughness: 0.48 });
 
-function lines(scene: T.Group, root: T.Group, kit: T.Group, rng: Rng, room: number, blocks: Collider[]) {
+function lines(
+  scene: T.Group,
+  root: T.Group,
+  kit: T.Group,
+  rng: Rng,
+  room: number,
+  blocks: Collider[],
+  build: RoomBuild,
+) {
   const loom = new Loom();
+  const breach = (side: number, y: number, z: number) => {
+    salvage(root, 'ServiceBreach', side * 11.91, y, z, (-side * Math.PI) / 2);
+    // A cut lead hangs clear of the intact run to the deck socket.
+    const tip: T.Vector3Tuple = [side * 11.34, y - 0.42, z - side * 0.14];
+    loom.cable(
+      [[side * 11.82, y + 0.14, z], [side * 11.57, y - 0.25, z + side * 0.06], tip],
+      0.043,
+      0x321f1b,
+    );
+    const pos = new T.Vector3(...tip).add(new T.Vector3(-side * 0.085, -0.05, -side * 0.074));
+    loom.cable([tip, pos.toArray()], 0.021, 0xe9a160);
+    build.vents.push({ pos, kind: 'arc', rate: 0.53 + 0.11 * Math.sin(z * side) });
+  };
   for (const s of [-1, 1]) {
     let remaining = room > 8 ? 2 : 1;
     const bays = [-10.5, -7.5, -4.5, -1.5, 1.5, 4.5, 7.5, 10.5];
@@ -67,7 +88,7 @@ function lines(scene: T.Group, root: T.Group, kit: T.Group, rng: Rng, room: numb
       if (blocks.some((o) => Math.hypot(s * 11.87 - o.x, z - o.z) < o.r + 0.96)) continue;
       if (room === 15) {
         // Keep all drops clear of the molten runners.
-        if (Math.abs(z) < 3) salvage(root, 'ServiceBreach', s * 11.91, 1.16, z, (-s * Math.PI) / 2);
+        if (Math.abs(z) < 3) breach(s, 1.16, z);
         continue;
       }
       const bend = rng.pick([-1, 1]);
@@ -85,7 +106,7 @@ function lines(scene: T.Group, root: T.Group, kit: T.Group, rng: Rng, room: numb
         [endX, 0.077, endZ],
       ];
       if (line.some(([x, , p]) => blocks.some((o) => Math.hypot(o.x - x, o.z - p) < o.r + 0.49))) continue;
-      salvage(root, 'ServiceBreach', s * 11.91, 1.25, z, (-s * Math.PI) / 2);
+      breach(s, 1.25, z);
       remaining--;
       loom.cable(line, 0.067, 0x242833);
       if (bend < 0 || room > 8)
@@ -118,7 +139,7 @@ export function damage(scene: T.Group, root: T.Group, kit: T.Group, build: RoomB
   const rng = new Rng(734119 * room);
   const blocks = [...build.colliders, ...reservations(scene), ...(build.explosives ?? [])];
   blocks.push(...(build.floorCups ?? []).map(({ x, z }) => ({ x, z, r: 0.22 })));
-  if (room > 2 && !(room >= 9 && room <= 11)) lines(scene, root, kit, rng, room, blocks);
+  if (room > 2 && !(room >= 9 && room <= 11)) lines(scene, root, kit, rng, room, blocks, build);
   const shard = casting('Sliver');
   const scree = casting('Scree');
   const palette = [metal(0x302d2a, 0.76, 0.19), metal(0x646363, 0.64, 0.34), metal(0x644438, 0.67, 0.53)];

@@ -1,3 +1,4 @@
+import { orangery } from './orangery';
 import { Belt, machineryBelts } from '../game/conveyors';
 import { salvage } from './salvage';
 import { barrier, corpse, fits, prop, reservations, spill } from './aftermath';
@@ -22,7 +23,10 @@ export interface Collider {
 
 export interface ZoneVent {
   pos: THREE.Vector3;
-  kind: 'fire' | 'steam' | 'spark' | 'smoke';
+  kind: 'fire' | 'steam' | 'spark' | 'smoke' | 'arc';
+  /** Moving tip on a torn cable. Static sockets use their own world position. */
+  anchor?: THREE.Object3D;
+  arcIn?: number;
   /** average emissions per second */
   rate: number;
   /** optional lifetime in seconds — temporary emitters (post-strike smoke columns) */
@@ -309,9 +313,15 @@ const crashSite = (heavy: boolean): ZoneDef => ({
       colliders.push({ x, z, r: 1.1 });
       spill(g, x, z + 0.42, 3.8, 5.1, 0.42, 0x231d1d);
       if (i === 2 || i === 4 || rng.chance(0.38)) {
-        vents.push({ pos: new THREE.Vector3(x + 0.18, 0.65, z + 0.59), kind: 'fire', rate: 11 });
-        const fl = pointLight(0xff6a1c, 9, 5, x, 0.8, z, g);
-        fx.pulseLight(fl, 9, 4, 6 + rng.next() * 3);
+        const smolder = heavy && i === 0;
+        vents.push({
+          pos: new THREE.Vector3(x + 0.18, 0.65, z + 0.59),
+          kind: smolder ? 'smoke' : 'fire',
+          rate: 11,
+        });
+        const watts = smolder ? 2 : 9;
+        const fl = pointLight(0xff6a1c, watts, 5, x, 0.8, z, g);
+        fx.pulseLight(fl, watts, smolder ? 1 : 4, 6 + rng.next() * 3);
       }
     }
 
@@ -452,11 +462,21 @@ const hullBreach: ZoneDef = {
         i % 3 === 1
           ? panelPart(width, height, 0.18, hull, x, height * 0.49, z, g, 0.3 + i * 0.51)
           : salvage(g, 'Fracture', x, 0, z, rng.range(0, 3));
+      // Pitch about the plate's local axis so the torn rail follows its yaw.
+      plate.rotation.order = 'YXZ';
       plate.rotation.x = i === 1 || i === 3 ? -1.03 : rng.range(-0.6, -0.2);
-      if (i === 1) plate.position.y = height * 0.29;
+      if (i % 3 === 1) {
+        // Seat the bottom edge against the flange even on a tilted sheet.
+        plate.position.y = 0.035 + height * 0.5 * Math.cos(plate.rotation.x);
+      }
       // Pulled stringers and sheared feet still attached to the hull sheets.
       const flange = group(g, x, 0, z);
       flange.rotation.y = plate.rotation.y;
+      if (i % 3 === 1) {
+        const toe = -height * 0.5 * Math.sin(plate.rotation.x);
+        panelPart(width + 0.16, 0.135, 0.29, hull, 0, 0.068, toe, flange);
+        rod(flange, 0xa97741, 0.039, [-width * 0.36, 0.13, toe], [-width * 0.36 + 0.17, 0.13, toe + 0.25]);
+      }
       for (const side of [-1, 1]) {
         const u = side * 0.38;
         panelPart(0.18, 0.122, 0.941, hull, u, 0.072, 0.113, flange, side * 0.11);
@@ -478,12 +498,9 @@ const hullBreach: ZoneDef = {
       const wire = group(g, x, 1.6, z);
       rod(wire, 0x282e33, 0.046, [0, 0, 0], [0.45, -1, 0.3]);
       fx.sway(wire, 0.19, 1.51 + j * 0.21);
-      if (j % 2 === 0)
-        vents.push({
-          pos: new THREE.Vector3(x + 0.45, 0.6, z + 0.3),
-          kind: j % 4 ? 'steam' : 'spark',
-          rate: 6,
-        });
+      const tip = group(wire, 0.45, -1, 0.3);
+      vents.push({ pos: new THREE.Vector3(), anchor: tip, kind: 'arc', rate: 0.38 + 0.043 * (j % 4) });
+      if (j % 4 === 2) vents.push({ pos: new THREE.Vector3(x + 0.45, 0.6, z + 0.3), kind: 'steam', rate: 6 });
     }
     const fault = pointLight(0xff431b, 30, 10, -10.7, 1.71, -3.03, g);
     fx.pulseLight(fault, 29, 18, 6.86);
@@ -606,8 +623,7 @@ const cargoHold = (ruptured: boolean): ZoneDef => ({
       colliders.push({ x, z, r: s * 0.75 });
     }
 
-    // twin gantry cranes: one over the far container row, one right over the
-    // entrance — each with a pair of spotlights flooding the deck below
+    // The port floodlight above the far row has lost most of its power.
     const steel = std(0x4a4436, 0.5, 0.8);
     const buildCrane = (craneZ: number) => {
       for (const sx of [-1, 1]) {
@@ -618,16 +634,19 @@ const cargoHold = (ruptured: boolean): ZoneDef => ({
       trolley.position.set(-2.87, 4, craneZ);
       g.add(trolley);
       panelPart(0.9, 0.4, 0.9, std(0x5c4a22, 0.55, 0.7), 0, 0, 0, trolley);
-      columnPart(0.03, 0.03, 1.6, std(0x1c1c20, 0.6, 0.6), 0, -1.0, 0, trolley);
-      const hook = new THREE.Group();
-      hook.position.y = -1.9;
-      trolley.add(hook);
-      panelPart(0.9, 0.55, 0.55, std(0x5a3028, 0.65, 0.55), 0, -0.25, 0, hook); // hanging crate
+      rod(trolley, 0x232327, 0.039, [0, -0.19, 0], [0, -1.34, 0]);
+      const hook = group(trolley, 0, -1.34, 0);
+      columnPart(0.094, 0.088, 0.17, steel, 0, -0.04, 0, hook);
+      for (const s of [-1, 1]) {
+        rod(hook, 0xba8d45, 0.032, [0, -0.06, 0], [s * 0.33, -0.55, 0]);
+        panelPart(0.075, 0.565, 0.57, steel, s * 0.33, -0.81, 0, hook);
+      }
+      panelPart(0.9, 0.55, 0.55, std(0x5a3028, 0.65, 0.55), 0, -0.81, 0, hook); // hanging crate
       fx.sway(hook, 0.08, 0.7);
       for (const lx of [-4.5, 4.5]) {
         const housing = panelPart(0.4, 0.3, 0.4, std(0x33302a, 0.5, 0.7), lx, 4.0, craneZ + 0.45, g);
         housing.rotation.x = 0.5;
-        pointLight(0xffddb4, 38, 12, lx, 3.98, craneZ + 0.36, g);
+        pointLight(0xffddb4, lx < 0 ? 8 : 38, 12, lx, 3.98, craneZ + 0.36, g);
       }
     };
     // one crane, over the FAR container row — the entry crane was removed so
@@ -777,8 +796,9 @@ const quarters: ZoneDef = {
       [4, -1],
       [0, 7],
     ] as [number, number][]) {
-      const ceil = pointLight(0xffeed0, 13, 11, wx, 2.55, wz, g);
-      fx.pulseLight(ceil, 13, 1.5, 0.3, wx);
+      const power = wx < 0 ? 3 : 13;
+      const ceil = pointLight(0xffeed0, power, 11, wx, 2.55, wz, g);
+      fx.pulseLight(ceil, power, 1.5, 0.3, wx);
     }
     // mess tables the crew ate at — books, cups, a terminal still logged in
     const woodM = std(0x5c4a32, 0.8, 0.25);
@@ -899,7 +919,7 @@ const messHall: ZoneDef = {
     const counterL = pointLight(0xe8ffd0, 14, 8, -6.8, 2.3, -13, g);
     fx.pulseLight(counterL, 14, 2, 0.35, 7);
 
-    // hanging lamps over EVERY table pair — the galley is the bright room
+    // A failing pendant over the mess contrasts with the service counter.
     const mkLamp = (lx: number, lz: number, phase: number) => {
       const lampArm = new THREE.Group();
       lampArm.position.set(lx, 2.6, lz);
@@ -908,12 +928,13 @@ const messHall: ZoneDef = {
       rod(g, bench, 0.059, [side * 12, 2.38, lz], [lx, 2.6, lz]);
       columnPart(0.02, 0.02, 0.9, std(0x1c1c20, 0.6, 0.6), 0, -0.45, 0, lampArm);
       const shade = columnPart(0.3, 0.42, 0.22, std(0x33363c, 0.5, 0.7), 0, -0.95, 0, lampArm);
-      const bulb = new THREE.MeshBasicMaterial({ color: 0xe8ffd0 });
+      const power = phase === 1 ? 4 : 18;
+      const bulb = new THREE.MeshBasicMaterial({ color: phase === 1 ? 0x735135 : 0xe8ffd0 });
       panelPart(0.12, 0.08, 0.12, bulb, 0, -1.02, 0, lampArm);
       shade.castShadow = false;
-      const hl = pointLight(0xe8ffd0, 18, 9, 0, -1.1, 0, lampArm);
+      const hl = pointLight(0xe8ffd0, power, 9, 0, -1.1, 0, lampArm);
       fx.sway(lampArm, 0.12, 0.5 + phase * 0.11);
-      fx.pulseLight(hl, 18, 3, 6 + phase);
+      fx.pulseLight(hl, power, 3, 6 + phase);
     };
     mkLamp(-5.22, -7.7, 0);
     mkLamp(5.49, -6.41, 1);
@@ -933,7 +954,7 @@ const hydroponics: ZoneDef = {
   floorTint: 0x6f7a6c,
   wallTint: 0x5e6a5c,
   accent: 0x62bda5,
-  lamp: 0xafde98,
+  lamp: 0xfff5cc,
   fog: 0x060a05,
   fogDensity: 0.014,
   floorGloss: 0.42, // condensation-slick tile
@@ -941,6 +962,7 @@ const hydroponics: ZoneDef = {
   decorate(g, rng, fx) {
     const colliders: Collider[] = [];
     const vents: ZoneVent[] = [];
+    const garden = orangery(g, fx, colliders, vents);
     const glass = new THREE.MeshStandardMaterial({
       color: 0x9fb8a8,
       roughness: 0.1,
@@ -950,8 +972,6 @@ const hydroponics: ZoneDef = {
     });
     // culture vats — something still grows in there
     for (const [vx, vz] of [
-      [-7, -10],
-      [7, -10],
       [0, -4.5],
       [-5, 4.35],
     ]) {
@@ -988,6 +1008,7 @@ const hydroponics: ZoneDef = {
       [-4.8, 8.56, 6.31, -0.23],
       [4.66, 9.17, 4.39, 0.35],
     ]) {
+      garden.bed(x, tz, len, angle);
       const tray = group(g, x, 0, tz);
       tray.rotation.y = angle;
       const frame = std(0x49584e, 0.51, 0.72);
@@ -1020,6 +1041,7 @@ const hydroponics: ZoneDef = {
       for (let i = 0; i < 3; i++)
         panelPart(len * 0.22, 0.035, 0.092, light(0xadffad, 1.94), (i - 1) * len * 0.27, 1.92, -0.39, tray);
     }
+    garden.build();
     // work benches against the side walls — the lab died mid-experiment
     const bench2 = std(0x4a525a, 0.45, 0.75);
     for (const side of [-1, 1]) {
@@ -1062,8 +1084,8 @@ const machinery = (deep: boolean): ZoneDef => ({
   wallTex: 'panel',
   floorTint: 0x585550, // grittier: soot-dark working deck
   wallTint: 0x4c4a44,
-  accent: deep ? 0xf24116 : 0xff8a1f,
-  lamp: deep ? 0xff6547 : 0xffbc53,
+  accent: deep ? 0xff9f21 : 0xffbf42,
+  lamp: deep ? 0xffad48 : 0xffce65,
   fog: 0x0a0806,
   fogDensity: 0.013,
   decorate(g, rng, fx) {
@@ -1109,7 +1131,7 @@ const machinery = (deep: boolean): ZoneDef => ({
         vents.push({
           pos: new THREE.Vector3(ex + inlet * 1.1, 1.2, bz + (ex > 0 ? -0.29 : 0.24)),
           kind: 'steam',
-          rate: jam ? 0.74 : ex > 0 ? 4.7 : 2.48,
+          rate: jam ? 0.74 : bz < -5 ? (ex > 0 ? 4.65 : 1.55) : ex > 0 ? 2.45 : 3.74,
         });
       }
     }
@@ -1415,7 +1437,7 @@ const controlDeck: ZoneDef = {
   lamp: 0xc4e0ff,
   fog: 0x06080c,
   fogDensity: 0.011,
-  noCornerLights: true, // the bridge is lit by its screens and nothing else
+  noCornerLights: true, // recessed ceiling lights and console screens
   decorate(g, rng, fx) {
     const colliders: Collider[] = [];
     const vents: ZoneVent[] = [];

@@ -1,3 +1,4 @@
+import framesPerAnimation from './atlas.json';
 import type { Stage } from './scene';
 import { changed, preparePool } from './instances';
 import * as THREE from 'three';
@@ -57,66 +58,31 @@ function makeP(): P {
   };
 }
 
-// ---------------------------------------------------------------- atlas
-// Small sparks and splashes use public/particles frame
-// sequences packed into ONE 256×256 atlas (8×8 grid of 32px cells) at boot.
-// Each particle carries a frame range and flips through it over its life.
-
-const CELL = 32;
+// The offline atlas layout and animation ranges share one frame manifest.
 const GRID = 8;
-const ATLAS = CELL * GRID;
-
+const ATLAS = GRID * 32;
 interface Anim {
   start: number;
   count: number;
 }
-
-/** cell ranges, filled in load order below */
 export const ANIMS: Record<string, Anim> = {};
-
-const atlasCanvas = document.createElement('canvas');
-atlasCanvas.width = ATLAS;
-atlasCanvas.height = ATLAS;
-const atlasTex = new THREE.CanvasTexture(atlasCanvas);
-atlasTex.colorSpace = THREE.SRGBColorSpace;
-atlasTex.magFilter = THREE.LinearFilter;
-atlasTex.minFilter = THREE.LinearFilter;
-atlasTex.generateMipmaps = false;
-
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = reject;
-    img.src = url;
-  });
+let frameStart = 0;
+for (const [family, count] of Object.entries(framesPerAnimation)) {
+  ANIMS[family] = { start: frameStart, count };
+  frameStart += count;
 }
+ANIMS.flame = { start: -1, count: 1 };
+ANIMS.smoke = { start: -2, count: 1 };
+ANIMS.filament = { start: -3, count: 1 };
 
-/** resolves when the sprite atlas is assembled (boot awaits this) */
-export const particlesReady = (async () => {
-  const ctx = atlasCanvas.getContext('2d')!;
-  const seq = (base: string, n: number) => Array.from({ length: n }, (_, i) => `particles/${base}_${i}.png`);
-  const families: [string, string[]][] = [
-    ['effect', seq('effect', 8)],
-    ['generic', seq('generic', 8)],
-    ['splash', seq('splash', 4)],
-    ['firefly', ['particles/firefly.png']],
-    ['crit', ['particles/critical_hit.png']],
-  ];
-  let cell = 0;
-  const put = (img: CanvasImageSource, i: number) => {
-    ctx.drawImage(img, (i % GRID) * CELL, Math.floor(i / GRID) * CELL, CELL, CELL);
-  };
-  const sheets = await Promise.all(families.map(([, urls]) => Promise.all(urls.map(loadImage))));
-  for (const [i, [name]] of families.entries()) {
-    const imgs = sheets[i];
-    ANIMS[name] = { start: cell, count: imgs.length };
-    for (const img of imgs) put(img, cell++);
-  }
-  ANIMS.flame = { start: -1, count: 1 };
-  ANIMS.smoke = { start: -2, count: 1 };
+const atlasTex = new THREE.Texture();
+atlasTex.colorSpace = THREE.SRGBColorSpace;
+atlasTex.magFilter = atlasTex.minFilter = THREE.LinearFilter;
+atlasTex.generateMipmaps = false;
+export const particlesReady = new THREE.ImageLoader().loadAsync('particles/atlas.png').then((image) => {
+  atlasTex.image = image;
   atlasTex.needsUpdate = true;
-})();
+});
 
 /** uvRect (x, y, w, h) for an atlas cell — canvas rows top-down, uv bottom-up */
 function cellRect(index: number): [number, number, number, number] {
@@ -185,7 +151,15 @@ class Pool {
           } else {
             float age=plume.y;
             float seed=plume.z;
-            if(plume.x< -1.5) {
+            if(plume.x< -2.5) {
+              // Molten filament with a tapering amber tail. The particle
+              // pool rotates each streak to its projected velocity.
+              vec2 q=vMapUv*2.-1.;
+              float taper=1.-smoothstep(.12,1.,abs(q.x));
+              float hot=exp(-q.y*q.y*13.);
+              diffuseColor.a*=hot*taper*(1.-age);
+              diffuseColor.rgb*=vec3(5.,2.8,1.6);
+            } else if(plume.x< -1.5) {
               vec2 q=vMapUv*2.-1.;
               vec2 p=q*.38+vec2(seed,-age*.24);
               float warp=texture2D(field,p*.75).r-.5;
@@ -337,9 +311,9 @@ export class Particles {
   }
 
   /** hot metal sparks — muzzle flash, ricochets off steel */
-  sparks(pos: THREE.Vector3, n: number, dir?: THREE.Vector3, spread = 1) {
+  sparks(pos: THREE.Vector3, n: number, dir?: THREE.Vector3, spread = 1, filament = false) {
     for (let i = 0; i < n; i++) {
-      const p = this.add.spawn('firefly');
+      const p = this.add.spawn(filament ? 'filament' : 'firefly');
       p.pos.copy(pos);
       const a = this.rand() * Math.PI * 2;
       const up = 1 + this.rand() * 3;
@@ -350,7 +324,7 @@ export class Particles {
       );
       if (dir) p.vel.addScaledVector(dir, 3 + this.rand() * 4);
       p.maxLife = p.life = 0.25 + this.rand() * 0.3;
-      p.size0 = 0.06 + this.rand() * 0.05;
+      p.size0 = (filament ? 0.095 : 0.06) + this.rand() * 0.05;
       p.size1 = 0.012;
       p.c0.setHSL(0.09, 0.9, 0.75);
       p.c1.setHSL(0.02, 0.9, 0.3);

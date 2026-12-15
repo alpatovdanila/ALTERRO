@@ -17,7 +17,7 @@ const up = new THREE.Vector3(0, 1, 0);
 const globDir = new THREE.Vector3();
 const spreadAngles = [-0.32, 0, 0.32];
 const single = [0],
-  pair = [-0.17, 0.17];
+  pair = [-0.11, 0.11];
 
 function reserve(kind: Kind) {
   let pool = reserves.get(kind);
@@ -111,7 +111,9 @@ export class Projectiles {
     // A moving marine keeps his stride heading even on the exact tick of a shot.
     if (!this.g.moving) this.g.facing = Math.atan2(dir.x, dir.z);
     const n = this.g.stats.multishot;
-    const spread = 0.14;
+    // Keep even volleys close to the aim line. Extra splits fill the same
+    // cone so the outer pair can still hit a crawler six metres away.
+    const spread = Math.min(0.048, 0.096 / Math.max(1, n - 1));
     for (let i = 0; i < n; i++) {
       const off = (i - (n - 1) / 2) * spread;
       const d = dir.clone().applyAxisAngle(up, off);

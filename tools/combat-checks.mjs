@@ -128,6 +128,34 @@ export async function checkCombat() {
   expect(g.playerHp < 93, 'Projectile still blocked after expiration');
   result.shield = true;
 
+  // A crawler is our smallest target. Check real impacts, both traits,
+  // both firing modes, odd and even stacks, with no critical hits.
+  result.volleyHits = 0;
+  for (const trait of ['runandgun', 'twinbarrel']) {
+    for (const count of [2, 3, 4, 6]) {
+      reset('normal', trait);
+      g.stats.multishot = count;
+      g.stats.critChance = 0;
+      const e = spawn('crawler', 0, count === 2 ? -6 : 0);
+      e.hp = e.maxHp = 10000;
+      e.state = 'stun';
+      e.stateT = 60;
+      for (const charged of [false, true]) {
+        if (charged) g.ultRunner.start('overload');
+        const before = e.hp;
+        const expected = count * (trait === 'twinbarrel' ? 2 : 1);
+        shots.fireVolley(e);
+        expect(shots.projectiles.length === expected, 'Volley count');
+        for (let i = 0; i < 44; i++) shots.update(1 / 60);
+        expect(
+          Math.abs(before - e.hp - expected * g.stats.damage) < 1e-5,
+          'Split missed the centre ' + [trait, count, charged],
+        );
+        result.volleyHits += expected;
+      }
+    }
+  }
+
   // Two parallel pairs should carry their modifiers into secondary impacts.
   reset('normal', 'twinbarrel');
   for (const id of ['split', 'burn', 'ricochet', 'pierce', 'sharpened', 'litany', 'leech'])

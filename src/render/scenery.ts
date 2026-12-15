@@ -211,7 +211,14 @@ function wreckage(root: T.Group, kit: T.Group, rng: Rng, vents: RoomBuild['vents
 }
 
 function ship(root: T.Group, kit: T.Group, zone: ZoneDef, room: number) {
-  const panel = texturedStd('panel', 0x5b6878, 0.51, 0.51, 1.65);
+  const finishes: Record<number, [number, number, number]> = {
+    6: [0x71503a, 0x956e4b, 0xc79962],
+    7: [0x849391, 0x4e6766, 0xa9b8b2],
+    8: [0x548269, 0x3e594d, 0xc4a868],
+    13: [0xd2d8de, 0x8097aa, 0xcbd6dc],
+  };
+  const [trim, frame, steel] = finishes[room] ?? [0x5b6878, 0x323d46, 0x78838b];
+  const panel = texturedStd('panel', trim, 0.51, 0.51, 1.65);
   const strip = light(zone.lamp, 1.36);
   const foundry = room === 15;
   for (const s of [-1, 1]) {

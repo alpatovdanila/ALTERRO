@@ -50,6 +50,8 @@ const nozzle = `
   varying vec3 drift;
   varying float time;
   uniform float seconds;
+  uniform vec3 marine;
+  varying vec2 offsetToMarine;
   void main() {
     v=uv;
     time=seconds+dot(outlet.xz,vec2(.73,1.31));
@@ -72,6 +74,8 @@ const nozzle = `
       origin.y+=h*.74;
       origin.z+=h*.48;
     }
+    vec3 hero=(viewMatrix*vec4(marine,1.)).xyz;
+    offsetToMarine=origin.xy-hero.xy*(origin.z/hero.z);
     gl_Position=projectionMatrix*origin;
   }`;
 
@@ -86,6 +90,7 @@ class Plumes {
     fragmentShader: string,
     capacity: number,
     clock: T.IUniform<number>,
+    marine: T.IUniform<T.Vector3>,
     backdrop?: T.IUniform<T.Texture | null>,
   ) {
     this.outlet = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
@@ -105,7 +110,7 @@ class Plumes {
         fragmentShader,
         transparent: true,
         depthWrite: false,
-        uniforms: { seconds: clock, field: { value: turbulence } },
+        uniforms: { seconds: clock, field: { value: turbulence }, marine },
       }),
     );
     mesh.frustumCulled = false;
@@ -183,6 +188,7 @@ export class Effects {
   private live: Effect[] = [];
   private flames: Plumes;
   private smoke: Plumes;
+  readonly marine = { value: new T.Vector3(0, -100, 0) };
   readonly backdrop = { value: null as T.Texture | null };
   private pulses: T.Mesh<T.RingGeometry, T.ShaderMaterial>[] = [];
   constructor(
@@ -190,8 +196,8 @@ export class Effects {
     clock: T.IUniform<number>,
   ) {
     // Includes space for the full 1,400-decal oil pool and Pyre.
-    this.flames = new Plumes(scene, fire, 1536, clock, this.backdrop);
-    this.smoke = new Plumes(scene, vapor, 64, clock);
+    this.flames = new Plumes(scene, fire, 1536, clock, this.marine, this.backdrop);
+    this.smoke = new Plumes(scene, vapor, 64, clock, this.marine);
   }
 
   burn(zones: readonly Burn[]) {

@@ -1,4 +1,4 @@
-"""Regenerate public/models/salvage.glb with Blender 5 in background mode.
+"""Regenerate resources/masters/models/salvage.glb with Blender 5 in background mode.
 
 blender --background --factory-startup --python-exit-code 1 --python tools/build_salvage.py
 """

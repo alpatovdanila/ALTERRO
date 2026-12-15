@@ -33,40 +33,31 @@ function tex(path: string, srgb = false): THREE.Texture {
   return t;
 }
 
+// ARM stores occlusion in red and roughness in green. Three reads those
+// channels directly, so both samplers can share one linear texture.
 function pbrSet(name: string): TexSet {
-  const base = 'pbr/' + name + '/' + name + '_';
+  const base = 'pbr/' + name + '/';
+  const finish = tex(base + 'ar.avif');
   return {
-    map: tex(base + 'color_1k.png', true),
-    roughnessMap: tex(base + 'roughness_1k.png'),
-    normalMap: tex(base + 'normal_gl_1k.png'),
-    aoMap: tex(base + 'ambient_occlusion_1k.png'),
-  };
-}
-
-// The scans pack occlusion and roughness into red and green respectively.
-// Both samplers use one GPU texture. All detail projections have metric UVs.
-function scan(name: string): TexSet {
-  const base = 'pbr/recovery/' + name + '_';
-  const arm = tex(base + 'arm_1k.jpg');
-  return {
-    map: tex(base + 'diff_1k.jpg', true),
-    normalMap: tex(base + 'nor_gl_1k.jpg'),
-    roughnessMap: arm,
-    aoMap: arm,
+    map: tex(base + 'color.avif', true),
+    normalMap: tex(base + 'normal.avif'),
+    roughnessMap: finish,
+    aoMap: finish,
   };
 }
 
 function loadLibrary() {
   return {
+    finishes: tex('pbr/finishes.avif', true),
+    relief: tex('pbr/relief.avif'),
     deck: pbrSet('metal_plates_01'),
     tile: pbrSet('concrete_tiles_01'),
     panel: pbrSet('metal_01'),
     rock: pbrSet('cliff_rocks_03'),
-    ground: scan('brown_mud_03'),
-    steel: scan('metal_plate_02'),
-    grit: scan('concrete_floor_02'),
-    rust: tex('pbr/recovery/rusty_metal_04_diff_1k.jpg', true),
-    oxideNormal: tex('pbr/recovery/rusty_metal_04_nor_gl_1k.jpg'),
+    ground: pbrSet('recovery/brown_mud_03'),
+    grit: pbrSet('recovery/concrete_floor_02'),
+    rust: tex('pbr/recovery/rusty_metal_04/color.avif', true),
+    oxideNormal: tex('pbr/recovery/rusty_metal_04/normal.avif'),
   };
 }
 let library: ReturnType<typeof loadLibrary> | undefined;

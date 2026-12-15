@@ -2,7 +2,7 @@ import * as T from 'three';
 import { getTexLib } from './textures';
 import type { Game } from '../game/game';
 import { BOSS_RUSH, RAM, SHOCK } from '../data/enemies';
-import { sweep } from '../game/arena';
+import { HALF_D, HALF_W, sweep } from '../game/arena';
 import { buildMortarOrb } from './meshes';
 
 const plane = new T.PlaneGeometry(2, 2);
@@ -21,13 +21,15 @@ uniform bool lane;
 uniform float trail;
 uniform vec3 ink;
 void main(){
+  // Long rushes and shock circles stop at the physical deck boundary.
+  if(abs(deck.x)>${HALF_W.toFixed(1)} || abs(deck.y)>${HALF_D.toFixed(1)}) discard;
   if(trail>0.){
     float u=.5-.5*p.y;
     float d=abs(p.x);
     float dash=smoothstep(.03,.24,sin((u*trail-charge*3.)*6.283));
     float fade=smoothstep(0.,.09,u)*(1.-smoothstep(.88,1.,u));
     float line=.23*exp(-d*3.)+dash*(1.-smoothstep(.05,.46,d));
-    gl_FragColor=vec4(ink*line,fade*.9);
+    gl_FragColor=vec4(ink*line*fade*.9,fade*line*.41);
     return;
   }
   float r=lane?max(abs(p.x),abs(p.y)):length(p);
@@ -43,7 +45,11 @@ void main(){
   float mottling=clamp(.45+texture2D(grain,deck*.26).r*2.7,.58,1.);
   float a=fill*((.022+.091*charge)*mix(.64,1.22,falloff)+.29*stripes+.26*wave+.33*dashed)*mottling;
   a+=rim*.89;
-  gl_FragColor=vec4((ink+vec3(rim*.24))*a,.96);
+  // Composite an ink edge and a luminous core in the same draw. Pure
+  // additive blending loses blue warnings against pale reflective tiles.
+  float outline=1.-smoothstep(.012,.021+aa,abs(r-.977));
+  float shade=clamp(.72*outline+.62*a,0.,.9);
+  gl_FragColor=vec4((ink+vec3(rim*.21))*a*.96,shade);
 }`;
 
 // Feed the markers from the simulation's actual remaining timers. Upgrades
@@ -78,7 +84,8 @@ export class Telegraphs {
             vertexShader,
             fragmentShader,
             transparent: true,
-            blending: T.AdditiveBlending,
+            blending: T.NormalBlending,
+            premultipliedAlpha: true,
             depthWrite: false,
             side: T.DoubleSide,
             forceSinglePass: true,

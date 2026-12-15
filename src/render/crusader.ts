@@ -1,7 +1,7 @@
 import { projectSkylight } from './skylight';
 import { getTexLib } from './textures';
 import * as T from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadModel } from './models';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { TraitId } from '../data/traits';
 import { contact, group, light, metal } from './kit';
@@ -11,40 +11,38 @@ import { fbmField } from './noise';
 // Bake the surface properties into the geometry once. All of the independent
 // pivots use the same material and can share both the shadow and color shader.
 let armor: T.Object3D;
-export const suitReady = new GLTFLoader()
-  .loadAsync(import.meta.env.BASE_URL + 'models/marine.glb')
-  .then(({ scene }) => {
-    armor = scene.getObjectByName('Pelvis')!;
-    const joints: T.Group[] = [];
-    armor.traverse((o) => {
-      if (o instanceof T.Group) joints.push(o);
-    });
-    for (const joint of joints) {
-      const sections: T.BufferGeometry[] = [];
-      for (const o of [...joint.children]) {
-        if (!(o instanceof T.Mesh)) continue;
-        const m = o.material as T.MeshStandardMaterial;
-        const geo = o.geometry as T.BufferGeometry;
-        const count = geo.attributes.position.count;
-        const c = new T.BufferAttribute(new Float32Array(count * 3), 3);
-        const finish = new T.BufferAttribute(new Float32Array(count * 3), 3);
-        const tag = m.name === 'Division' ? 1 : m.name === 'Optics' ? 2 : m.name === 'Telemetry' ? 3 : 0;
-        for (let i = 0; i < count; i++) {
-          c.setXYZ(i, m.color.r, m.color.g, m.color.b);
-          finish.setXYZ(i, m.roughness, m.metalness, tag);
-        }
-        geo.setAttribute('color', c);
-        geo.setAttribute('finish', finish);
-        sections.push(geo);
-        o.removeFromParent();
-      }
-      if (!sections.length) continue;
-      const plate = new T.Mesh(mergeGeometries(sections), base);
-      plate.castShadow = plate.receiveShadow = true;
-      joint.add(plate);
-    }
-    if (!joints.length) throw Error('Missing marine joints');
+export const suitReady = loadModel('marine').then(({ scene }) => {
+  armor = scene.getObjectByName('Pelvis')!;
+  const joints: T.Group[] = [];
+  armor.traverse((o) => {
+    if (o instanceof T.Group) joints.push(o);
   });
+  for (const joint of joints) {
+    const sections: T.BufferGeometry[] = [];
+    for (const o of [...joint.children]) {
+      if (!(o instanceof T.Mesh)) continue;
+      const m = o.material as T.MeshStandardMaterial;
+      const geo = o.geometry as T.BufferGeometry;
+      const count = geo.attributes.position.count;
+      const c = new T.BufferAttribute(new Float32Array(count * 3), 3);
+      const finish = new T.BufferAttribute(new Float32Array(count * 3), 3);
+      const tag = m.name === 'Division' ? 1 : m.name === 'Optics' ? 2 : m.name === 'Telemetry' ? 3 : 0;
+      for (let i = 0; i < count; i++) {
+        c.setXYZ(i, m.color.r, m.color.g, m.color.b);
+        finish.setXYZ(i, m.roughness, m.metalness, tag);
+      }
+      geo.setAttribute('color', c);
+      geo.setAttribute('finish', finish);
+      sections.push(geo);
+      o.removeFromParent();
+    }
+    if (!sections.length) continue;
+    const plate = new T.Mesh(mergeGeometries(sections), base);
+    plate.castShadow = plate.receiveShadow = true;
+    joint.add(plate);
+  }
+  if (!joints.length) throw Error('Missing marine joints');
+});
 const base = new T.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
 const wear = new T.DataTexture(
   Uint8Array.from(fbmField(512, 12, 7, 931), (v) => v * 255),

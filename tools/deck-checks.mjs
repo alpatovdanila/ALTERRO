@@ -141,6 +141,28 @@ export async function checkDeck() {
   }
   g.loadRoom(12, false);
   assert(!g.belts.length, 'Active belt in reactor');
+  // Trigger a hanging lead at two different sway angles. The bolt has to
+  // start at the actual copper tip and the short-lived light must return.
+  clear(3);
+  const cables = a.stage.vents.filter((v) => v.kind === 'arc');
+  assert(cables.filter((v) => v.anchor).length === 7, 'Missing hanging leads');
+  const lead = cables.find((v) => v.anchor);
+  let last;
+  for (let i = 0; i < 2; i++) {
+    for (const v of cables) v.arcIn = 3;
+    a.step(29);
+    lead.arcIn = 0;
+    a.step();
+    const tip = lead.anchor.getWorldPosition(lead.pos.clone());
+    assert(tip.distanceTo(lead.pos) < 0.025 && Math.abs(lead.pos.x) > 10, 'Detached spark');
+    if (last) assert(last.distanceTo(tip) > 0.02, 'Frozen cable');
+    last = tip;
+    const flare = a.stage.lightPool.find((l) => l.userData.flare && l.position.distanceTo(lead.pos) < 0.001);
+    assert(flare, 'No cable flash');
+    a.step(10);
+    assert(flare.userData.free, 'Leaked cable light');
+  }
+  results.liveCables = cables.length;
   assert(window.compiles === before, 'Late shader compilation on deck');
   return results;
 }

@@ -4,6 +4,42 @@ import { play } from './harness.mjs';
 import assert from 'node:assert/strict';
 
 await play({ width: 1280, height: 720 }, true, async (p) => {
+  // Feed exact display timestamps to the production loop. No real-time
+  // waits or display settings are required to cover the different cadences.
+  const clocks = await p.evaluate(async () => {
+    const { Loop } = await import('/src/core/loop.ts');
+    const old = window.requestAnimationFrame;
+    const rates = [];
+    try {
+      for (const hz of [60, 75, 90, 120, 144, 160, 180, 240]) {
+        let cb,
+          draws = 0,
+          ticks = 0;
+        window.requestAnimationFrame = (f) => {
+          cb = f;
+          return 0;
+        };
+        const loop = new Loop(
+          () => ticks++,
+          () => {},
+          () => draws++,
+          () => window.__alterro.stage.frameInterval,
+        );
+        loop.start();
+        const start = performance.now();
+        for (let i = 1; i <= hz * 10; i++) cb(start + Math.round((i * 10000) / hz) / 10);
+        rates.push([hz, draws, ticks]);
+      }
+    } finally {
+      window.requestAnimationFrame = old;
+    }
+    return rates;
+  });
+  for (const [hz, draws, ticks] of clocks) {
+    assert.equal(draws, (hz / Math.ceil(hz / 90)) * 10, 'Frame cadence at ' + hz);
+    assert(Math.abs(ticks - 600) <= 1, 'Simulation time at ' + hz);
+  }
+  console.log('Display Hz, rendered frames and simulation ticks over 10s', clocks);
   const click = (selector) => p.locator(selector).evaluate((node) => node.click());
   const step = (n) => p.evaluate((n) => window.__alterro.step(n), n);
   const mode = () => p.evaluate(() => window.__alterro.mode);
@@ -32,6 +68,11 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   await click('#begin-btn');
   await step(150);
   assert.equal(await p.evaluate(() => window.__alterro.game.enemies.length), 0);
+  await p.evaluate(() => window.dispatchEvent(new Event('blur')));
+  assert.equal(await mode(), 'pause');
+  await p.evaluate(() => window.dispatchEvent(new Event('focus')));
+  assert.equal(await mode(), 'pause');
+  await click('#resume-btn');
   await p.keyboard.press('Escape');
   assert.equal(await mode(), 'pause');
   const monitor = p.locator('#perf');
@@ -47,6 +88,18 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   assert.equal(await p.evaluate(() => window.__alterro.game.enemies.length), 0);
   await click('#music-btn');
   await click('#music-btn');
+  for (const [preset, limited] of [
+    ['performance', true],
+    ['native', false],
+    ['balanced', true],
+  ]) {
+    await click('#graphics-btn');
+    const state = await p.evaluate(() => [
+      localStorage.getItem('alterro-v3-graphics'),
+      window.__alterro.stage.frameInterval > 0,
+    ]);
+    assert.deepEqual(state, [preset, limited]);
+  }
   await click('#resume-btn');
   await step(93);
   await p.evaluate(() => {
@@ -108,7 +161,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     await p.keyboard.press(key);
   }
 
-  console.log('Prop, firing lane and conveyor checks',await p.evaluate(checkDeck));
+  console.log('Prop, firing lane and conveyor checks', await p.evaluate(checkDeck));
   console.log('Combat and reward checks', await p.evaluate(checkCombat));
   const result = await p.evaluate(async () => {
     const [data, cardData, enemyData, arena] = await Promise.all([

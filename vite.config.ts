@@ -38,6 +38,9 @@ function shotEndpoint(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [shotEndpoint()],
+  // Resolve the decoder with Three on the initial dev-server scan so
+  // a late optimization cannot split loaded rigs across two Three instances.
+  optimizeDeps: { include: ['three/examples/jsm/loaders/DRACOLoader.js'] },
   build: {
     rollupOptions: {
       output: {

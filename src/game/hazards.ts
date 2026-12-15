@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import type { Game, Enemy } from './game';
+import { Rng } from '../core/rng';
 import { sfx } from '../core/sfx';
 
 export class Hazards {
   private ambientSparkT = 20;
+  private faults = new Rng(0xa7c);
+  private spray = new THREE.Vector3();
+  private contact = new THREE.Vector3();
   constructor(private g: Game) {}
 
   readonly strikes: { source: Enemy; pos: THREE.Vector3; readonly time: number; friendly: boolean }[] = [];
@@ -98,6 +102,29 @@ export class Hazards {
       // Persistent gas and flame are continuous shaders. Only sparks, drifting
       // coals and temporary exhaust after a blast need particle simulation.
       if ((v.kind === 'smoke' || v.kind === 'steam') && v.ttl === undefined) continue;
+      if (v.kind === 'arc') {
+        // Keep cosmetic faults on an independent clock and random stream.
+        // Sample a swinging tip only when it emits, then let the sparks fall.
+        v.arcIn = (v.arcIn ?? this.faults.range(0.05, 1 / v.rate)) - dt;
+        if (v.arcIn > 0) continue;
+        v.arcIn = this.faults.range(0.53, 1.47) / v.rate;
+        v.anchor?.getWorldPosition(v.pos);
+        const { stage, particles } = this.g;
+        const inward = -Math.sign(v.pos.x);
+        this.spray.set(inward * 0.36, -0.07, this.faults.range(-0.21, 0.21));
+        particles.sparks(v.pos, this.faults.int(10, 17), this.spray, 0.92, true);
+        particles.electric(v.pos, 3, 0xa2e6ff);
+        particles.puff(v.pos, 1, { size: 0.34, rise: 0.84, life: 0.64 });
+        this.contact.set(v.pos.x - inward * 0.39, v.pos.y - 0.26, v.pos.z + this.spray.z);
+        stage.zap(v.pos, this.contact, 0x71c8ff);
+        const light = stage.lendLight(0x9edfff, 6, 2.45);
+        if (light) {
+          light.position.copy(v.pos);
+          light.userData.life = 0.13;
+          light.userData.flare = true;
+        }
+        continue;
+      }
       if (!this.g.rng.chance(dt * v.rate)) continue;
       switch (v.kind) {
         case 'fire':

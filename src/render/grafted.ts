@@ -1,6 +1,6 @@
 import { weather } from './patina';
 import * as T from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadModel } from './models';
 import type { EnemyDef } from '../data/enemies';
 import { buildGlob } from './plasma';
 import { contact, halo } from './kit';
@@ -42,18 +42,16 @@ export function detachSkin(joint: T.Object3D) {
 
 const joints = new Set(['head', 'torso', 'legL', 'legR', 'legL2', 'legR2', 'armL', 'armR', 'extra']);
 
-export const graftedReady = new GLTFLoader()
-  .loadAsync(import.meta.env.BASE_URL + 'models/grafted.glb')
-  .then(({ scene }) => {
-    for (const body of scene.children) {
-      body.traverse((o) => {
-        if (!(o instanceof T.Mesh)) return;
-        o.material = o.material.name === 'Iris' ? eye : skin;
-        o.castShadow = o.receiveShadow = true;
-      });
-      prototypes.set(body.name, body);
-    }
-  });
+export const graftedReady = loadModel('grafted').then(({ scene }) => {
+  for (const body of scene.children) {
+    body.traverse((o) => {
+      if (!(o instanceof T.Mesh)) return;
+      o.material = o.material.name === 'Iris' ? eye : skin;
+      o.castShadow = o.receiveShadow = true;
+    });
+    prototypes.set(body.name, body);
+  }
+});
 
 export function fallenCrew(variant: number) {
   return prototypes.get('crew' + (variant % 3))!.clone();

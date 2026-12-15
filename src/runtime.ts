@@ -1,3 +1,4 @@
+import { finishModelLoading } from './render/models';
 import { Motion } from './render/motion';
 import type { Difficulty } from './data/difficulty';
 import { graftedReady } from './render/grafted';
@@ -30,7 +31,7 @@ const particles = new Particles(stage, () => rng.next());
 const input = new Input();
 const hud = new Hud();
 const motion = new Motion();
-const monitor = diagnostics(stage, input);
+const monitor = diagnostics(stage, input, () => invalidate());
 let mode: Mode = 'loading';
 let run: Game | null = null;
 let crossing = 0;
@@ -151,6 +152,7 @@ function begin(
   g.cheatFullUlt = cheats.fullUlt;
   enter('active');
   hud.setRingColor(ult.cssColor, ult.id);
+  stage.setReadyColor(ult.cssColor);
   hud.announceRoom(g.room);
 }
 
@@ -200,6 +202,7 @@ function navigate(step: number, confirm: boolean) {
 }
 
 function poll() {
+  if (!foreground) return;
   input.pollGamepad();
   const pad = input.lastInput === 'gamepad';
   document.body.classList.toggle('using-gamepad', pad);
@@ -215,6 +218,23 @@ function poll() {
     navigate(nav?.x || nav?.z || 0, confirm);
   if (mode !== 'active' || run?.over) input.consumeUltimate();
 }
+
+// A second, unfocused Chrome window can otherwise keep submitting the
+// entire battle at display speed. Keep the last frame and wait for Resume.
+let foreground = true;
+function suspend() {
+  foreground = false;
+  if (mode === 'active') togglePause();
+}
+window.addEventListener('blur', suspend);
+window.addEventListener('focus', () => {
+  foreground = true;
+  invalidate();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) suspend();
+  else foreground = document.hasFocus();
+});
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'F3' || e.code === 'F4') {
@@ -236,6 +256,7 @@ window.addEventListener('gamepaddisconnected', () => hud.announce('ГЕЙМПА�
 
 function tick(interpolate: boolean) {
   if (mode === 'crossing' && run) {
+    if (!foreground) return;
     crossing -= STEP;
     if (crossing > 0) return;
     run.loadRoom(run.room + 1);
@@ -243,7 +264,7 @@ function tick(interpolate: boolean) {
     enter('active');
   }
   if (mode === 'menu') {
-    stage.update(STEP, 0);
+    if (foreground) stage.update(STEP, 0);
     return;
   }
   if (mode !== 'active' || !run) return;
@@ -257,25 +278,32 @@ function tick(interpolate: boolean) {
 
 let drawDelay = 0;
 function render() {
+  const g = mode === 'active' ? run : null;
+  stage.setWarning(!!g?.ultReady, !!g && g.playerHp > 0 && g.playerHp < g.stats.maxHp * 0.3);
   stage.render(drawDelay);
 }
-const loop = new Loop(tick, poll, (start, steps, alpha) => {
-  // CSS handles cards, fades and pause screens. Leave the last composited
-  // world frame in place until the scene changes or its viewport is resized.
-  if (!needsDraw && mode !== 'active' && !(mode === 'menu' && steps > 0)) return;
-  if (run && mode === 'active' && !run.over && (steps || needsDraw)) hud.update(run);
-  needsDraw = false;
-  // Sample the continuous shader fields at the same instant as the camera.
-  drawDelay = mode === 'active' ? (1 - alpha) * STEP : 0;
-  if (mode === 'active' && alpha < 1) {
-    motion.blend(alpha);
-    try {
-      monitor.render(start, steps, render);
-    } finally {
-      motion.restore();
-    }
-  } else monitor.render(start, steps, render);
-});
+const loop = new Loop(
+  tick,
+  poll,
+  (start, steps, alpha) => {
+    // CSS handles cards, fades and pause screens. Leave the last composited
+    // world frame in place until the scene changes or its viewport is resized.
+    if (!needsDraw && mode !== 'active' && !(mode === 'menu' && foreground && steps > 0)) return;
+    if (run && mode === 'active' && !run.over && (steps || needsDraw)) hud.update(run);
+    needsDraw = false;
+    // Sample the continuous shader fields at the same instant as the camera.
+    drawDelay = mode === 'active' ? (1 - alpha) * STEP : 0;
+    if (mode === 'active' && alpha < 1) {
+      motion.blend(alpha);
+      try {
+        monitor.render(start, steps, render);
+      } finally {
+        motion.restore();
+      }
+    } else monitor.render(start, steps, render);
+  },
+  () => stage.frameInterval,
+);
 
 function devTools() {
   Object.assign(window, {
@@ -324,6 +352,7 @@ async function boot() {
       document.fonts.load('600 18px Oswald', 'АЛЬТЕРРО 123'),
       document.fonts.load('400 14px "Roboto Condensed"', 'Зал 01'),
     ]);
+    finishModelLoading();
     label.textContent = 'КОМПИЛЯЦИЯ ШЕЙДЕРОВ…';
     await warmup(stage, gore, particles, input, hud, (step) => {
       label.textContent = 'ПОДГОТОВКА ЗАЛОВ · ' + step + ' / 15';

@@ -8,7 +8,7 @@ from mathutils import Vector, Matrix, Euler
 
 rng = Random(921)
 bpy.ops.wm.read_factory_settings(use_empty=True)
-out = Path(__file__).resolve().parents[1] / 'public' / 'models'
+out = Path(__file__).resolve().parents[1] / 'resources' / 'masters' / 'models'
 out.mkdir(parents=True, exist_ok=True)
 materials = []
 

@@ -4,6 +4,28 @@ import { Rng } from '../core/rng';
 import type { RoomBuild, ZoneDef } from './zones';
 import { getTexLib } from './textures';
 
+const period = [0, 5.1, 6.8, 5.4, 4.6, 5.6, 4.8, 4.1, 4.6, 5.25, 4.8, 4.6, 6.22, 5.1, 4.84, 5.8];
+const wear = [0, 1, 1, 1, 0.79, 0.96, 0.29, 0.34, 0.43, 0.89, 0.97, 0.47, 0.72, 0.08, 0.61, 0.98];
+
+// Each material cell has a wrapped gutter. Explicit gradients keep
+// anisotropic sampling continuous across the repeating coordinates.
+const finishSource = `
+  uniform vec4 lining;
+  uniform sampler2D finishColor,finishRelief;
+  void sampleFinish(vec2 p,bool wall,out vec3 tint,out vec3 detail) {
+    vec2 span=vec2(480.,wall?224.:480.);
+    vec2 dims=vec2(textureSize(finishColor,0));
+    vec2 origin=lining.xy+vec2(16.,wall?528.:16.);
+    vec2 st=(origin+fract(p)*span)/dims;
+    st.y=1.-st.y;
+    vec2 scale=span*vec2(1.,-1.)/dims;
+    vec2 dx=dFdx(p)*scale,dy=dFdy(p)*scale;
+    tint=textureGrad(finishColor,st,dx,dy).rgb;
+    detail=textureGrad(finishRelief,st,dx,dy).rgb;
+    detail.rg=detail.rg*2.-1.;
+  }
+`;
+
 // A single room-sized paint mask. Unlike a floating decal it receives
 // the floor's normal map, occlusion, lighting, shadows and weathering.
 export class Surfaces {
@@ -13,20 +35,68 @@ export class Surfaces {
   private paint = { value: null as T.CanvasTexture | null };
   private tile = { value: 0 };
   private outside = { value: 0 };
+  private lining = { value: new T.Vector4() };
+  private theme = { value: 0 };
+
+  private finishMaps() {
+    const lib = getTexLib();
+    return { lining: this.lining, finishColor: { value: lib.finishes }, finishRelief: { value: lib.relief } };
+  }
+
+  bindWall(material: T.MeshStandardMaterial) {
+    material.color.setHex(0xffffff);
+    material.roughness = 1;
+    material.onBeforeCompile = (s) => {
+      projectSkylight(s);
+      Object.assign(s.uniforms, this.finishMaps());
+      s.vertexShader =
+        'varying vec3 bulkhead;\n' +
+        s.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\n bulkhead=(modelMatrix*vec4(position,1.)).xyz;',
+        );
+      s.fragmentShader =
+        'varying vec3 bulkhead;\n' +
+        finishSource +
+        s.fragmentShader
+          .replace(
+            '#include <map_fragment>',
+            `
+          bool side=abs(bulkhead.x)>11.9&&abs(bulkhead.z)<14.99;
+          vec2 uvWall=vec2((side?bulkhead.z:bulkhead.x)/4.92,clamp(bulkhead.y/2.2,.005,.995));
+          vec3 tone, finish;
+          sampleFinish(uvWall,true,tone,finish);
+          vec3 under=texture2D(map,vMapUv).rgb;
+          float wear=dot(under,vec3(.3,.56,.14));
+          diffuseColor.rgb=tone*mix(1.,.61+.84*wear,lining.w);
+          diffuseColor.rgb*=.72+.35*smoothstep(.04,1.64,bulkhead.y);
+        `,
+          )
+          .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=finish.b;')
+          .replace(
+            '#include <normal_fragment_maps>',
+            `
+          #include <normal_fragment_maps>
+          vec3 face=side?vec3(0.,finish.g,finish.r):vec3(finish.r,finish.g,0.);
+          normal=normalize(normal+mat3(viewMatrix)*face*.81);
+        `,
+          );
+    };
+  }
 
   bind(material: T.MeshStandardMaterial) {
     const lib = getTexLib();
     material.onBeforeCompile = (shader) => {
       projectSkylight(shader);
       Object.assign(shader.uniforms, {
+        ...this.finishMaps(),
+        theme: this.theme,
         paint: this.paint,
         grit: { value: lib.grit.map },
         gritNormal: { value: lib.grit.normalMap },
         gritFinish: { value: lib.grit.roughnessMap },
         oxide: { value: lib.rust },
-        wornSteel: { value: lib.steel.map },
-        steelFinish: { value: lib.steel.roughnessMap },
-        steelNormal: { value: lib.steel.normalMap },
+
         outside: this.outside,
         tile: this.tile,
       });
@@ -39,7 +109,9 @@ export class Surfaces {
       shader.fragmentShader =
         `
         varying vec2 worldXZ;
-        uniform sampler2D paint, grit, gritNormal, gritFinish, oxide, wornSteel, steelFinish, steelNormal;
+        uniform sampler2D paint, grit, gritNormal, gritFinish, oxide;
+        ${finishSource}
+        uniform float theme;
         uniform float outside,tile;
       ` +
         shader.fragmentShader
@@ -54,7 +126,12 @@ export class Surfaces {
           // Project wear independently of the plate layout. Avoid phase
           // locking the dirt to either the deck seams or the soil outside.
           vec2 gritUV=mat2(.84,-.54,.54,.84)*worldXZ*.193;
-          vec2 plateUV=worldXZ*vec2(.107,-.107)+vec2(.31,.14);
+          vec3 coating,profile;
+          vec2 origin = vec2(.5);
+          // Keep the main traffic lane between parallel slotted drains.
+          if(theme==4. || theme==8. || theme==9.) origin.x=.25;
+          if(theme==3. || theme==5. || theme==10.) origin.y=.25;
+          sampleFinish(worldXZ/lining.z+origin,false,coating,profile);
           vec3 gritColor=texture2D(grit,gritUV).rgb;
           vec2 relief=texture2D(gritNormal,gritUV).rg*2.-1.;
           vec3 pitting=texture2D(oxide,worldXZ*.087+relief*.019).rgb;
@@ -81,25 +158,54 @@ export class Surfaces {
             vec2 gritAR=texture2D(gritFinish,gritUV).rg;
             diffuseColor.rgb=mix(vec3(ash)*vec3(.89,1.,1.09),soil,.41);
             diffuseColor.rgb*=mix(.51,1.49,scour)*(.68+.74*sediment+.19*chips)*gritAR.r;
+            diffuseColor.rgb*=mix(vec3(1.),coating*3.1,theme==1.?.32:.56);
             polish=gritAR.g;
-            slope=relief*.44;
+            slope=relief*.44+profile.rg*.58;
           }else{
-            vec3 scab=texture2D(wornSteel,plateUV).rgb;
-            float steel=dot(scab,vec3(.36,.58,.06));
-            vec2 steelAR=texture2D(steelFinish,plateUV).rg;
-            vec3 base=diffuseColor.rgb*vec3(.91,.995,1.06);
-            base=mix(base,vec3(dot(base,vec3(.25,.65,.1)))*vec3(.87,.935,.96),clean*.81);
-            base*=clamp((.36+6.9*steel)*(.53+.81*scour)*steelAR.r,.19,2.4);
-            vec3 rust=base*vec3(1.38,.83,.57);
-            base=mix(base,rust,sediment*(1.-chips)*.91);
-            diffuseColor.rgb=base*(.81+.24*chips+.21*scour);
-            slope=(1.-.51*clean)*(texture2D(steelNormal,plateUV).rg*2.-1.)*1.86+relief*(.35+.76*sediment);
-            polish=steelAR.g;
+            float weathering=lining.w;
+            wet*=weathering;
+            float abrasion=clamp(scour*.57+.45*chips,.0,1.);
+            float variation=clamp(dot(diffuseColor.rgb,vec3(.33))*3.5,.0,1.);
+            vec3 scrub=mix(vec3(.50,.45,.4),vec3(1.37),abrasion);
+            vec3 base=coating*mix(vec3(1.),scrub*(.94+.28*variation),weathering);
+            if(theme==13.) base*=.57;
+            if(theme==8.) {base*=.84;profile.b=max(profile.b,.53);}
+            base=mix(base,base*vec3(1.34,.78,.45),weathering*sediment*(1.-chips)*.67);
+            if(theme==6.){
+              // A woven runner between the bunks, with braided brass borders.
+              float distanceToEdge=1.72-abs(worldXZ.x);
+              float cloth=smoothstep(.0,.018,distanceToEdge);
+              float cord=abs(distanceToEdge-.15);
+              float stitch=step(cord,.042)+step(abs(cord-.095),.014);
+              vec3 weave=mix(vec3(.117,.024,.021),vec3(.51,.28,.085),clamp(stitch,0.,1.));
+              float weavePattern=sin(worldXZ.y*6.)*cos(worldXZ.x*6.);
+              weave*=.77+.47*scour+.095*weavePattern;
+              base=mix(base,weave,cloth);
+              profile=mix(profile,vec3(relief*.17,.94),cloth);
+            }
+            diffuseColor.rgb=base;
+            slope=profile.rg*.92+relief*(.065+.36*weathering);
+            polish=profile.b;
+          }
+          // Flat inset for the large muster stencil where the raised grates
+          // would otherwise cut through it. Keep the substrate's fine grain.
+          if(theme==4. || theme==8. || theme==9. || theme==10. || theme==15.){
+            vec2 q=abs(worldXZ-vec2(0.,8.))-vec2(2.07,1.63);
+            float edge=max(max(q.x,q.y),(q.x+q.y+.21)*.707);
+            float plate=1.-smoothstep(-.02,.016,edge);
+            float trim=1.-smoothstep(.026,.052,abs(edge+.096));
+            vec3 alloy=theme==8.?vec3(.31,.235,.159):theme==4.?vec3(.204,.191,.15):vec3(.104,.086,.073);
+            alloy*=.66+.66*scour+.17*chips;
+            diffuseColor.rgb=mix(diffuseColor.rgb,alloy*mix(1.,.24,trim),plate);
+            slope=mix(slope,relief*.19,plate);
+            polish=mix(polish,.56,plate);
           }
           // Painted lines wear away along broken metal and aggregate.
           float paintValue=dot(ink.rgb,vec3(.33));
           float legibility=mix(.96,.43+.57*scour,smoothstep(.01,.13,paintValue));
-          diffuseColor.rgb=mix(diffuseColor.rgb,ink.rgb*(.34+.57*scour),ink.a*legibility);
+          float bright=theme==13.?1.:0.;
+          vec3 marks=ink.rgb*(.46+.47*scour);
+          diffuseColor.rgb=mix(diffuseColor.rgb,marks,ink.a*mix(legibility,1.,bright));
           diffuseColor.rgb*=shadow*(1.-.36*wet);
         `,
           )
@@ -108,6 +214,7 @@ export class Surfaces {
             `
           #include <roughnessmap_fragment>
           roughnessFactor = clamp(roughnessFactor*.55+polish*.35+.089+outside*.086+.127*clean+.12*sediment-.095*chips,.31,.93);
+          if(outside<.5)roughnessFactor=clamp(polish+.13*lining.w*(roughnessFactor-.4),.28,.96);
           roughnessFactor=mix(roughnessFactor,.206+.092*scour,(.88-.23*outside)*wet);
         `,
           )
@@ -117,12 +224,15 @@ export class Surfaces {
           #include <normal_fragment_maps>
           vec3 up=mat3(viewMatrix)*vec3(0.,1.,0.);
           vec3 grainNormal=mat3(viewMatrix)*vec3(slope.x,0.,-slope.y);
-          normal=normalize(mix(normal+grainNormal,up,wet*.77));
+          vec3 micro=mix(up,normal,outside>.5?1.:.09*lining.w);
+          normal=normalize(mix(micro+grainNormal,up,wet*.77));
         `,
           );
     };
   }
   stamp(room: number, zone: ZoneDef, build: RoomBuild, key: number) {
+    this.theme.value = room;
+    this.lining.value.set(((room - 1) % 3) * 512, Math.floor((room - 1) / 3) * 768, period[room], wear[room]);
     this.outside.value = zone.outdoor ? 1 : 0;
     this.tile.value = zone.floorTex === 'tile' ? 1 : 0;
     const saved = this.masks.get(key);
@@ -158,11 +268,24 @@ export class Surfaces {
         c.restore();
       }
     } else {
-      const color = '#' + new T.Color(zone.lamp).lerp(new T.Color(0xaf9671), 0.72).getHexString() + '8c';
+      const lightFloor = [4, 7, 8, 11, 13].includes(room);
+      const color = lightFloor
+        ? '#2138449d'
+        : '#' + new T.Color(zone.lamp).lerp(new T.Color(0xaf9671), 0.72).getHexString() + '8c';
       c.lineWidth = 0.055;
       c.strokeStyle = color;
       c.fillStyle = color;
       for (const sign of [-1, 1]) {
+        if (room === 13) {
+          // Blue inlaid lines flank the bank of navigation consoles.
+          c.fillStyle = '#255173b9';
+          c.fillRect(sign * 3.48, -15, sign * 0.138, 30);
+          c.fillRect(sign * 3.74, -15, sign * 0.044, 30);
+          for (let z = -14; z < 15; z += 1.275) c.fillRect(sign * 3.85, z, sign * 0.28, 0.076);
+          c.fillStyle = color;
+          continue;
+        }
+        if (room >= 6 && room <= 8) continue;
         c.fillRect(sign * 9.85, -15, 0.08, 30);
         c.fillRect(sign * 9.63, -15, 0.032, 30);
         for (let i = -14; i < 15; i += 0.58) {
@@ -182,7 +305,7 @@ export class Surfaces {
       c.textAlign = 'center';
       {
         const z = room === 11 ? 10.7 : 8.8;
-        c.fillStyle = '#c4d2da6e';
+        c.fillStyle = lightFloor ? '#142938ba' : room === 6 ? '#dfb87b91' : '#c4d2da6e';
         c.font = '900 2.45px Arial';
         c.fillText(code, 0, z);
         c.font = 'bold .38px Arial';

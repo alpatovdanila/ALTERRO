@@ -188,8 +188,28 @@ export class Pipeline {
   readonly gtao: GTAOPass;
   private composer: EffectComposer;
   private impact = { value: 0 };
+  private edge = { value: new THREE.Vector4() };
+  private viewport = { value: new THREE.Vector2() };
+  private texel = { value: new THREE.Vector2() };
+
+  get worldSize() {
+    return this.composer.readBuffer;
+  }
+
+  // Blend the health and ready pulses in the existing output draw instead
+  // of animating two full-resolution shadow layers above the canvas.
+  setWarning(ready: boolean, low: boolean, color: THREE.Color, time: number) {
+    const glow = ready ? 0.32 + 0.105 * Math.cos(time * 3.927) : 0;
+    const red = low ? 0.52 + 0.19 * Math.cos(time * 6.283) : 0;
+    this.edge.value.set(
+      color.r * glow + 0.75 * red,
+      color.g * glow + 0.063 * red,
+      color.b * glow + 0.04 * red,
+      Math.min(0.84, red + glow),
+    );
+  }
   constructor(
-    renderer: THREE.WebGLRenderer,
+    private renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
     camera: THREE.PerspectiveCamera,
     backdrop: THREE.IUniform<THREE.Texture | null>,
@@ -197,6 +217,8 @@ export class Pipeline {
     const { x: w, y: h } = renderer.getSize(new THREE.Vector2());
     const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType });
     const composer = (this.composer = new EffectComposer(renderer, rt));
+    // Use explicit physical sizes for all targets, including fractional DPR.
+    composer.setPixelRatio(1);
     // FX and the final screen pass each swap once, so the next world
     // always starts in this buffer. Bloom stays on the single-sample side.
     composer.readBuffer.samples = 4;
@@ -208,11 +230,24 @@ export class Pipeline {
     composer.addPass(new HalfResBloomPass(new THREE.Vector2(w, h), 0.285, 0.49, 1.08));
     const film = new OutputPass();
     film.material.uniforms.impact = this.impact;
+    film.material.uniforms.edgePulse = this.edge;
+    film.material.uniforms.viewportSize = this.viewport;
+    film.material.uniforms.texel = this.texel;
     film.material.fragmentShader = film.material.fragmentShader
-      .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse; uniform float impact;')
+      .replace(
+        'uniform sampler2D tDiffuse;',
+        'uniform sampler2D tDiffuse; uniform float impact; uniform vec4 edgePulse; uniform vec2 viewportSize, texel;',
+      )
       .replace(
         '// tone mapping',
         `
+        // Bounded detail recovery when upsampling the performance preset.
+        if (texel.x > 0.) {
+          vec3 adjacent=texture2D(tDiffuse,vUv+texel.xy).rgb+texture2D(tDiffuse,vUv-texel.xy).rgb
+            +texture2D(tDiffuse,vUv+vec2(texel.x,-texel.y)).rgb+texture2D(tDiffuse,vUv-vec2(texel.x,-texel.y)).rgb;
+          vec3 detail=gl_FragColor.rgb-.25*adjacent;
+          gl_FragColor.rgb+=.4*clamp(detail,-gl_FragColor.rgb,.6*gl_FragColor.rgb);
+        }
         vec2 delta=vUv-.5;
         float radius=dot(delta,delta);
         if(impact>.05){
@@ -234,12 +269,27 @@ export class Pipeline {
         gl_FragColor.rgb=max(vec3(0.),gl_FragColor.rgb*1.008+.0018+grain*.0047);
       `,
       );
+    // Apply after the output color transfer, using the HUD's sRGB colors.
+    film.material.fragmentShader = film.material.fragmentShader.replace(
+      /}\s*$/,
+      `
+        vec2 border=min(vUv,1.-vUv)*viewportSize;
+        float falloff=1.-smoothstep(-26.,108.,min(border.x,border.y));
+        gl_FragColor.rgb=gl_FragColor.rgb*(1.-edgePulse.a*falloff)+edgePulse.rgb*falloff;
+      }`,
+    );
     composer.addPass(film);
     this.resize(w, h);
   }
 
-  resize(w: number, h: number) {
-    this.composer.setSize(w, h);
+  resize(w: number, h: number, budget = Infinity) {
+    this.viewport.value.set(w, h);
+    const { width, height } = this.renderer.domElement;
+    const scale = Math.min(1, Math.sqrt(budget / (width * height)));
+    const x = Math.max(1, Math.round(width * scale)),
+      y = Math.max(1, Math.round(height * scale));
+    this.texel.value.set(scale < 1 ? 0.64 / x : 0, scale < 1 ? 0.64 / y : 0);
+    this.composer.setSize(x, y);
   }
 
   render(impact: number) {

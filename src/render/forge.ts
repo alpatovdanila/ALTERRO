@@ -1,21 +1,19 @@
 import { weatherParts } from './patina';
 import * as T from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadModel } from './models';
 
 const library = new Map<string, T.Object3D>();
 const castings = new Map<string, T.BufferGeometry>();
 
-export const forgeReady = new GLTFLoader()
-  .loadAsync(import.meta.env.BASE_URL + 'models/forge.glb')
-  .then(({ scene }) => {
-    scene.traverse(weatherParts);
-    for (const node of scene.children) {
-      node.traverse((o) => {
-        if (o instanceof T.Mesh) o.castShadow = o.receiveShadow = true;
-      });
-      library.set(node.name, node);
-    }
-  });
+export const forgeReady = loadModel('forge').then(({ scene }) => {
+  scene.traverse(weatherParts);
+  for (const node of scene.children) {
+    node.traverse((o) => {
+      if (o instanceof T.Mesh) o.castShadow = o.receiveShadow = true;
+    });
+    library.set(node.name, node);
+  }
+});
 
 export function model(name: string, surfaces?: Record<string, T.Material>) {
   const instance = library.get(name)!.clone();

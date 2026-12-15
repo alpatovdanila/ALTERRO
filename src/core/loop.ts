@@ -10,6 +10,7 @@ export class Loop {
     private tick: (interpolate: boolean) => void,
     private poll: () => void,
     private draw: (start: number, ticks: number, alpha: number) => void,
+    private minInterval: () => number,
   ) {}
 
   start() {
@@ -18,6 +19,12 @@ export class Loop {
   }
 
   private frame = (now: number) => {
+    // Only skip whole refreshes. The next frame gets all elapsed time,
+    // keeping the simulation at 60 Hz and the interpolated camera in sync.
+    if (now - this.last < this.minInterval()) {
+      requestAnimationFrame(this.frame);
+      return;
+    }
     const start = performance.now();
     this.poll();
     this.carry += Math.max(0, Math.min(6 * STEP, (now - this.last) / 1000));

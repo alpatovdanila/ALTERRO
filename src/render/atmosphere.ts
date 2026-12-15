@@ -69,6 +69,7 @@ export const fire = `
 // Light the rolling edge and let denser soot absorb more light. The brightest
 // scattering is near a steam jet, or down at the orange foot of a hot plume.
 export const vapor = `
+  varying vec2 offsetToMarine;
   varying vec2 v;
   uniform sampler2D field;
   varying float time;
@@ -103,6 +104,9 @@ export const vapor = `
     vec3 soot=mix(vec3(.012,.012,.014),vec3(.143,.136,.132),scatter);
     soot+=hot*vec3(1.06,.22,.036)*pow(1.-h,4.2);
     vec3 mist=mix(vec3(.096,.132,.163),vec3(.55,.65,.71),scatter);
+    // Thin only the vapor directly in the player's sightline.
+    vec2 d=offsetToMarine*vec2(1.0,.84);
+    alpha*=mix(.18,1.,smoothstep(.18,1.85,dot(d,d)));
     gl_FragColor=vec4(mix(soot,mist,steam),alpha*mix(.96,.84,steam));
   }`;
 

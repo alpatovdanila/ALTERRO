@@ -12,6 +12,7 @@
     "review:compare": "node tools/compare-art.mjs",
     "review:art": "node tools/art-review.mjs",
     "test:effects": "node tools/check-effects.mjs",
+    "test:profile": "node tools/profile.mjs",
     "test:performance": "node tools/performance.mjs"
   },
   "devDependencies": {

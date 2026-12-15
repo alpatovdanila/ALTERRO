@@ -31,8 +31,6 @@ export class Hud {
   private dreadHint = document.getElementById('dread-hint')!;
   private announceEl = document.getElementById('announce')!;
   private ultTimer = document.getElementById('ult-timer')!;
-  private edgeLow = document.getElementById('edge-low')!;
-  private edgeUlt = document.getElementById('edge-ult')!;
   private wasCharged = false;
   /** last time ANY center banner was posted (ms) — the ready re-post waits for
    * the area to be idle so it never stomps a room/level/notify announcement */
@@ -47,7 +45,6 @@ export class Hud {
   private lastRoom = -1;
   private lastBossHp = -2;
   private lastDash = -1;
-  private lastLow = false;
 
   private hpNum = document.getElementById('hp-num')!;
   private xpNum = document.getElementById('xp-num')!;
@@ -101,7 +98,6 @@ export class Hud {
     this.dreadHint.classList.remove('hidden');
     this.dreadFill.style.strokeDashoffset = '0';
     this.lastDash = -1;
-    this.edgeUlt.classList.add('on');
     this.announce('УЛЬТА ГОТОВА', ULT_HINT);
   }
 
@@ -113,9 +109,6 @@ export class Hud {
       this.dreadWrap.classList.remove('charged');
       this.dreadHint.classList.add('hidden');
       this.announceEl.classList.remove('show');
-      this.edgeLow.classList.remove('on');
-      this.edgeUlt.classList.remove('on');
-      this.lastLow = false;
       this.ultTimer.classList.add('hidden');
     }
   }
@@ -185,7 +178,7 @@ export class Hud {
 
     const frac = Math.min(1, g.ultCharge / g.ultChargeNeed);
     const dash = Math.round(RING_CIRC * (1 - frac));
-    if (dash !== this.lastDash) {
+    if (dash !== this.lastDash || g.ultReady !== this.wasCharged) {
       this.chargeNum.textContent = Math.floor(frac * 100) + '%';
       this.dreadFill.style.strokeDashoffset = String(dash);
       this.lastDash = dash;
@@ -224,13 +217,5 @@ export class Hud {
       this.ultTimer.classList.add('hidden');
       this.lastUltTimer = -1;
     }
-
-    // screen edges: bleeding out / relic burning to be used
-    const low = g.playerHp > 0 && g.playerHp < g.stats.maxHp * 0.3;
-    if (low !== this.lastLow) {
-      this.edgeLow.classList.toggle('on', low);
-      this.lastLow = low;
-    }
-    this.edgeUlt.classList.toggle('on', charged); // toggle is idempotent — cheap
   }
 }

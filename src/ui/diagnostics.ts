@@ -2,7 +2,23 @@ import type { Stage } from '../render/scene';
 import type { Input } from '../core/input';
 
 // Frame and GPU timing are dormant unless F3 is visible.
-export function diagnostics(stage: Stage, input: Input) {
+export function diagnostics(stage: Stage, input: Input, invalidate: () => void) {
+  const presets = [
+    { id: 'balanced', label: 'Баланс' },
+    { id: 'performance', label: 'Скорость' },
+    { id: 'native', label: 'Без лимита' },
+  ];
+  let preset = 0;
+  try {
+    const saved = localStorage.getItem('alterro-v3-graphics');
+    preset = Math.max(
+      0,
+      presets.findIndex((entry) => entry.id === saved),
+    );
+  } catch {
+    /* session only */
+  }
+  stage.setPreset(presets[preset].id);
   const perfEl = document.getElementById('perf')!;
   const glCtx = stage.renderer.getContext() as WebGL2RenderingContext;
   const timerExt = glCtx.getExtension('EXT_disjoint_timer_query_webgl2') as {
@@ -19,6 +35,7 @@ export function diagnostics(stage: Stage, input: Input) {
   let frames = 0;
   let simTicks = 0;
   let cpu = 0;
+  let peakCpu = 0;
   let enabled = false;
 
   // One reusable, asynchronous query. Never wait for the GPU or accumulate
@@ -29,7 +46,7 @@ export function diagnostics(stage: Stage, input: Input) {
   let nextQuery = 0;
 
   function reset() {
-    previous = elapsed = frames = simTicks = cpu = cursor = nextQuery = 0;
+    previous = elapsed = frames = simTicks = cpu = peakCpu = cursor = nextQuery = 0;
     intervals.fill(0);
     if (query) glCtx.deleteQuery(query);
     query = null;
@@ -64,7 +81,9 @@ export function diagnostics(stage: Stage, input: Input) {
     elapsed += dt;
     frames++;
     simTicks += ticks;
-    cpu += performance.now() - start;
+    const cpuMs = performance.now() - start;
+    cpu += cpuMs;
+    peakCpu = Math.max(cpuMs, peakCpu);
     if (elapsed < 500) return;
 
     let span = 0;
@@ -80,17 +99,17 @@ export function diagnostics(stage: Stage, input: Input) {
     const p99 = sorted[Math.ceil(count * 0.99) - 1];
     const canvas = stage.renderer.domElement;
     const avgCpu = cpu / frames;
-    const budgetMs = 1000 / 60;
-    const free =
-      gpuMs == null ? '—' : Math.max(0, (1 - Math.max(avgCpu, gpuMs) / budgetMs) * 100).toFixed(0) + '%';
+    const { width, height } = stage.worldSize;
+    const size =
+      width === canvas.width && height === canvas.height ? '' : ' → ' + canvas.width + ' × ' + canvas.height;
     perfEl.textContent =
       `FPS  ${Math.round((frames * 1000) / elapsed)}    SIM  ${Math.round((simTicks * 1000) / elapsed)} Hz\n` +
       `CPU  ${avgCpu.toFixed(1)} ms    GPU  ${gpuMs == null ? '—' : gpuMs.toFixed(1) + ' ms'}\n` +
       `P99  ${p99.toFixed(1)} ms    MAX  ${sorted[count - 1].toFixed(1)} ms\n` +
-      `>33 ms  ${stalls} / 2 s    FREE@60  ${free}\n` +
-      `${canvas.width} × ${canvas.height}    F3` +
+      `>33 ms  ${stalls} / 2 s    CPU MAX  ${peakCpu.toFixed(1)} ms\n` +
+      `${width} × ${height}${size}    F3` +
       (input.padId ? '\nPAD  ' + input.padId.slice(0, 24) : '');
-    elapsed = frames = simTicks = cpu = 0;
+    elapsed = frames = simTicks = peakCpu = cpu = 0;
   }
 
   // -------------------------------------------------- GTAO tuning panel (F4)
@@ -156,6 +175,21 @@ export function diagnostics(stage: Stage, input: Input) {
     addSlider('scale', 'МАСШТАБ', 0.25, 3, 0.05);
   }
   return {
+    get graphics() {
+      return presets[preset].label;
+    },
+    cycleGraphics() {
+      preset = (preset + 1) % presets.length;
+      const name = presets[preset].id;
+      stage.setPreset(name);
+      try {
+        localStorage.setItem('alterro-v3-graphics', name);
+      } catch {
+        /* session only */
+      }
+      reset();
+      invalidate();
+    },
     get enabled() {
       return enabled;
     },

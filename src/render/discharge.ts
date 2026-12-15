@@ -85,20 +85,25 @@ export class Discharge {
     this.tint.setHex(color);
     this.power.value = 1;
     this.index = 0;
-    const steps = Math.max(6, Math.min(MAX_STEPS, Math.ceil(from.distanceTo(to) * 2.25)));
+    const length = from.distanceTo(to);
+    const scale = Math.min(1, 0.2 + length * 0.53);
+    const steps = Math.max(6, Math.min(MAX_STEPS, Math.ceil(length * 2.25)));
     for (let i = 0; i <= steps; i++) {
       const p = path[i].copy(from).lerp(to, i / steps);
       if (i > 0 && i < steps) {
-        p.x += rng.range(-0.24, 0.24);
-        p.z += rng.range(-0.24, 0.24);
-        p.y += rng.range(-0.08, 0.38);
+        p.x += rng.range(-0.24, 0.24) * scale;
+        p.z += rng.range(-0.24, 0.24) * scale;
+        p.y += rng.range(-0.08, 0.38) * scale;
       }
-      if (i) this.segment(path[i - 1], p, 0.083);
+      if (i) this.segment(path[i - 1], p, 0.083 * scale);
     }
     for (let i = 2; i < steps - 1; i += 4) {
-      fork.set(rng.range(-0.52, 0.52), 0.28, 0.21).add(path[i + 1]);
-      this.segment(path[i], fork, 0.033);
-      this.segment(fork, path[i + 2], 0.033);
+      fork
+        .set(rng.range(-0.52, 0.52), 0.28, 0.21)
+        .multiplyScalar(scale)
+        .add(path[i + 1]);
+      this.segment(path[i], fork, 0.033 * scale);
+      this.segment(fork, path[i + 2], 0.033 * scale);
     }
     this.mesh.geometry.setDrawRange(0, this.index);
     this.positions.needsUpdate = this.directions.needsUpdate = this.edges.needsUpdate = true;

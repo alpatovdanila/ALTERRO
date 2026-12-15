@@ -26,7 +26,9 @@ await play({ width, height }, false, async (p) => {
       const resources = () =>
         performance
           .getEntriesByType('resource')
-          .filter(({ name }) => /\.(glb|svg|png|jpe?g|webp|ktx2|woff2?)(?:\?|$)/i.test(name)).length;
+          .filter(({ name }) =>
+            /\.(glb|svg|png|jpe?g|webp|ktx2|avif|ogg|bin|wasm|woff2?)(?:\?|$)/i.test(name),
+          ).length;
       const loaded = resources();
       const slow = [];
       const hitches = [];
@@ -45,11 +47,21 @@ await play({ width, height }, false, async (p) => {
       });
       if (PerformanceObserver.supportedEntryTypes.includes('long-animation-frame'))
         observer.observe({ type: 'long-animation-frame' });
+      // Measure actual render starts. A paced display may receive more
+      // requestAnimationFrame callbacks than the game submits to WebGL.
+      let drawAt = 0;
+      const render = s.render.bind(s);
+      s.render = (...args) => {
+        drawAt = performance.now();
+        render(...args);
+      };
       const all = [];
       const impacts = [];
       let hitCount = 0;
       const records = [];
-      let before = await next();
+      await next();
+      let before = drawAt || performance.now(),
+        observed = drawAt;
       const first = stress ? 9 : 1;
       for (let n = first; n <= (stress ? 9 : 15); n++) {
         const count = window.compiles;
@@ -120,7 +132,18 @@ await play({ width, height }, false, async (p) => {
           cards = 0;
         let burst = false;
         while (performance.now() - started < duration || times.length < 15) {
-          const t = await next();
+          await next();
+          const t = drawAt;
+          if (t === observed) {
+            if (a.mode === 'upgrade' && performance.now() - upgradeAt >= 260) {
+              document.querySelector('.wheel-card').click();
+              upgradeAt = 0;
+              cards++;
+              before = performance.now();
+            }
+            continue;
+          }
+          observed = t;
           if (t - before > 20)
             slow.push({
               room: n,

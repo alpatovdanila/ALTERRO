@@ -8,7 +8,7 @@
   font: 600 clamp(13px, min(2.15vh, 1.3vw), 22px)/1.18 var(--font-display);
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  background: linear-gradient(#05070bd9, transparent 15%);
+  background: linear-gradient(#05070bd9, transparent) top / 100% 15% no-repeat;
 }
 #hud-top {
   display: grid;
