@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { boxGeo, cylGeo, sphereGeo } from './geocache';
-import type { EnemyDef } from '../data/enemies';
+import { SHOCK, type EnemyDef } from '../data/enemies';
 
 // Primitive-composite character builders, v2: articulated rigs (limbs on pivot
 // groups so they can swing), mixed box/cylinder silhouettes, greeble detail.
@@ -16,6 +16,8 @@ export interface AnimRig {
   clawL?: THREE.Object3D;
   clawR?: THREE.Object3D;
   charge?: THREE.Object3D;
+  shockArea?: THREE.Group;
+  shockWave?: THREE.Mesh;
   torso?: THREE.Object3D;
   head?: THREE.Object3D;
   gun?: THREE.Object3D;
@@ -242,8 +244,12 @@ function spitterClaw() {
   return geo;
 }
 const clawGeo = spitterClaw();
+const shockRing = new THREE.RingGeometry(0.985, 1, 96);
+const shockInk = new THREE.MeshBasicMaterial({
+  color: 0x55adff, transparent: true, opacity: 0.76, depthWrite: false, fog: false,
+});
 
-export function buildEnemy(def: EnemyDef): BuiltMesh {
+export function buildEnemy(def: EnemyDef, bileFan = false): BuiltMesh {
   const root = new THREE.Group();
   const rig: AnimRig = {};
   const body = std(def.bodyColor, 0.75, 0.35);
@@ -322,17 +328,19 @@ export function buildEnemy(def: EnemyDef): BuiltMesh {
       sac.position.set(0, 0.18 * s, 0.14 * s);
       torso.add(sac);
       root.userData.sac = sac;
-      // Keep these as casting joints so the original dismemberment table stays intact.
-      for (const side of [-1, 1]) {
-        const claw = new THREE.Mesh(clawGeo, fleshDark);
-        claw.position.set(side * 0.25 * s, 0.45 * s, 0);
-        claw.scale.set(side * s, s, s);
-        torso.add(claw);
-        rig[side === -1 ? 'clawL' : 'clawR'] = claw;
+      if (bileFan) {
+        // Keep these as casting joints so the original dismemberment table stays intact.
+        for (const side of [-1, 1]) {
+          const claw = new THREE.Mesh(clawGeo, fleshDark);
+          claw.position.set(side * 0.25 * s, 0.45 * s, 0);
+          claw.scale.set(side * s, s, s);
+          torso.add(claw);
+          rig[side === -1 ? 'clawL' : 'clawR'] = claw;
+        }
+        rig.charge = buildGlob();
+        rig.charge.visible = false;
+        root.add(rig.charge);
       }
-      rig.charge = buildGlob();
-      rig.charge.visible = false;
-      root.add(rig.charge);
       // feeder tubes into the sac
       cyl(0.035 * s, 0.035 * s, 0.3 * s, flesh, -0.14 * s, 0.4 * s, 0.12 * s, torso).rotation.z = 0.7;
       cyl(0.035 * s, 0.035 * s, 0.3 * s, flesh, 0.14 * s, 0.4 * s, 0.12 * s, torso).rotation.z = -0.7;
@@ -371,6 +379,19 @@ export function buildEnemy(def: EnemyDef): BuiltMesh {
       return { root, flashMats: [body, flesh, fleshDark], eyeMats: [eye], rig };
     }
     case 'shocker': {
+      const area = new THREE.Group();
+      area.rotation.x = -Math.PI / 2;
+      area.position.y = 0.065;
+      area.scale.setScalar(SHOCK.radius);
+      const border = new THREE.Mesh(shockRing, shockInk);
+      const pulse = new THREE.Mesh(shockRing, shockInk);
+      border.layers.set(1);
+      pulse.layers.set(1);
+      area.add(border, pulse);
+      area.visible = false;
+      root.add(area);
+      rig.shockArea = area;
+      rig.shockWave = pulse;
       // conduit wretch — skeletal, a lightning rod grafted to its spine
       rig.legL = limb(fleshDark, 0.05 * s, 0.42 * s, -0.1 * s, 0.44 * s, 0, root);
       rig.legR = limb(fleshDark, 0.05 * s, 0.42 * s, 0.1 * s, 0.44 * s, 0, root);

@@ -5,16 +5,18 @@ import { buildPlayer, buildEnemy, buildBolt, buildGlob, buildMortarOrb, buildOrb
 import { animatePlayer, animateEnemy } from '../render/animate';
 import { Particles } from '../render/particles';
 import { FlowField, losClear } from './flowfield';
+import { pushBarrels } from './barrels';
+import { firingPosition } from './firing-position';
 import { Gore } from './gore';
 import { UltimateRunner } from './ultimates';
 import { Input } from '../core/input';
 import { Rng } from '../core/rng';
 import { sfx } from '../core/sfx';
-import { BILE, ENEMIES, type EnemyDef, scaleHp, scaleDamage } from '../data/enemies';
+import { BILE, BOSS_RUSH, RAM, SHOCK, ENEMIES, type EnemyDef, scaleHp, scaleDamage } from '../data/enemies';
 import { sphereGeo } from '../render/geocache';
 import { FX_LAYER } from '../render/scene';
 import type { PlayerStats, CardContext } from '../data/cards';
-import { type UltimateDef, TIER_MULT } from '../data/ultimates';
+import { OVERCHARGE, type UltimateDef, TIER_MULT } from '../data/ultimates';
 import type { TraitId } from '../data/traits';
 
 // The simulation. Fixed-timestep (driven by main.ts), seeded RNG, data-driven
@@ -66,6 +68,19 @@ function makeEnergyTex(): THREE.CanvasTexture {
 }
 const ENERGY_TEX = makeEnergyTex();
 
+export function buildShield(radius: number = OVERCHARGE.radius, color = 0x4aa0ff, opacity = 0.6) {
+  const mesh = new THREE.Mesh(
+    sphereGeo(radius, 18, 14),
+    new THREE.MeshBasicMaterial({
+      color, map: ENERGY_TEX, transparent: true, opacity,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    }),
+  );
+  mesh.position.y = 0.9;
+  mesh.layers.set(FX_LAYER);
+  return mesh;
+}
+
 export type EnemyState =
   | 'spawn'
   | 'chase'
@@ -89,6 +104,7 @@ export interface Enemy {
   kb: THREE.Vector3;
   lungeDir: THREE.Vector3;
   lungeHit: boolean;
+  readonly bileFan: boolean;
   mesh: BuiltMesh;
   hitFlashT: number;
   burnT: number;
@@ -135,7 +151,7 @@ interface Projectile {
   burnDps: number;
   mesh: THREE.Object3D;
   life: number;
-  /** Overload bolts punch through cover and breakables — nothing stops them */
+  /** Overcharge bolts punch through cover and breakables — nothing stops them */
   pierceObstacles?: boolean;
   /** collision radius vs the player (mortars are big and dodgeable) */
   hitRadius: number;
@@ -147,6 +163,8 @@ interface Orb {
   pos: THREE.Vector3;
   mesh: THREE.Mesh;
   t: number;
+  flying: boolean;
+  flyT: number;
 }
 
 /** breakable set dressing — barrels explode, the rest just shatters */
@@ -158,19 +176,14 @@ export interface Destructible {
   mesh: THREE.Object3D;
   /** barrels block movement — their collider entry, removed on death */
   collider: Collider | null;
+  slide?: THREE.Vector3;
   /** chain-reaction delay */
   fuse: number;
 }
 
 /** dropped experience — sits where the enemy died, harvested on room clear */
-interface XpMote {
-  pos: THREE.Vector3;
-  mesh: THREE.Mesh;
+interface XpMote extends Orb {
   xp: number;
-  flying: boolean;
-  /** flight time — speed ramps with it, and it hard-collects on timeout */
-  flyT: number;
-  t: number;
 }
 
 export interface GameEvents {
@@ -218,6 +231,7 @@ export class Game {
   private solidObstacles: Collider[] = [];
   private flow = new FlowField(ARENA_W, ARENA_D, 1);
   private flowT = 0;
+  private coverMoved = false;
   playerHp: number;
   stats: PlayerStats = {
     maxHp: 100,
@@ -257,12 +271,12 @@ export class Game {
   ultPotency = 1;
   ultOvercharged = false;
   private ultWindupT = 0;
-  /** Overload ultimate: seconds of 400-RPM mayhem left */
+  /** Overcharge duration remaining */
   overloadT = 0;
+  shieldHitT = 0;
   /** debug cheat: keep the Dread meter pinned full */
   cheatFullUlt = false;
-  /** pristine per-bolt damage (before upgrades) — Overload fires at this */
-  private baseDamage = 0;
+  private readonly baseFireRate = this.stats.fireRate;
 
   // progression
   level = 1;
@@ -290,6 +304,7 @@ export class Game {
   over = false;
   enemies: Enemy[] = [];
   private projectiles: Projectile[] = [];
+  private readonly pickupDir = new THREE.Vector3();
   private orbs: Orb[] = [];
   private xpMotes: XpMote[] = [];
   destructibles: Destructible[] = [];
@@ -320,39 +335,14 @@ export class Game {
     this.ultDef = ultDef;
     this.trait = trait;
     this.playerHp = this.stats.maxHp;
-    this.baseDamage = this.stats.damage; // pristine — before any Rite Wheel card
     this.playerMesh = buildPlayer(ultDef.color, trait, ultDef.accent); // doctrine + livery on the armor
     this.stage.scene.add(this.playerMesh.root);
     // the resurrection ward — invisible until the one time it matters
-    this.shieldMesh = new THREE.Mesh(
-      sphereGeo(1.05, 18, 14),
-      new THREE.MeshBasicMaterial({
-        color: 0xf0d27a,
-        map: ENERGY_TEX, // glowing mesh-lines only — the body shows through
-        transparent: true,
-        opacity: 0.55,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    this.shieldMesh.position.y = 0.9;
-    this.shieldMesh.layers.set(FX_LAYER); // additive glow — AO must not touch it
+    this.shieldMesh = buildShield(1.05, 0xf0d27a, 0.55);
     this.shieldMesh.visible = false;
     this.playerMesh.root.add(this.shieldMesh);
-    // Overload aura — electric blue halo while the relic runs hot
-    this.overloadGlow = new THREE.Mesh(
-      sphereGeo(1.15, 18, 14),
-      new THREE.MeshBasicMaterial({
-        color: 0x4aa0ff,
-        map: ENERGY_TEX, // same energy weave, cobalt-tinted
-        transparent: true,
-        opacity: 0.6,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    this.overloadGlow.position.y = 0.9;
-    this.overloadGlow.layers.set(FX_LAYER);
+    // Overcharge uses the same radius for the shield and projectile interception.
+    this.overloadGlow = buildShield();
     this.overloadGlow.visible = false;
     this.playerMesh.root.add(this.overloadGlow);
     this.ultRunner = new UltimateRunner(this);
@@ -406,7 +396,7 @@ export class Game {
     return this.bossRef;
   }
 
-  /** an ultimate is currently running (set piece OR the Overload buff) */
+  /** an ultimate is currently running (set piece OR the Overcharge buff) */
   get ultActive(): boolean {
     return this.ultRunner.active || this.overloadT > 0;
   }
@@ -446,6 +436,8 @@ export class Game {
   }
 
   loadRoom(n: number) {
+    if (this.roomCleared) this.heal(this.orbs.length);
+    this.harvestT = 0;
     for (const m of this.xpMotes) this.grantXp(m.xp); // bank stragglers — no XP lost
     this.clearRoomEntities();
     this.gore.clear();
@@ -455,7 +447,7 @@ export class Game {
     this.room = n;
     this.stats2.room = Math.max(this.stats2.room, n);
     this.roomCleared = false;
-    this.overloadT = 0; // the relic cools between halls
+    this.overloadT = this.shieldHitT = 0; // the relic cools between halls
     this.playerPos.set(0, 0, HALF_D - 2);
     this.playerVel.set(0, 0, 0);
     this.facing = Math.PI; // face north, into the room
@@ -550,18 +542,24 @@ export class Game {
     }
 
     const placed: { x: number; z: number }[] = [];
-    for (const def of picks) {
-      let x = 0;
-      let z = 0;
-      for (let attempt = 0; attempt < 30; attempt++) {
+    for (const pick of picks) {
+      const fixed = pick.speed === 0;
+      const lane = fixed ? firingPosition(this, pick) : null;
+      // Preserve the wave when there is no clear lane. A spitter can reposition.
+      const def = fixed && !lane ? ENEMIES.spitter : pick;
+      let x = lane?.x ?? 0;
+      let z = lane?.z ?? 0;
+      let valid = !!lane;
+      for (let attempt = 0; !valid && attempt < 100; attempt++) {
         x = this.rng.range(-HALF_W + 1.6, HALF_W - 1.6);
         z = this.rng.range(-HALF_D + 1.6, HALF_D - 7.5);
         const dp = Math.hypot(x - this.playerPos.x, z - this.playerPos.z);
         if (dp < 6) continue;
         if (placed.some((p) => Math.hypot(p.x - x, p.z - z) < 1.4)) continue;
         if (this.obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + 0.8)) continue;
-        break;
+        valid = true;
       }
+      if (!valid) continue;
       placed.push({ x, z });
       const e = this.spawnEnemy(def, x, z);
       if (reinforcement) {
@@ -618,6 +616,7 @@ export class Game {
           kind: 'barrel',
           pos: new THREE.Vector3(s.x, 0, s.z),
           r: 0.55,
+          slide: new THREE.Vector3(),
           hp: 10,
           mesh,
           collider,
@@ -697,20 +696,17 @@ export class Game {
   }
 
   private updateDestructibles(dt: number) {
-    // fast path: no lit fuse (the usual case) → no snapshot allocation
-    let anyFuse = false;
-    for (const d of this.destructibles) if (d.fuse > 0) { anyFuse = true; break; }
-    if (!anyFuse) return;
-    for (const d of [...this.destructibles]) {
-      if (d.fuse > 0) {
-        d.fuse -= dt;
-        if (d.fuse <= 0) this.damageDestructible(d, 999);
-      }
+    for (let i = this.destructibles.length - 1; i >= 0; i--) {
+      const d = this.destructibles[i];
+      if (d.fuse > 0 && (d.fuse -= dt) <= 0) this.damageDestructible(d, 999);
+      else if (d.kind === 'cup' && d.pos.distanceToSquared(this.playerPos) < (0.55 + d.r) ** 2)
+        this.damageDestructible(d, 1);
     }
   }
 
   spawnEnemy(def: EnemyDef, x: number, z: number): Enemy {
-    const mesh = buildEnemy(def);
+    const bileFan = def.behavior === 'ranged' && this.room >= 5;
+    const mesh = buildEnemy(def, bileFan);
     mesh.root.position.set(x, -1.2, z);
     this.stage.scene.add(mesh.root);
     const e: Enemy = {
@@ -726,6 +722,7 @@ export class Game {
       kb: new THREE.Vector3(),
       lungeDir: new THREE.Vector3(),
       lungeHit: false,
+      bileFan,
       mesh,
       hitFlashT: 0,
       burnT: 0,
@@ -776,13 +773,18 @@ export class Game {
     }
     e.aggroed = true; // pain wakes the distant ones
     if (opts.dir && e.def.behavior !== 'boss') {
-      const force = (opts.kbForce ?? 3.2) / Math.max(0.5, e.def.scale);
+      let force = (opts.kbForce ?? 3.2) / Math.max(0.5, e.def.scale);
+      // A sustained volley used to shove a ram back faster than it could walk.
+      if (source === 'player' && e.def.behavior === 'charger') {
+        force *= e.state === 'windup' || e.state === 'lunge' ? 0 : 0.25;
+      }
       e.kb.addScaledVector(opts.dir, force);
       if (e.kb.length() > 10) e.kb.setLength(10);
     }
     // heavy hits on the living: flinch, and sometimes something comes off
     if (e.hp > 0 && amount > e.maxHp * 0.25 && e.def.behavior !== 'boss') {
-      if (e.state === 'windup') {
+      // Damage alone cannot cancel a marked area attack. Death and explicit stuns still can.
+      if (e.state === 'windup' && e.def.behavior !== 'shocker') {
         e.state = 'recover';
         e.stateT = 0.3; // staggered out of the attack
       }
@@ -969,7 +971,7 @@ export class Game {
       const mesh = buildOrb();
       mesh.position.set(e.pos.x, 0.4, e.pos.z);
       this.stage.scene.add(mesh);
-      this.orbs.push({ pos: new THREE.Vector3(e.pos.x, 0, e.pos.z), mesh, t: 0 });
+      this.orbs.push({ pos: new THREE.Vector3(e.pos.x, 0, e.pos.z), mesh, t: 0, flying: false, flyT: 0 });
     }
 
     if (!this.roomCleared && this.enemies.length === 0 && this.wavesLeft === 0 && this.room !== FINAL_ROOM) {
@@ -1060,10 +1062,7 @@ export class Game {
       const right = new THREE.Vector3(d.z, 0, -d.x);
       const overload = this.overloadT > 0;
       for (const lat of lateral) {
-        // Overload is a FIXED-power mode: base damage, no crit/burn/pierce/
-        // ricochet, fixed rate. Only projectile COUNT (multishot + twin barrel)
-        // carries through — damage/ROF/modifier upgrades do NOT stack with it.
-        const crit = overload ? false : this.rng.chance(this.stats.critChance);
+        const crit = this.rng.chance(this.stats.critChance);
         const boltColor = overload ? 0x4aa0ff : crit ? 0xff6a3c : 0xffdf8a;
         const mesh = buildBolt(boltColor);
         const ox = this.playerPos.x + right.x * lat;
@@ -1074,16 +1073,16 @@ export class Game {
         this.projectiles.push({
           pos: new THREE.Vector3(ox, 0, oz),
           vel: d.clone().multiplyScalar(18),
-          damage: overload ? this.baseDamage : this.stats.damage * (crit ? 2 : 1),
+          damage: this.stats.damage * (crit ? 2 : 1) * (overload ? this.ultPotency : 1),
           fromPlayer: true,
           targetEnemies: false,
-          pierceLeft: overload ? 0 : this.stats.pierce,
-          ricochetLeft: overload ? 0 : this.stats.ricochet,
+          pierceLeft: this.stats.pierce,
+          ricochetLeft: this.stats.ricochet,
           hit: new Set(),
-          burnDps: overload ? 0 : this.stats.burnDps,
+          burnDps: this.stats.burnDps,
           mesh,
           life: 2.2,
-          pierceObstacles: overload, // Overload shoots through everything
+          pierceObstacles: overload, // Overcharge shoots through everything
           hitRadius: 0.5,
           light: this.stage.lendLight(overload ? 0x4aa0ff : 0xffb054, 6, 5), // pooled — constant scene light count
         });
@@ -1094,8 +1093,7 @@ export class Game {
     const volleyBolts = n * (this.trait === 'twinbarrel' ? 2 : 1);
     this.recoil = 0.14;
     this.stage.muzzleFlash(this.playerPos.x, this.playerPos.z);
-    // Overload rattles the whole screen — real mayhem, twice the rumble
-    const shakeMul = this.overloadT > 0 ? 2.2 : 1;
+    const shakeMul = this.overloadT > 0 ? 1.18 : 1;
     this.stage.addShake(Math.min(0.17, 0.05 + volleyBolts * 0.018) * shakeMul);
     const fwd = new THREE.Vector3(Math.sin(this.facing), 0, Math.cos(this.facing));
     const muzzle = this.playerPos.clone().addScaledVector(fwd, 0.75);
@@ -1109,21 +1107,24 @@ export class Game {
     sfx.shot();
   }
 
-  private fireBile(from: Enemy) {
+  private fireBile(from: Enemy, target: THREE.Vector3) {
+    // Singles aim at release and fire from the body. Fans keep their committed heading.
+    const yaw = from.bileFan ? from.facing : Math.atan2(target.x - from.pos.x, target.z - from.pos.z);
+    const speed = from.bileFan ? BILE.fanSpeed : BILE.singleSpeed;
     const x = from.pos.x + Math.sin(from.facing) * BILE.reach;
     const z = from.pos.z + Math.cos(from.facing) * BILE.reach;
     // Keep the normal collision path if the hands would reach through cover.
-    const clear = losClear(from.pos.x, from.pos.z, x, z, this.obstacles, 0.15);
+    const clear = from.bileFan && losClear(from.pos.x, from.pos.z, x, z, this.obstacles, 0.15);
     const ox = clear ? x : from.pos.x;
     const oz = clear ? z : from.pos.z;
-    for (const offset of this.room >= 5 ? [-0.32, 0, 0.32] : [0]) {
-      const yaw = from.facing + offset;
+    for (const offset of from.bileFan ? [-0.32, 0, 0.32] : [0]) {
+      const angle = yaw + offset;
       const mesh = buildGlob();
       mesh.position.set(ox, 0.85, oz);
       this.stage.scene.add(mesh);
       this.projectiles.push({
         pos: new THREE.Vector3(ox, 0, oz),
-        vel: new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).multiplyScalar(BILE.speed),
+        vel: new THREE.Vector3(Math.sin(angle), 0, Math.cos(angle)).multiplyScalar(speed),
         damage: from.damage * (from.frenzied ? 2 : 1),
         fromPlayer: false,
         targetEnemies: from.frenzied,
@@ -1249,6 +1250,10 @@ export class Game {
     // every enemy gets obstacle-aware routing for free
     this.flowT -= dt;
     if (this.flowT <= 0) {
+      if (this.coverMoved) {
+        this.flow.setObstacles(this.obstacles);
+        this.coverMoved = false;
+      }
       this.flowT = 0.25;
       this.flow.compute(this.playerPos.x, this.playerPos.z);
     }
@@ -1269,6 +1274,7 @@ export class Game {
       this.harvestT -= dt;
       if (this.harvestT <= 0) {
         for (const m of this.xpMotes) m.flying = true;
+        for (const o of this.orbs) o.flying = true;
       }
     }
     if (this.resDropT > 0) {
@@ -1310,13 +1316,14 @@ export class Game {
     }
 
     if (this.overloadT > 0) {
-      this.overloadT -= dt;
+      this.overloadT = this.overloadT <= dt + 1e-8 ? 0 : this.overloadT - dt;
+      this.shieldHitT = Math.max(0, this.shieldHitT - dt);
       // ambient blue crackle around the crusader while the relic runs hot
       if (this.rng.chance(dt * 10)) {
         this.particles.electric(this.playerPos.clone().setY(0.9 + this.rng.next()), 1, 0x4aa0ff);
       }
     }
-    // pull the camera up an extra 10m while Overload OR the orbital strike runs
+    // pull the camera up an extra 10m while Overcharge OR the orbital strike runs
     this.stage.setCamLift(Math.max(this.overloadT > 0 ? 10 : 0, this.ultRunner.camLift));
 
     this.updateVents(dt);
@@ -1375,6 +1382,7 @@ export class Game {
     this.recoil *= Math.exp(-11 * dt);
     this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, -HALF_W + 0.6, HALF_W - 0.6);
     this.playerPos.z = THREE.MathUtils.clamp(this.playerPos.z, -HALF_D + 0.6, HALF_D - 0.6);
+    if (pushBarrels(this, this.playerVel, dt)) this.coverMoved = true;
     this.pushOut(this.playerPos, 0.55);
 
     // firing (only while still — unless the Run & Gun doctrine says otherwise);
@@ -1382,15 +1390,17 @@ export class Game {
     this.fireCd -= dt;
     const canFire = (!this.moving || this.trait === 'runandgun') && !locked;
     if (canFire && this.fireCd <= 0) {
-      // Overload sees and shoots through cover — LOS no longer matters
+      // Overcharge sees and shoots through cover — LOS no longer matters
       const target = this.overloadT > 0
         ? this.nearestEnemy(this.playerPos)
         : this.nearestVisibleEnemy(this.playerPos);
       if (target) {
         this.firePlayerVolley(target);
-        // Overload: a FIXED 800 RPM — ROF upgrades do not stack with it
-        const rof = this.overloadT > 0 ? 800 / 60 : this.stats.fireRate;
-        this.fireCd = 1 / rof;
+        // Apply the same rate upgrades to both firing modes.
+        const rof = this.overloadT > 0
+          ? (OVERCHARGE.rpm / 60) * (this.stats.fireRate / this.baseFireRate)
+          : this.stats.fireRate;
+        this.fireCd = (this.overloadT > 0 ? Math.max(-dt, this.fireCd) : 0) + 1 / rof;
       }
     }
 
@@ -1432,8 +1442,8 @@ export class Game {
         const min = a.radius + b.radius;
         if (d > 0.001 && d < min) {
           // rooted turrets don't budge — the other party does all the yielding
-          const aFixed = a.def.behavior === 'turret';
-          const bFixed = b.def.behavior === 'turret';
+          const aFixed = a.def.behavior === 'turret' || (a.def.behavior === 'shocker' && a.state === 'windup');
+          const bFixed = b.def.behavior === 'turret' || (b.def.behavior === 'shocker' && b.state === 'windup');
           const push = ((min - d) / d) * (aFixed || bFixed ? 1 : 0.5);
           if (!aFixed) {
             a.pos.x -= dx * push;
@@ -1452,6 +1462,8 @@ export class Game {
       e.attackCd = Math.max(0, e.attackCd - dt);
 
       // knockback integrates for everything, even mid-attack
+      // Keep the advertised electrical field fixed throughout its channel.
+      if (e.def.behavior === 'shocker' && e.state === 'windup') e.kb.set(0, 0, 0);
       if (e.kb.lengthSq() > 0.001) {
         e.pos.addScaledVector(e.kb, dt);
         e.kb.multiplyScalar(Math.exp(-7 * dt));
@@ -1545,7 +1557,7 @@ export class Game {
           break;
         case 'windup':
           // Track during growth. Once full, the orb and the volley share a locked heading.
-          if (e.def.behavior === 'ranged' && e.stateT > BILE.hold) {
+          if (e.bileFan && e.stateT > BILE.hold) {
             const target = this.acquireTargetPos(e);
             if (target) e.facing = Math.atan2(target.x - e.pos.x, target.z - e.pos.z);
           }
@@ -1556,7 +1568,8 @@ export class Game {
           }
           if (e.stateT <= 0) {
             if (e.def.behavior === 'ranged') {
-              if (!e.frenzied || this.acquireTargetPos(e)) this.fireBile(e);
+              const target = this.acquireTargetPos(e);
+              if (target) this.fireBile(e, target);
               e.state = 'recover';
               e.stateT = BILE.recovery;
             } else if (e.def.behavior === 'turret') {
@@ -1570,7 +1583,7 @@ export class Game {
               e.stateT = 1.2;
             } else if (e.def.behavior === 'charger') {
               e.state = 'lunge';
-              e.stateT = 0.9;
+              e.stateT = RAM.duration;
               e.lungeHit = false;
             } else {
               e.state = 'lunge';
@@ -1582,7 +1595,7 @@ export class Game {
         case 'lunge': {
           e.stateT -= dt;
           const isRam = e.def.behavior === 'charger';
-          e.pos.addScaledVector(e.lungeDir, e.def.speed * (isRam ? 7 : 3.6) * dt);
+          e.pos.addScaledVector(e.lungeDir, (isRam ? RAM.speed : e.def.speed * 3.6) * dt);
           e.walkPhase += dt * 12;
           e.animSpeed = 1;
           this.tryContactHit(e);
@@ -1603,7 +1616,7 @@ export class Game {
               break;
             }
           }
-          if (e.stateT <= 0) {
+          if (e.stateT <= 1e-8) {
             e.state = 'recover';
             e.stateT = e.def.behavior === 'elite' ? 0.9 : isRam ? 0.8 : 0.5;
           }
@@ -1686,7 +1699,9 @@ export class Game {
         e.animSpeed = 1;
       } else if (e.attackCd <= 0) {
         e.state = 'windup';
-        e.stateT = 0.9;
+        e.stateT = SHOCK.windup;
+        e.animSpeed = 0;
+        e.kb.set(0, 0, 0);
         e.attackCd = 3.0;
       }
       return;
@@ -1694,7 +1709,7 @@ export class Game {
 
     // charger: stalk, then wind up a room-crossing ram (aim locks at windup start)
     if (e.def.behavior === 'charger' && !e.frenzied) {
-      if (dist > 8 || e.attackCd > 0) {
+      if (dist > RAM.trigger || e.attackCd > 0) {
         const nav = this.navDir(e, targetPos, dir);
         e.pos.addScaledVector(nav, e.def.speed * speedMult * dt);
         e.facing = Math.atan2(nav.x, nav.z);
@@ -1702,7 +1717,7 @@ export class Game {
         e.animSpeed = 1;
       } else {
         e.state = 'windup';
-        e.stateT = 0.9;
+        e.stateT = RAM.windup;
         e.attackCd = 4.2;
         e.lungeDir.copy(dir);
         sfx.slamWarn();
@@ -1726,8 +1741,8 @@ export class Game {
       e.animSpeed = 0.7;
       if (e.attackCd <= 0 && dist < range + 2) {
         e.state = 'windup';
-        e.stateT = BILE.grow + BILE.hold;
-        e.animSpeed = 0;
+        e.stateT = e.bileFan ? BILE.grow + BILE.hold : 0.55;
+        if (e.bileFan) e.animSpeed = 0;
         e.attackCd = 1.9; // spitters keep the air busy
       }
       return;
@@ -1748,8 +1763,8 @@ export class Game {
       e.animSpeed = 1;
     } else if (e.attackCd <= 0) {
       e.state = 'windup';
-      // Frenzied spitters close to melee range but still telegraph the full volley.
-      if (e.def.behavior === 'ranged') {
+      // Frenzied fan attacks still telegraph the full volley at melee range.
+      if (e.bileFan) {
         e.stateT = BILE.grow + BILE.hold;
         e.animSpeed = 0;
       } else {
@@ -1762,7 +1777,7 @@ export class Game {
 
   /** shocker discharge: instant arc to its target if still in range — outrange it during the channel */
   private shockerZap(e: Enemy) {
-    const range = (e.def.range ?? 5) + 1.5;
+    const range = SHOCK.radius;
     const from = e.pos.clone().setY(1.4 * e.def.scale);
     const targetPos = this.acquireTargetPos(e);
     if (!targetPos) return;
@@ -1864,7 +1879,7 @@ export class Game {
         if (b.cooldown <= 0) {
           if (dist > 4.5) {
             b.attack = 'charge-warn';
-            b.attackT = 0.7;
+            b.attackT = BOSS_RUSH.windup;
             b.chargeDir.copy(dir);
             sfx.bossRoar();
           } else {
@@ -1883,13 +1898,14 @@ export class Game {
         b.chargeDir.copy(dir); // tracks until launch
         if (b.attackT <= 0) {
           b.attack = 'charging';
-          b.attackT = 1.1;
+          b.attackT = BOSS_RUSH.duration;
           b.chargeHit = false;
         }
         break;
       case 'charging': {
         b.attackT -= dt;
-        e.pos.addScaledVector(b.chargeDir, 9 * dt);
+        e.facing = Math.atan2(b.chargeDir.x, b.chargeDir.z);
+        e.pos.addScaledVector(b.chargeDir, BOSS_RUSH.speed * dt);
         if (!b.chargeHit && e.pos.distanceTo(this.playerPos) < e.radius + 0.7) {
           b.chargeHit = true;
           this.damagePlayer(e.damage * 1.4);
@@ -1897,7 +1913,7 @@ export class Game {
         const hitWall =
           e.pos.x <= -HALF_W + e.radius || e.pos.x >= HALF_W - e.radius ||
           e.pos.z <= -HALF_D + e.radius || e.pos.z >= HALF_D - e.radius;
-        if (hitWall || b.attackT <= 0) {
+        if (hitWall || b.attackT <= 1e-8) {
           this.stage.addShake(0.5);
           sfx.slamWarn();
           b.attack = 'idle';
@@ -1937,7 +1953,7 @@ export class Game {
       const p = this.projectiles[i];
       p.life -= dt;
       p.pos.addScaledVector(p.vel, dt);
-      // breakables take the hit before generic cover does — but Overload bolts
+      // breakables take the hit before generic cover does — but Overcharge bolts
       // pass through them (and every crate) untouched
       if (!p.pierceObstacles) {
         for (const d of this.destructibles) {
@@ -2001,8 +2017,13 @@ export class Game {
           }
         }
       } else if (!dead && !p.fromPlayer) {
-        if (p.pos.distanceTo(this.playerPos) < p.hitRadius) {
-          this.damagePlayer(p.damage);
+        const reach = this.overloadT > 0 ? OVERCHARGE.radius : p.hitRadius;
+        if (p.pos.distanceTo(this.playerPos) < reach) {
+          if (this.overloadT > 0) {
+            this.shieldHitT = 0.16;
+            p.mesh.position.set(p.pos.x, 0.85, p.pos.z);
+            this.particles.electric(p.mesh.position, 6, 0x66dbff);
+          } else this.damagePlayer(p.damage);
           dead = true;
         }
       }
@@ -2023,6 +2044,18 @@ export class Game {
     }
   }
 
+  // XP and health follow the same accelerating path, even if the player is sprinting away.
+  private home(o: Orb, dt: number) {
+    o.flyT += dt;
+    this.pickupDir.set(this.playerPos.x - o.pos.x, 0.8 - o.pos.y, this.playerPos.z - o.pos.z);
+    const step = (7 + o.flyT * 26) * dt;
+    if (this.pickupDir.length() < Math.max(1.1, step) || o.flyT > 2.5) return true;
+    o.pos.addScaledVector(this.pickupDir.normalize(), step);
+    o.mesh.position.copy(o.pos);
+    o.mesh.rotation.y += dt * 10;
+    return false;
+  }
+
   private updateXpMotes(dt: number) {
     for (let i = this.xpMotes.length - 1; i >= 0; i--) {
       const m = this.xpMotes[i];
@@ -2033,46 +2066,42 @@ export class Game {
         m.mesh.rotation.y += dt * 2;
         continue;
       }
-      // direct homing — no inertia, so nothing can end up orbiting the player;
-      // speed ramps with flight time and a timeout hard-collects stragglers
-      m.flyT += dt;
-      const dir = new THREE.Vector3(this.playerPos.x - m.pos.x, 0.8 - m.pos.y, this.playerPos.z - m.pos.z);
-      const dist = dir.length();
-      const speed = 7 + m.flyT * 26;
-      const step = speed * dt;
-      if (dist < Math.max(1.1, step) || m.flyT > 2.5) {
+      if (this.home(m, dt)) {
         this.grantXp(m.xp);
         this.moteCombo++;
         this.moteGraceT = 0.45;
         sfx.mote(this.moteCombo);
         this.stage.scene.remove(m.mesh);
         this.xpMotes.splice(i, 1);
-        continue;
       }
-      m.pos.addScaledVector(dir.normalize(), step);
-      m.mesh.position.copy(m.pos);
-      m.mesh.rotation.y += dt * 10;
     }
     if (this.xpMotes.length === 0) this.moteCombo = 0;
+  }
+
+  private heal(count: number) {
+    if (!count || this.over) return;
+    this.playerHp = Math.min(this.stats.maxHp, this.playerHp + count * 15);
   }
 
   private updateOrbs(dt: number) {
     for (let i = this.orbs.length - 1; i >= 0; i--) {
       const o = this.orbs[i];
-      o.t += dt;
-      const d = o.pos.distanceTo(this.playerPos);
-      if (d < 2.6) {
-        const dir = new THREE.Vector3().subVectors(this.playerPos, o.pos).normalize();
-        o.pos.addScaledVector(dir, 8 * dt);
+      if (o.flying) {
+        if (!this.home(o, dt)) continue;
+      } else {
+        o.t += dt;
+        const d = o.pos.distanceTo(this.playerPos);
+        if (d < 2.6) {
+          this.pickupDir.subVectors(this.playerPos, o.pos).normalize();
+          o.pos.addScaledVector(this.pickupDir, 8 * dt);
+        }
+        o.mesh.position.set(o.pos.x, 0.35 + Math.sin(o.t * 4) * 0.1, o.pos.z);
+        if (d >= 0.6) continue;
       }
-      o.mesh.position.set(o.pos.x, 0.35 + Math.sin(o.t * 4) * 0.1, o.pos.z);
-      if (d < 0.6) {
-        this.playerHp = Math.min(this.stats.maxHp, this.playerHp + 15);
-        sfx.pickup();
-        this.stage.scene.remove(o.mesh);
-        disposeGroup(o.mesh);
-        this.orbs.splice(i, 1);
-      }
+      this.heal(1);
+      sfx.pickup();
+      o.mesh.removeFromParent();
+      this.orbs.splice(i, 1);
     }
   }
 
@@ -2162,7 +2191,7 @@ export class Game {
       this.shieldMesh.rotation.y += dt * 0.5; // the weave drifts — never a static ball
     }
 
-    // Overload aura: solid blue glow while hot, hard flashing in the final 3
+    // Overcharge shield: solid blue glow while hot, hard flashing in the final 3
     // seconds, gone the instant the ult ends
     const glowOn = this.overloadT > 0;
     this.overloadGlow.visible = glowOn;
@@ -2175,7 +2204,9 @@ export class Game {
       } else {
         gm.opacity = 0.55 + Math.sin(this.stats2.timeSec * 6) * 0.16;
       }
-      this.overloadGlow.scale.setScalar(1 + Math.sin(this.stats2.timeSec * 7) * 0.06);
+      const pulse = this.shieldHitT / 0.16;
+      gm.color.setRGB(0.069 + pulse * 0.48, 0.352 + pulse * 0.56, 1);
+      gm.opacity = Math.min(1, gm.opacity + 0.65 * pulse);
       this.overloadGlow.rotation.y += dt * 0.9; // energy weave spins while hot
     }
     const targetRot = this.facing;

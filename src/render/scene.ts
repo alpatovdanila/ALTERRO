@@ -1004,7 +1004,8 @@ export class Stage {
   }
 
   addShake(amount: number) {
-    this.trauma = Math.min(1, this.trauma + amount);
+    // Several pellets can hit on a single tick. Keep rapid fire from saturating the camera.
+    this.trauma = Math.min(1, Math.max(this.trauma, amount) + 0.18 * Math.min(this.trauma, amount));
   }
 
   /** live GTAO tuning (F4 dev panel): blend intensity + material params */

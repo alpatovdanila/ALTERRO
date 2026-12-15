@@ -34,7 +34,15 @@ export interface EnemyDef {
 }
 
 // The last part of the windup is a visible commitment to the firing direction.
-export const BILE = { speed: 3.49, grow: 0.65, hold: 0.35, reach: 0.62, recovery: 0.6 } as const;
+export const BILE = { singleSpeed: 6.98, fanSpeed: 3.49, grow: 0.65, hold: 0.35, reach: 0.62, recovery: 0.6 } as const;
+
+// At base speed a stationary marine clears the full radius, including the
+// 0.55 body radius and acceleration, in 1.35 s. Keep a second to spare.
+export const SHOCK = { radius: 6.5, windup: 2.4 } as const;
+
+// Windup markers and movement use the same distance (speed × duration).
+export const RAM = { trigger: 12, windup: 0.9, speed: 9.8, duration: 1.3 } as const;
+export const BOSS_RUSH = { windup: 0.7, speed: 9, duration: 1.6 } as const;
 
 export const ENEMIES: Record<string, EnemyDef> = {
   husk: {
@@ -121,7 +129,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     gore: 'machine',
     name: 'Таран',
     behavior: 'charger',
-    hp: 48,
+    hp: 90,
     speed: 1.4,
     damage: 32,
     radius: 0.55,

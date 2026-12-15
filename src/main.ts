@@ -8,7 +8,7 @@ import {
 } from './render/meshes';
 import { ENEMIES } from './data/enemies';
 import { Gore } from './game/gore';
-import { Game, FINAL_ROOM } from './game/game';
+import { Game, FINAL_ROOM, buildShield } from './game/game';
 import { Input } from './core/input';
 import { sfx } from './core/sfx';
 import { Rng } from './core/rng';
@@ -200,8 +200,13 @@ async function warmup(progress: (room: number) => void) {
     stage.scene.add(o);
     dummies.push(o);
   };
-  for (const def of Object.values(ENEMIES)) prime(buildEnemy(def).root);
+  for (const def of Object.values(ENEMIES)) {
+    const mesh = buildEnemy(def, def.behavior === 'ranged');
+    if (mesh.rig.shockArea) mesh.rig.shockArea.visible = true;
+    prime(mesh.root);
+  }
   prime(buildPlayer(0x66ff88).root);
+  prime(buildShield());
   prime(buildCasket().root);
   prime(buildGravelightOrb(1));
   prime(buildSingularity(1));

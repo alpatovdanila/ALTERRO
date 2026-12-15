@@ -529,11 +529,6 @@ const quarters: ZoneDef = {
     for (let i = 0; i < 14; i++) {
       box(0.2, 0.01, 0.28, new THREE.MeshStandardMaterial({ color: 0xb8b0a0, roughness: 0.95 }), rng.range(-8, 8), 0.02, rng.range(-12, 11), g, rng.next() * 3);
     }
-    const lampMat = new THREE.MeshBasicMaterial({ color: 0xffe8be });
-    box(0.14, 0.2, 0.14, lampMat, -4.2, 0.6, -12.4, g);
-    const pl = pointLight(0xffe8be, 6, 5, -4.2, 0.8, -12.4, g);
-    fx.pulseLight(pl, 6, 1.5, 11); // guttering
-    fx.blink(lampMat, 0xffe8be, 0x554a38, 11, 2);
 
     // people LIVED here — the deck lighting still runs warm and steady
     for (const [wx, wz] of [[-4, -6], [4, -1], [0, 7]] as [number, number][]) {

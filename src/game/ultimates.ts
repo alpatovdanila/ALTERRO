@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Game, Enemy } from './game';
-import type { UltimateId } from '../data/ultimates';
+import { OVERCHARGE, type UltimateId } from '../data/ultimates';
 import { buildGravelightOrb, buildCasket, buildSingularity, type BuiltMesh } from '../render/meshes';
 import { sfx } from '../core/sfx';
 import { ARENA_W, ARENA_D } from '../render/scene';
@@ -54,7 +54,7 @@ export class UltimateRunner {
   }
 
   /** extra camera height a set piece wants — the orbital strike pulls back so
-   * the whole arena (and every target bracket) is in frame, like Overload */
+   * the whole arena (and every target bracket) is in frame, like Overcharge */
   get camLift(): number {
     return this.a?.kind === 'deadhand' ? 10 : 0;
   }
@@ -125,7 +125,7 @@ export class UltimateRunner {
       case 'overload': {
         // NOT a set piece — no `this.a`, so ultRunner stays inactive and the
         // fight (waves, enemy fire) keeps running. The buff lives on the game.
-        g.overloadT = 10 + (g.ultTier - 1) * 2;
+        g.overloadT = OVERCHARGE.duration + (g.ultTier - 1) * 2;
         g.stage.setMood(0x0a1c34, 0.6, 1.2); // a cold blue flash as it kicks in
         g.stage.addShake(0.5);
         // the charge GATHERS: a wide ring collapses inward onto the crusader
