@@ -1,0 +1,26 @@
+name: Check v3
+
+on:
+  push:
+    branches: [v3]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-v3
+  cancel-in-progress: true
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm exec -- tsc --noEmit
