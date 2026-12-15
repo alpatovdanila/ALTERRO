@@ -44,7 +44,7 @@ export function constrain(pos: Vector3, radius: number, obstacles: Collider[], m
 }
 
 function inverseMass(e: Enemy) {
-  return e.def.behavior === 'turret' ? 0 : 1 / Math.max(0.45, e.def.scale);
+  return e.def.speed === 0 ? 0 : 1 / Math.max(0.45, e.def.scale);
 }
 
 export function separate(agents: Enemy[]) {

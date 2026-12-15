@@ -291,7 +291,8 @@ async function installBots() {
       while (frame < limit * 60) {
         if (api.mode === 'upgrade') cards.push(upgrade(g, bot));
         if (g.over) {
-          if (g.playerHp > 0) {
+          if (g.ending?.result === 'victory') {
+            if (room !== 15 || g.boss) throw Error('Victory without defeating the Foreman');
             outcome = 'victory';
             break;
           }

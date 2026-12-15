@@ -1,54 +1,75 @@
 import * as THREE from 'three';
-import type { Game } from './game';
+import type { Game, Enemy } from './game';
+import { sfx } from '../core/sfx';
+
 export class Hazards {
   private ambientSparkT = 20;
   constructor(private g: Game) {}
 
-  private countdown = 0;
-  readonly strikes: { pos: THREE.Vector3; time: number }[] = [];
+  readonly strikes: { source: Enemy; pos: THREE.Vector3; readonly time: number; friendly: boolean }[] = [];
+
   reset() {
     this.strikes.length = 0;
-    this.countdown = this.g.rules.interval * 0.69;
   }
 
-  // Hull discharges telegraph a fixed location. Players can bait the strike
-  // into a group, or interrupt their own firing rhythm to evade the blast.
-  private discharges(dt: number) {
+  arm(source: Enemy, target: THREE.Vector3) {
+    const { rules } = this.g;
+    if (!rules.interval || this.strikes.length) return;
+    const pos = target.clone();
+    if (target === this.g.playerPos) pos.addScaledVector(this.g.playerVel, rules.lead * 0.53);
+    pos.x = THREE.MathUtils.clamp(pos.x, -11.4, 11.4);
+    pos.z = THREE.MathUtils.clamp(pos.z, -14.4, 14.4);
+    source.state = 'windup';
+    source.stateT = rules.warning;
+    source.attackCd = rules.interval / rules.cooldown;
+    this.strikes.push({
+      source,
+      pos,
+      friendly: source.frenzied,
+      get time() {
+        return source.stateT;
+      },
+    });
+    sfx.mortarShot();
+  }
+
+  cancel(source: Enemy) {
+    if (this.strikes[0]?.source === source) this.reset();
+  }
+
+  private updateStrike(dt: number) {
+    const strike = this.strikes[0];
+    if (!strike) return;
+    const { source, pos, friendly } = strike;
     const g = this.g,
       r = g.rules;
-    if (!r.interval || g.ultRunner.lockPlayer || g.over) return;
-    if (!g.enemies.length) {
-      this.strikes.length = 0;
+    if (source.hp <= 0 || source.state !== 'windup' || g.over || source.frenzied !== friendly) {
+      this.reset();
+      if (source.state === 'windup') source.state = 'chase';
       return;
     }
-    this.countdown -= dt;
-    if (this.countdown <= 0) {
-      const pos = g.playerPos.clone().addScaledVector(g.playerVel, r.lead * 0.53);
-      pos.x = THREE.MathUtils.clamp(pos.x, -11.4, 11.4);
-      pos.z = THREE.MathUtils.clamp(pos.z, -14.4, 14.4);
-      this.strikes.push({ pos, time: r.warning });
-      this.countdown = r.interval;
-    }
-    for (let i = this.strikes.length - 1; i >= 0; i--) {
-      const mark = this.strikes[i],
-        { pos } = mark;
-      mark.time -= dt;
-      if (mark.time > 0) continue;
-      this.strikes.splice(i, 1);
-      g.stage.zap(pos.clone().setY(9), pos, 0xff6826);
-      g.stage.ring(pos, r.radius, 0xff6421, 0.32);
-      g.particles.sparks(pos, 13, undefined, 1.4);
-      g.gore.scorch(pos.x, pos.z, () => g.rng.next(), 1.1);
-      g.gore.physics.blast(pos, r.radius, 6);
-      if (g.playerPos.distanceTo(pos) < r.radius) g.damagePlayer(r.feedback);
-      for (const e of [...g.enemies])
-        if (e.pos.distanceTo(pos) < r.radius && !e.boss) g.damageEnemy(e, 30, 'enemy');
-    }
+    if (g.ultRunner.lockPlayer) return;
+    source.stateT -= dt;
+    if (source.stateT > 0) return;
+    this.reset();
+    source.state = 'recover';
+    source.stateT = 0.82;
+    g.stage.ring(pos, r.radius, 0xff6421, 0.32);
+    g.particles.explosion(pos, 1.24);
+    g.particles.sparks(pos, 13, undefined, 1.4);
+    g.gore.scorch(pos.x, pos.z, () => g.rng.next(), 1.1);
+    g.gore.physics.blast(pos, r.radius, 6);
+    sfx.explosion();
+    if (!friendly && g.playerPos.distanceTo(pos) < r.radius) g.damagePlayer(r.artilleryDamage);
+    if (g.tauntPos && g.tauntPos.distanceTo(pos) < r.radius) g.tauntDamage(r.artilleryDamage);
+    for (const e of [...g.enemies])
+      if (e !== source && e.pos.distanceTo(pos) < r.radius && !e.boss) g.damageEnemy(e, 30, 'enemy');
   }
 
   update(dt: number) {
-    this.discharges(dt);
+    this.updateStrike(dt);
     this.updateBurnZones(dt);
+    this.g.stage.burn(this.g.burnZones);
     this.updateVents(dt);
     this.ambientSparkT -= dt;
     if (this.ambientSparkT > 0) return;
@@ -74,13 +95,13 @@ export class Hazards {
           continue;
         }
       }
+      // Persistent gas and flame are continuous shaders. Only sparks, drifting
+      // coals and temporary exhaust after a blast need particle simulation.
+      if ((v.kind === 'smoke' || v.kind === 'steam') && v.ttl === undefined) continue;
       if (!this.g.rng.chance(dt * v.rate)) continue;
       switch (v.kind) {
         case 'fire':
-          this.g.particles.fire(v.pos, 1, 1.2);
-          if (this.g.rng.chance(0.3)) this.g.particles.ember(v.pos, 1);
-          if (this.g.rng.chance(0.2))
-            this.g.particles.puff(v.pos.clone().setY(v.pos.y + 0.5), 1, { size: 0.9, dark: true });
+          this.g.particles.ember(v.pos, 1);
           break;
         case 'steam':
           this.g.particles.puff(v.pos, 1, { size: 0.7, rise: 2, life: 1.1 });
@@ -106,10 +127,14 @@ export class Hazards {
         this.g.burnZones.splice(i, 1);
         continue;
       }
-      if (this.g.rng.chance(dt * 9)) {
+      if (this.g.rng.chance(dt * 3.2)) {
         const a = this.g.rng.range(0, Math.PI * 2);
-        const r = this.g.rng.range(0, z.r);
-        this.g.particles.fire(new THREE.Vector3(z.x + Math.cos(a) * r, 0.05, z.z + Math.sin(a) * r), 1, 1.1);
+        const r = this.g.rng.range(0, z.r * 0.83);
+        this.g.particles.fire(
+          new THREE.Vector3(z.x + Math.cos(a) * r, 0.05, z.z + Math.sin(a) * r),
+          1,
+          Math.min(1.34, z.r),
+        );
       }
       for (const e of this.g.enemies) {
         if (e.state === 'spawn') continue;

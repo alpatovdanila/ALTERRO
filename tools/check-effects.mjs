@@ -1,0 +1,110 @@
+import { play } from './harness.mjs';
+import assert from 'node:assert/strict';
+
+// Compare the actual WebGL output at two camera offsets and then two times.
+// This is an isolated final draw. It replaces the level/background for measurement.
+await play({ width: 1024, height: 576 }, true, async (p) => {
+  const stats = await p.evaluate(() => {
+    const a = window.__alterro;
+    a.beginRun('deadhand', 'runandgun', 362);
+    a.step(80);
+    const s = a.stage,
+      r = s.renderer,
+      gl = r.getContext();
+    const meshes = s.scene.children.filter((node) => node.material?.uniforms?.seconds);
+    const heat = meshes.find((node) => node.material.uniforms.backdrop);
+    // A repeating intensity ramp makes the shimmer visible without tying it
+    // to the content or contrast of a particular floor texture.
+    const tex = heat.material.uniforms.field.value;
+    const pixels = Uint8Array.from({ length: 1024 * 576 }, (_, i) => (i % 16) * 16);
+    const ramp = new tex.constructor(pixels, 1024, 576, tex.format);
+    ramp.magFilter = ramp.minFilter = tex.magFilter;
+    ramp.needsUpdate = true;
+    s.effects.backdrop.value = ramp;
+    const camera = s.camera.clone();
+    camera.layers.set(1);
+    const scene = new s.scene.constructor();
+    r.setRenderTarget(null);
+    r.setClearColor(0, 0);
+    const capture = () => {
+      r.render(scene, camera);
+      const data = new Uint8Array(1024 * 576 * 4);
+      gl.readPixels(0, 0, 1024, 576, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      return data;
+    };
+    const pan = (x, y, clock) => {
+      s.effectClock.value = clock;
+      // Pan by integer pixels in clip space so the background repeats exactly.
+      camera.updateProjectionMatrix();
+      camera.projectionMatrix.elements[8] -= (2 * x) / 1024;
+      camera.projectionMatrix.elements[9] -= (2 * y) / 576;
+      return capture();
+    };
+    const fields = meshes.map((m) => {
+      scene.add(m);
+      const still = pan(0, 0, 4.14),
+        shifted = pan(80, 48, 4.14),
+        later = pan(0, 0, 4.28);
+      let n = 0,
+        error = 0,
+        advance = 0;
+      for (let y = 10; y < 516; y++)
+        for (let x = 10; x < 934; x++) {
+          const i = (y * 1024 + x) * 4,
+            j = ((y + 48) * 1024 + x + 80) * 4;
+          if (!(still[i] || shifted[j])) continue;
+          n++;
+          error += Math.abs(still[i] - shifted[j]);
+          advance += Math.abs(still[i] - later[i]);
+        }
+      m.removeFromParent();
+      return {
+        source: m === heat ? 'heat' : m.renderOrder === 6 ? 'smoke' : 'fire',
+        pixels: n,
+        panDiff: error / n,
+        animationDiff: advance / n,
+      };
+    });
+    ramp.dispose();
+
+    // View the pulse head-on. A rectangular cutoff used to remove the glow
+    // on its four axes while leaving the same radius lit on the diagonals.
+    s.ring(a.game.playerPos, 400, 0xff3020, 1.5);
+    s.effects.update(0.75);
+    const disk = s.effects.live.at(-1).object;
+    disk.position.set(0, 0, 0);
+    disk.rotation.set(0, 0, 0);
+    scene.add(disk);
+    camera.position.set(0, 0, 5);
+    camera.quaternion.identity();
+    camera.projectionMatrix.makeOrthographic(-512, 512, 288, -288, 0.1, 10);
+    const ring = capture();
+    function samples(radius) {
+      return Array.from({ length: 32 }, (_, i) => {
+        const angle = (i * Math.PI) / 16;
+        const x = Math.floor(512 + radius * Math.cos(angle)),
+          y = Math.floor(288 + radius * Math.sin(angle));
+        return ring[4 * (y * 1024 + x)];
+      });
+    }
+    const halo = samples(207);
+    return {
+      fields,
+      peak: Math.min(...samples(190)),
+      min: Math.min(...halo),
+      max: Math.max(...halo),
+      outside: Math.max(...samples(242)),
+    };
+  });
+  console.table(stats.fields);
+  assert.equal(stats.fields.length, 3);
+  assert(
+    stats.fields.every((s) => s.pixels > 100 && s.panDiff < 0.1 && s.animationDiff > 0.1),
+    'Camera movement changed an atmospheric field',
+  );
+  assert(
+    stats.peak > 160 && stats.min > 8 && stats.max - stats.min <= 8 && stats.outside === 0,
+    'Orbital halo lost its radial falloff ' + JSON.stringify(stats),
+  );
+  console.log('Verified the scan at 32 angles');
+});

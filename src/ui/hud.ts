@@ -53,12 +53,18 @@ export class Hud {
   private xpNum = document.getElementById('xp-num')!;
   private chargeNum = document.getElementById('charge-num')!;
   private exit = document.createElement('div');
+  private nest = document.createElement('div');
+  private nestHp = document.createElement('i');
 
   constructor() {
     this.exit.id = 'exit';
     this.exit.className = 'hidden';
     this.exit.innerHTML = sign('down') + 'Выход';
     this.root.appendChild(this.exit);
+    this.nest.id = 'bombardier';
+    this.nest.hidden = true;
+    this.nest.append('Бомбардир', this.nestHp);
+    this.root.appendChild(this.nest);
     document.getElementById('hp-label')!.insertAdjacentHTML('afterbegin', sign('vitality'));
     document.getElementById('xp-label')!.insertAdjacentHTML('afterbegin', sign('rank'));
     // the ring hint reads ПРОБЕЛ on keyboard, (A) on a pad — CSS picks which
@@ -114,6 +120,17 @@ export class Hud {
   }
 
   update(g: Game) {
+    const source = g.enemies.find((e) => e.def.behavior === 'artillery' && e.state !== 'spawn');
+    this.nest.hidden = !source || g.over;
+    if (source && !g.over) {
+      const { x, y } = g.stage.toScreen(source.pos.x, 2.12, source.pos.z);
+      const left = Math.max(67, Math.min(innerWidth - 67, x));
+      const top = Math.max(98, Math.min(innerHeight - 44, y));
+      this.nest.style.translate = Math.round(left) + 'px ' + Math.round(top) + 'px';
+      this.nest.style.setProperty('--bearing', Math.atan2(left - x, y - top || 1) + 'rad');
+      this.nest.classList.toggle('armed', source.state === 'windup' && !source.frenzied);
+      this.nestHp.style.transform = 'scaleX(' + Math.max(0, source.hp / source.maxHp) + ')';
+    }
     this.exit.classList.toggle('hidden', !g.roomCleared || g.over || g.paused);
     const hpText = Math.ceil(g.playerHp) + ' / ' + g.stats.maxHp;
     const xpText = g.xp + ' / ' + g.xpNext;

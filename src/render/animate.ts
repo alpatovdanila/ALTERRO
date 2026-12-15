@@ -22,6 +22,16 @@ export function animateEnemy(e: Enemy, time: number) {
   const b = e.def.behavior;
 
   switch (b) {
+    case 'artillery': {
+      const pulse = Math.sin(time * 2.8 + e.walkPhase);
+      const raised = e.state === 'windup' ? Math.min(1, e.stateT * 2.6) : 0;
+      if (rig.extra) {
+        rig.extra.rotation.z = 0.042 * pulse;
+        rig.extra.position.y = 0.33 + 0.027 * pulse + raised * 0.11;
+      }
+      if (rig.head) rig.head.scale.setScalar(1 + 0.038 * pulse + raised * 0.14);
+      break;
+    }
     case 'swarm':
       walk(rig, e.walkPhase * 2.2, 0.9 * e.animSpeed, 0);
       if (rig.torso) rig.torso.rotation.z = 0.08 + Math.sin(e.walkPhase * 2.2) * 0.06 * e.animSpeed;

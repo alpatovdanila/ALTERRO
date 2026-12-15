@@ -8,6 +8,7 @@ export type EnemyBehavior =
   | 'swarm' // fast, weak, skittering
   | 'ranged' // kites and spits
   | 'turret' // rooted, lobs slow dodgeable mortars
+  | 'artillery' // rooted brood sac, one interruptible ground attack
   | 'shocker' // approaches mid-range, channels an electric arc
   | 'charger' // winds up, rams across the room
   | 'elite'
@@ -96,6 +97,22 @@ export const ENEMIES: Record<string, EnemyDef> = {
     bodyColor: 0x7a8f54,
     eyeColor: 0xff8038,
     scale: 1.1,
+  },
+  bombardier: {
+    id: 'bombardier',
+    gore: 'meat',
+    name: 'Бомбардир',
+    behavior: 'artillery',
+    hp: 29,
+    speed: 0,
+    damage: 0,
+    radius: 0.69,
+    xp: 8,
+    cost: 2,
+    range: 13,
+    bodyColor: 0x943a26,
+    eyeColor: 0xff5418,
+    scale: 1.12,
   },
   wretch: {
     id: 'wretch',

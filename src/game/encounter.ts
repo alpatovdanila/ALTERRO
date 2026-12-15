@@ -153,7 +153,12 @@ export class Encounter {
     // Put predictable crossfire on opposite flanks. Keep the deck's main
     // enemy family and budget intact as the room population grows.
     if (difficulty !== 'normal') {
-      picks.push(ENEMIES.spitter, n < 4 ? ENEMIES.polyp : ENEMIES.crawler);
+      // Replace one opening ranged slot. Clearing the nest buys the rest of the room.
+      const siege =
+        !reinforcement &&
+        ([2, 4, 5, 8, 10, 11, 12, 14].includes(n) ||
+          (difficulty === 'nightmare' && [3, 7, 9, 13].includes(n)));
+      picks.push(siege ? ENEMIES.bombardier : ENEMIES.spitter, n < 4 ? ENEMIES.polyp : ENEMIES.crawler);
       if (difficulty === 'nightmare') picks.push(n % 2 ? ENEMIES.ram : ENEMIES.spitter);
       budget -= n <= 3 ? 0 : 2.5;
     }
@@ -180,6 +185,7 @@ export class Encounter {
         }
         const dp = Math.hypot(x - this.g.playerPos.x, z - this.g.playerPos.z);
         if (dp < 6) continue;
+        if (def.behavior === 'artillery' && (dp > 12 || z > this.g.playerPos.z - 3.5)) continue;
         if (placed.some((p) => Math.hypot(p.x - x, p.z - z) < 1.4)) continue;
         if (
           this.g.obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + Math.max(0.8, def.radius + 0.25))
@@ -196,6 +202,7 @@ export class Encounter {
       if (!valid) continue;
       placed.push({ x, z });
       const e = this.g.spawnEnemy(def, x, z);
+      if (def.behavior === 'artillery') e.attackCd = (this.g.rules.interval * 0.54) / rules.cooldown;
       if (reinforcement) {
         e.aggroed = true;
         this.g.stage.ring(e.pos, 1.6, 0xff5030, 0.6);

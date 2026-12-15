@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { FX_LAYER } from './scene';
+import { FX_LAYER } from './pipeline';
+import { combustion, turbulence } from './atmosphere';
 
 // Billboarded particle pools. The camera never rotates (fixed-angle 2.5D), so
 // billboards are just planes locked to the camera quaternion — no per-frame
@@ -27,7 +28,8 @@ interface P {
   stretch: boolean;
   spin: number;
   rot: number;
-  /** atlas flipbook: first cell + frame count, advanced over the lifetime */
+  phase: number;
+  /** Atlas cell and count, or a negative procedural effect ID. */
   frame0: number;
   frameCount: number;
 }
@@ -49,13 +51,14 @@ function makeP(): P {
     stretch: false,
     spin: 0,
     rot: 0,
+    phase: 0,
     frame0: 0,
     frameCount: 1,
   };
 }
 
 // ---------------------------------------------------------------- atlas
-// All particle art comes from the sprite pack in public/particles — frame
+// Small sparks, splashes and detonations use public/particles frame
 // sequences packed into ONE 256×256 atlas (8×8 grid of 32px cells) at boot.
 // Each particle carries a frame range and flips through it over its life.
 
@@ -95,7 +98,6 @@ export const particlesReady = (async () => {
   const seq = (base: string, n: number) => Array.from({ length: n }, (_, i) => `particles/${base}_${i}.png`);
   const families: [string, string[]][] = [
     ['explosion', seq('explosion', 16)],
-    ['smoke', seq('big_smoke', 12)],
     ['effect', seq('effect', 8)],
     ['generic', seq('generic', 8)],
     ['splash', seq('splash', 4)],
@@ -112,14 +114,8 @@ export const particlesReady = (async () => {
     ANIMS[name] = { start: cell, count: imgs.length };
     for (const img of imgs) put(img, cell++);
   }
-  // flame.png is a 32×192 vertical strip — slice its 6 frames
-  const flame = await loadImage('particles/flame.png');
-  const flameFrames = Math.floor(flame.height / 32);
-  ANIMS.flame = { start: cell, count: flameFrames };
-  for (let i = 0; i < flameFrames; i++) {
-    ctx.drawImage(flame, 0, i * 32, 32, 32, (cell % GRID) * CELL, Math.floor(cell / GRID) * CELL, CELL, CELL);
-    cell++;
-  }
+  ANIMS.flame = { start: -1, count: 1 };
+  ANIMS.smoke = { start: -2, count: 1 };
   atlasTex.needsUpdate = true;
 })();
 
@@ -144,6 +140,7 @@ class Pool {
   mesh: THREE.InstancedMesh;
   ps: P[] = [];
   cursor = 0;
+  private phase = 0;
   camQuat = new THREE.Quaternion();
   camRight = new THREE.Vector3(1, 0, 0);
   camUp = new THREE.Vector3(0, 1, 0);
@@ -161,11 +158,51 @@ class Pool {
       // visible rectangles ("dark edge" artifacts)
       fog: false,
     });
-    // per-instance atlas rect: vMapUv is remapped into the particle's cell
+    // Reuse the four atlas coordinates for procedural effects. A negative
+    // cell carries the kind, lifetime and a stable offset into the field.
     mat.onBeforeCompile = (shader) => {
+      shader.uniforms.field = { value: turbulence };
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec4 uvRect;')
-        .replace('#include <uv_vertex>', '#include <uv_vertex>\n\tvMapUv = vMapUv * uvRect.zw + uvRect.xy;');
+        .replace('#include <common>', '#include <common>\nattribute vec4 uvRect; varying vec3 plume;')
+        .replace(
+          '#include <uv_vertex>',
+          `#include <uv_vertex>
+          plume=uvRect.xyz;
+          if(uvRect.x>=0.) vMapUv=vMapUv*uvRect.zw+uvRect.xy;`,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          varying vec3 plume;
+          uniform sampler2D field;
+          ${combustion}`,
+        )
+        .replace(
+          '#include <map_fragment>',
+          `
+          if(plume.x>=0.) {
+            #include <map_fragment>
+          } else {
+            float age=plume.y;
+            float seed=plume.z;
+            if(plume.x< -1.5) {
+              vec2 q=vMapUv*2.-1.;
+              vec2 p=q*.38+vec2(seed,-age*.24);
+              float warp=texture2D(field,p*.75).r-.5;
+              float billow=texture2D(field,p+warp*.25+age*.07).r;
+              float fold=texture2D(field,p*2.7+billow*.19).r;
+              float cloud=billow*.64+fold*.36;
+              float body=1.-smoothstep(.05,.94,length(q)+warp*.22);
+              diffuseColor.a*=body*(.69+smoothstep(.18,.75,cloud))*
+                              (1.-smoothstep(.33,1.,age));
+              diffuseColor.rgb*=.41+1.14*cloud;
+            } else {
+              diffuseColor*=flameAt(vMapUv,age*.71+seed*3.,.46*sin(seed*37.));
+              diffuseColor.a*=1.-smoothstep(.39,1.,age);
+            }
+          }`,
+        );
     };
     const geo = new THREE.PlaneGeometry(1, 1);
     this.uvAttr = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4);
@@ -196,10 +233,12 @@ class Pool {
       return;
     }
     const k = 1 - p.life / p.maxLife;
-    // flipbook: advance through the frame range over the lifetime
-    const frame = p.frame0 + Math.min(p.frameCount - 1, Math.floor(k * p.frameCount));
-    const rect = frames[frame];
-    this.uvAttr.setXYZW(i, rect[0], rect[1], rect[2], rect[3]);
+    if (p.frame0 < 0) this.uvAttr.setXYZW(i, p.frame0, k, p.phase, 0);
+    else {
+      const frame = p.frame0 + Math.min(p.frameCount - 1, Math.floor(k * p.frameCount));
+      const rect = frames[frame];
+      this.uvAttr.setXYZW(i, rect[0], rect[1], rect[2], rect[3]);
+    }
     const size = p.size0 + (p.size1 - p.size0) * k;
     let sx = size;
     let rotQ = this.camQuat;
@@ -237,6 +276,7 @@ class Pool {
     p.gravity = 0;
     p.drag = 0;
     const a = ANIMS[anim] ?? { start: 0, count: 1 };
+    if (a.start < 0) p.phase = this.phase = (this.phase + 0.618034) % 1;
     p.frame0 = a.start;
     p.frameCount = a.count;
     return p;
@@ -294,7 +334,6 @@ export class Particles {
 
   constructor(scene: THREE.Scene, rand: () => number) {
     this.rand = rand;
-    // both pools draw from the shared sprite atlas — pack art only
     this.add = new Pool(scene, ADD_MAX, THREE.AdditiveBlending, 1);
     this.smoke = new Pool(scene, SMOKE_MAX, THREE.NormalBlending, 0.34);
   }
@@ -374,28 +413,25 @@ export class Particles {
       p.maxLife = p.life = 0.5 + this.rand() * 0.4;
       p.size0 = 0.2;
       p.size1 = 0.6 + this.rand() * 0.3;
-      p.c0.setHSL(0.99, 0.7, 0.16);
-      p.c1.setHSL(0.99, 0.6, 0.05);
+      p.c0.setHex(0x891c10);
+      p.c1.setHex(0x370c08);
       p.drag = 2;
     }
   }
 
-  /** licking flames — burning enemies, pyre ground, wreck fires.
-   * THICK and crisp: half again as many tongues, denser bodies, a fast rise,
-   * and a flicker jitter so the column boils instead of drifting */
+  /** Short-lived combustion on moving targets and impact bursts. */
   fire(pos: THREE.Vector3, n: number, size = 1) {
-    const count = Math.ceil(n * 1.5);
+    const count = Math.ceil(n * 0.55);
     for (let i = 0; i < count; i++) {
-      const p = this.add.spawn('flame'); // the pack's animated flame strip
-      p.pos.set(pos.x + (this.rand() - 0.5) * 0.4 * size, pos.y, pos.z + (this.rand() - 0.5) * 0.4 * size);
-      p.vel.set((this.rand() - 0.5) * 0.5, 1.9 + this.rand() * 1.5, (this.rand() - 0.5) * 0.5);
-      p.maxLife = p.life = 0.32 + this.rand() * 0.32;
-      p.size0 = (0.3 + this.rand() * 0.22) * size;
-      p.size1 = 0.12 * size;
-      p.c0.setHSL(0.09, 0.7, 0.72); // the sprite carries the fire colors
-      p.c1.setHSL(0.02, 0.6, 0.3);
-      p.drag = 1;
-      p.jitter = 0.04; // the boil
+      const p = this.add.spawn('flame');
+      p.pos.set(pos.x + (this.rand() - 0.5) * 0.42 * size, pos.y, pos.z + (this.rand() - 0.5) * 0.42 * size);
+      p.vel.set((this.rand() - 0.5) * 0.7, 1.15 + this.rand() * 1.7, (this.rand() - 0.5) * 0.65);
+      p.maxLife = p.life = 0.28 + this.rand() * 0.42;
+      p.size0 = (0.56 + this.rand() * 0.92) * size;
+      p.size1 = p.size0 * 0.63;
+      p.c0.setRGB(0.94, 0.89, 0.75);
+      p.c1.setRGB(0.5, 0.29, 0.15);
+      p.drag = 1.4;
     }
   }
 

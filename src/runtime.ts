@@ -252,8 +252,9 @@ function tick(interpolate: boolean) {
   gore.update(STEP);
 }
 
+let drawDelay = 0;
 function render() {
-  stage.render();
+  stage.render(drawDelay);
 }
 const loop = new Loop(tick, poll, (start, steps, alpha) => {
   // CSS handles cards, fades and pause screens. Leave the last composited
@@ -261,6 +262,8 @@ const loop = new Loop(tick, poll, (start, steps, alpha) => {
   if (!needsDraw && mode !== 'active' && !(mode === 'menu' && steps > 0) && !monitor.enabled) return;
   if (run && mode === 'active' && !run.over && (steps || needsDraw)) hud.update(run);
   needsDraw = false;
+  // Sample the continuous shader fields at the same instant as the camera.
+  drawDelay = mode === 'active' ? (1 - alpha) * STEP : 0;
   if (mode === 'active' && alpha < 1) {
     motion.blend(alpha);
     try {

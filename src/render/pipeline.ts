@@ -47,6 +47,7 @@ class FxOverlayPass extends Pass {
   constructor(
     private sceneRef: THREE.Scene,
     private cameraRef: THREE.Camera,
+    private backdrop: THREE.IUniform<THREE.Texture | null>,
   ) {
     super();
     this.needsSwap = true;
@@ -80,6 +81,7 @@ class FxOverlayPass extends Pass {
     renderer.setRenderTarget(writeBuffer);
     this.copyQuad.render(renderer);
 
+    this.backdrop.value = readBuffer.texture;
     this.cameraRef.layers.set(FX_LAYER);
     renderer.render(this.sceneRef, this.cameraRef);
 
@@ -100,70 +102,29 @@ export class Pipeline {
   readonly gtao: GTAOPass;
   private composer: EffectComposer;
   private impact = { value: 0 };
-  private zones = Array.from({ length: 10 }, () => new THREE.Vector4());
-  private heatCount = { value: 0 };
-  private heatTime = { value: 0 };
-  private viewport = { value: new THREE.Vector2(1, 1) };
-  private heatSources: THREE.Vector3[] = [];
-  private position = new THREE.Vector3();
-
-  setHeat(sources: THREE.Vector3[]) {
-    this.heatSources = sources.slice(0, this.zones.length);
-  }
-
-  private projectHeat(camera: THREE.PerspectiveCamera, clock: number) {
-    this.heatTime.value = clock;
-    let used = 0;
-    for (const source of this.heatSources) {
-      const p = this.position.copy(source);
-      p.y += 1.36;
-      const scale = (1.47 * camera.projectionMatrix.elements[5]) / p.distanceTo(camera.position);
-      p.project(camera);
-      if (Math.abs(p.x) > 1 + scale || Math.abs(p.y) > 1 + scale || p.z > 1) continue;
-      this.zones[used++].set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5, (camera.aspect * 2.85) / scale, 1.71 / scale);
-    }
-    this.heatCount.value = used;
-  }
-
-  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+  constructor(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    backdrop: THREE.IUniform<THREE.Texture | null>,
+  ) {
     const { x: w, y: h } = renderer.getSize(new THREE.Vector2());
     const rt = new THREE.WebGLRenderTarget(w, h, { samples: 4, type: THREE.HalfFloatType });
     const composer = (this.composer = new EffectComposer(renderer, rt));
     composer.addPass(new RenderPass(scene, camera));
     this.gtao = new HalfResGTAOPass(scene, camera, w, h);
     composer.addPass(this.gtao);
-    composer.addPass(new FxOverlayPass(scene, camera));
+    composer.addPass(new FxOverlayPass(scene, camera, backdrop));
     composer.addPass(new HalfResBloomPass(new THREE.Vector2(w, h), 0.285, 0.49, 1.08));
     const film = new OutputPass();
-    Object.assign(film.material.uniforms, {
-      impact: this.impact,
-      heat: { value: this.zones },
-      hot: this.heatCount,
-      heatTime: this.heatTime,
-      resolution: this.viewport,
-    });
+    film.material.uniforms.impact = this.impact;
     film.material.fragmentShader = film.material.fragmentShader
-      .replace(
-        'uniform sampler2D tDiffuse;',
-        'uniform sampler2D tDiffuse; uniform float impact; uniform vec4 heat[10]; uniform int hot; uniform float heatTime; uniform vec2 resolution;',
-      )
+      .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse; uniform float impact;')
       .replace(
         '// tone mapping',
         `
         vec2 delta=vUv-.5;
         float radius=dot(delta,delta);
-        float convection=0.;
-        for(int i=0;i<10;++i){
-          if(i>=hot)break;
-          vec2 pos=(vUv-heat[i].xy)*heat[i].zw;
-          convection=max(convection,1.-dot(pos,pos));
-        }
-        if(convection>0.){
-          vec2 pixel=vUv*resolution;
-          float w=sin(pixel.y*.21-heatTime*8.+sin(pixel.x*.09+heatTime*2.));
-          float v=sin(pixel.y*.07+pixel.x*.17-heatTime*4.5);
-          gl_FragColor.rgb=texture2D(tDiffuse,vUv+vec2(w+v,v*.51)*convection*convection*1.72/resolution).rgb;
-        }
         if(impact>.05){
           vec2 offset=delta*radius*impact*.008;
           gl_FragColor.r=texture2D(tDiffuse,vUv+offset).r;
@@ -188,13 +149,10 @@ export class Pipeline {
   }
 
   resize(w: number, h: number) {
-    this.viewport.value.set(w, h);
     this.composer.setSize(w, h);
   }
 
-  render(impact: number, camera: THREE.PerspectiveCamera, clock: number) {
-    if (this.heatSources.length) camera.updateMatrixWorld();
-    this.projectHeat(camera, clock);
+  render(impact: number) {
     this.impact.value = impact;
     this.composer.render();
   }

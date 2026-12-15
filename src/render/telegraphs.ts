@@ -2,6 +2,7 @@ import * as T from 'three';
 import { getTexLib } from './textures';
 import type { Game } from '../game/game';
 import { sweep } from '../game/arena';
+import { buildMortarOrb } from './meshes';
 
 const plane = new T.PlaneGeometry(2, 2);
 const vertexShader = `
@@ -16,8 +17,18 @@ varying vec2 p,deck;
 uniform sampler2D grain;
 uniform float charge;
 uniform bool lane;
+uniform float trail;
 uniform vec3 ink;
 void main(){
+  if(trail>0.){
+    float u=.5-.5*p.y;
+    float d=abs(p.x);
+    float dash=smoothstep(.03,.24,sin((u*trail-charge*3.)*6.283));
+    float fade=smoothstep(0.,.09,u)*(1.-smoothstep(.88,1.,u));
+    float line=.23*exp(-d*3.)+dash*(1.-smoothstep(.05,.46,d));
+    gl_FragColor=vec4(ink*line,fade*.9);
+    return;
+  }
   float r=lane?max(abs(p.x),abs(p.y)):length(p);
   float aa=max(fwidth(r),.001);
   float rim=1.-smoothstep(.003,.009+aa,abs(r-.977));
@@ -37,10 +48,16 @@ void main(){
 // Feed the markers from the simulation's actual remaining timers. Upgrades
 // and pauses freeze every marker on the same tick as its attack.
 const free: T.Mesh<T.PlaneGeometry, T.ShaderMaterial>[] = [];
+const spores: T.Group[] = [];
 export class Telegraphs {
   private marks: T.Mesh<T.PlaneGeometry, T.ShaderMaterial>[] = [];
+  private spore = spores.pop() ?? buildMortarOrb();
+  private direction = new T.Vector3();
   private count = 0;
-  constructor(private g: Game) {}
+  constructor(private g: Game) {
+    this.spore.visible = false;
+    g.stage.scene.add(this.spore);
+  }
 
   private mark(pos: T.Vector3, r: number, progress: number, color: number, dir?: T.Vector3, length = 0) {
     let m = this.marks[this.count++];
@@ -55,6 +72,7 @@ export class Telegraphs {
               charge: { value: 0 },
               ink: { value: new T.Color() },
               lane: { value: false },
+              trail: { value: 0 },
             },
             vertexShader,
             fragmentShader,
@@ -73,6 +91,7 @@ export class Telegraphs {
     const u = m.material.uniforms;
     u.charge.value = progress;
     u.lane.value = !!dir;
+    u.trail.value = 0;
     u.ink.value.setHex(color).multiplyScalar(1.48);
     m.visible = true;
     m.position.copy(pos).setY(0.063);
@@ -82,6 +101,7 @@ export class Telegraphs {
       m.rotation.y = Math.atan2(-dir.x, -dir.z);
     }
     m.scale.set(r, dir ? length / 2 : r, 1);
+    return m;
   }
 
   warm() {
@@ -89,8 +109,23 @@ export class Telegraphs {
   }
   update() {
     this.count = 0;
-    for (const strike of this.g.hazards.strikes)
-      this.mark(strike.pos, this.g.rules.radius, 1 - strike.time / this.g.rules.warning, 0xff3518);
+    this.spore.visible = false;
+    for (const { source, pos, time, friendly } of this.g.hazards.strikes) {
+      const progress = 1 - time / this.g.rules.warning;
+      const ink = friendly ? 0x7becb2 : 0xff5418;
+      const length = this.direction.subVectors(pos, source.pos).length() - this.g.rules.radius;
+      this.mark(pos, this.g.rules.radius, progress, friendly ? ink : 0xff3518);
+      this.mark(source.pos, source.radius + 0.32, progress, ink);
+      if (length > 0.3) {
+        const trail = this.mark(source.pos, 0.12, progress, ink, this.direction.normalize(), length);
+        trail.material.uniforms.trail.value = length * 1.5;
+      }
+      const t = Math.max(0, (progress - 0.22) / 0.78);
+      this.spore.visible = true;
+      this.spore.position.lerpVectors(source.pos, pos, t);
+      this.spore.position.y = 1.81 * (1 - t) + t * 0.16 + 9.6 * t * (1 - t);
+      this.spore.scale.setScalar(0.35 + Math.min(1, progress * 4.5) * 0.67);
+    }
     for (const e of this.g.enemies) {
       const b = e.boss;
       if (e.state === 'spawn') this.mark(e.pos, e.radius + 0.24, 1 - e.stateT / 0.8, 0xff772e);
@@ -121,6 +156,8 @@ export class Telegraphs {
   }
 
   dispose() {
+    this.spore.removeFromParent();
+    spores.push(this.spore);
     for (const m of this.marks) {
       free.push(m);
       m.removeFromParent();

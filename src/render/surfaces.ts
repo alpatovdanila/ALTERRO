@@ -7,23 +7,19 @@ import { getTexLib } from './textures';
 // A single room-sized paint mask. Unlike a floating decal it receives
 // the floor's normal map, occlusion, lighting, shadows and weathering.
 export class Surfaces {
-  private canvas = document.createElement('canvas');
-  private paint = new T.CanvasTexture(this.canvas);
+  // One mask per prewarmed layout. Swapping the live sampler avoids repainting
+  // and uploading a full deck on a room transition or checkpoint retry.
+  private masks = new Map<number, T.CanvasTexture>();
+  private paint = { value: null as T.CanvasTexture | null };
   private tile = { value: 0 };
   private outside = { value: 0 };
-  constructor() {
-    this.canvas.width = 1152;
-    this.canvas.height = 1440;
-    this.paint.colorSpace = T.SRGBColorSpace;
-    this.paint.anisotropy = 4;
-  }
 
   bind(material: T.MeshStandardMaterial) {
     const lib = getTexLib();
     material.onBeforeCompile = (shader) => {
       projectSkylight(shader);
       Object.assign(shader.uniforms, {
-        paint: { value: this.paint },
+        paint: this.paint,
         grit: { value: lib.grit.map },
         gritNormal: { value: lib.grit.normalMap },
         gritFinish: { value: lib.grit.roughnessMap },
@@ -126,10 +122,18 @@ export class Surfaces {
           );
     };
   }
-  stamp(room: number, zone: ZoneDef, build: RoomBuild) {
+  stamp(room: number, zone: ZoneDef, build: RoomBuild, key: number) {
     this.outside.value = zone.outdoor ? 1 : 0;
     this.tile.value = zone.floorTex === 'tile' ? 1 : 0;
-    const c = this.canvas.getContext('2d')!;
+    const saved = this.masks.get(key);
+    if (saved) {
+      this.paint.value = saved;
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = 1152;
+    canvas.height = 1440;
+    const c = canvas.getContext('2d', { willReadFrequently: true })!;
     c.setTransform(48, 0, 0, 48, 576, 720);
     c.clearRect(-12, -15, 24, 30);
     const rng = new Rng(room * 8191);
@@ -240,6 +244,10 @@ export class Surfaces {
     for (const fire of build.vents) if (fire.kind === 'fire') stain(fire.pos.x, fire.pos.z, 1.87, 0.96);
     for (let i = 0; i < 38; i++)
       stain(rng.range(-12, 12), rng.range(-15, 15), rng.range(0.5, 2.65), rng.range(0.08, 0.36));
-    this.paint.needsUpdate = true;
+    const mask = new T.CanvasTexture(canvas);
+    mask.colorSpace = T.SRGBColorSpace;
+    mask.anisotropy = 4;
+    this.masks.set(key, mask);
+    this.paint.value = mask;
   }
 }

@@ -26,6 +26,18 @@ export interface BuiltMesh {
 const prototypes = new Map<string, T.Object3D>();
 const skin = weather(new T.MeshStandardMaterial({ vertexColors: true, metalness: 0.2, roughness: 0.54 }));
 const eye = new T.MeshBasicMaterial();
+const deadLens = new T.MeshBasicMaterial({ color: 0x30150e });
+
+// A severed joint no longer receives the actor's fading hit flash. Use the
+// shared vertex-painted skin until the rig resets.
+export function detachSkin(joint: T.Object3D) {
+  joint.traverse((part) => {
+    if (part instanceof T.Sprite) part.visible = false;
+    if (part instanceof T.Mesh)
+      part.material = part.material instanceof T.MeshBasicMaterial ? deadLens : skin;
+  });
+}
+
 const joints = new Set(['head', 'torso', 'legL', 'legR', 'legL2', 'legR2', 'armL', 'armR', 'extra']);
 
 export const graftedReady = new GLTFLoader()
@@ -66,7 +78,8 @@ function assembleEnemy(def: EnemyDef) {
       if (o.material === eye) o.material = lens;
     }
   });
-  if (rig.head) halo(rig.head, def.eyeColor, 0, 0.074, 0.34, 0.59, 0.31);
+  if (def.behavior === 'artillery') halo(rig.head!, def.eyeColor, 0, 0.69, 0, 1.46, 0.63);
+  else if (rig.head) halo(rig.head, def.eyeColor, 0, 0.074, 0.34, 0.59, 0.31);
   if (def.behavior === 'boss') {
     root.userData.stackL = new T.Vector3(-0.71, 3.06, -0.67);
     root.userData.stackR = new T.Vector3(0.71, 3.06, -0.67);
@@ -97,7 +110,13 @@ function assembleEnemy(def: EnemyDef) {
       paint.emissive.set(0);
       lens.color.setHex(def.eyeColor).multiplyScalar(1.95);
       for (const b of bind) {
-        if (b.o.parent !== b.parent) b.parent.add(b.o);
+        if (b.o.parent !== b.parent) {
+          b.parent.add(b.o);
+          b.o.traverse((part) => {
+            if (part instanceof T.Sprite) part.visible = true;
+            if (part instanceof T.Mesh) part.material = part.material === deadLens ? lens : paint;
+          });
+        }
         b.o.position.copy(b.position);
         b.o.quaternion.copy(b.quaternion);
         b.o.scale.copy(b.scale);

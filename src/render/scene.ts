@@ -1,5 +1,5 @@
 import { setAperture } from './skylight';
-import { assignPool, rigFor } from './lighting';
+import { assignPool, rigFor, supply } from './lighting';
 import { weatherParts } from './patina';
 import { instrumentClock } from './instruments';
 import { reservations } from './aftermath';
@@ -10,9 +10,10 @@ import { Hangar } from './hangar';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Pipeline, FX_LAYER } from './pipeline';
+import { deckMist } from './atmosphere';
 import { Effects } from './effects';
 export { FX_LAYER } from './pipeline';
-import { getTexLib, texturedStd, spriteTex, type TexSet } from './textures';
+import { getTexLib, texturedStd, type TexSet } from './textures';
 import { zoneForRoom, type FxReg, type ZoneVent, type RoomBuild } from './zones';
 import { plateGeo, spindleGeo, rockGeo, raceGeo } from './geocache';
 import { Rng } from '../core/rng';
@@ -77,6 +78,7 @@ export class Stage {
   private pipeline: Pipeline;
   private effects: Effects;
   private elapsed = 0;
+  private effectClock = { value: 0 };
   get gtao() {
     return this.pipeline.gtao;
   }
@@ -120,7 +122,8 @@ export class Stage {
   private sways: SwayEntry[] = [];
   private pistons: PistonEntry[] = [];
 
-  // cheap volumetrics: lit fog billboards drifting near the floor
+  private lampColor = new THREE.Color();
+  private mist = deckMist(this.effectClock);
   private fogMesh!: THREE.InstancedMesh;
   private fogData: { x: number; z: number; y: number; s: number; phase: number }[] = [];
   /** fog updates on alternate frames — the drift is too slow to notice */
@@ -135,7 +138,7 @@ export class Stage {
   private gateOpen = false;
   private doorY = 0;
   private layouts = new Map<number, ReturnType<Stage['cacheLayout']>>();
-  private cacheLayout(build: RoomBuild) {
+  private cacheLayout(build: RoomBuild, key: number) {
     const state = {
       roomGroup: this.roomGroup!,
       shellGroup: this.shellGroup!,
@@ -164,8 +167,7 @@ export class Stage {
       this.doorY = doorY;
       this.doorSlab.matrixAutoUpdate = true;
       this.setDoorOpen(false);
-      this.effects.ignite(this.vents);
-      this.pipeline.setHeat(this.vents.filter((v) => v.kind === 'fire').map((v) => v.pos));
+      this.effects.ignite(this.vents, key);
       return { ...build, colliders: build.colliders.slice() };
     };
   }
@@ -197,7 +199,7 @@ export class Stage {
   private baseAmbColor = new THREE.Color(0x3a3d46);
   private readonly AMB_BASE = 0.41;
   private keyStrength = 3.2;
-  private camBase = new THREE.Vector3(0, 15.18, 10.38);
+  private camBase = new THREE.Vector3(0, 15.18, 14.38);
   /** menu close-up: when set, the camera dollies in on the hero instead */
   readonly hangar = new Hangar();
   /** smoothed camera focus — follows the player down the long rooms */
@@ -226,7 +228,7 @@ export class Stage {
     this.scene = new THREE.Scene();
     this.scene.matrixAutoUpdate = false;
     this.scene.matrixWorldAutoUpdate = false;
-    this.effects = new Effects(this.scene);
+    this.effects = new Effects(this.scene, this.effectClock);
     this.scene.background = new THREE.Color(0x08080a);
     this.scene.fog = new THREE.FogExp2(0x0a0908, 0.011);
 
@@ -294,7 +296,7 @@ export class Stage {
     this.buildArena();
     this.initFog();
 
-    this.pipeline = new Pipeline(this.renderer, this.scene, this.camera);
+    this.pipeline = new Pipeline(this.renderer, this.scene, this.camera, this.effects.backdrop);
     this.tagLightsForFx();
 
     window.addEventListener('resize', () => {
@@ -848,6 +850,9 @@ export class Stage {
     this.floorMat.needsUpdate = true;
     this.zoneFloorTint = this.floorMat.color.getHex();
 
+    this.lampColor.setHex(zone.lamp);
+    this.mist.uniforms.thickness.value = [3, 8, 10, 11, 12].includes(opts.room) ? 1.14 : 0.62;
+    this.mist.uniforms.tint.value.setHex(zone.outdoor ? 0x888077 : opts.room === 8 ? 0x67877b : 0x657584);
     this.seedFog(rng, zone.fogSheets ?? (zone.floorTex === 'ground' ? 1.5 : 1));
 
     const wset = this.wallSets[zone.wallTex];
@@ -878,7 +883,7 @@ export class Stage {
     const cached = this.layouts.get(key);
     if (cached) {
       const build = cached();
-      this.surface.stamp(opts.room, zone, build);
+      this.surface.stamp(opts.room, zone, build, key);
       return build;
     }
     this.roomGroup = new THREE.Group();
@@ -905,7 +910,7 @@ export class Stage {
     };
     const build = zone.decorate(this.roomGroup, rng, fx);
     this.details = detailRoom(this.roomGroup, zone, opts.room, build);
-    this.surface.stamp(opts.room, zone, build);
+    this.surface.stamp(opts.room, zone, build, key);
 
     // elite rooms get a hunting strobe regardless of zone
     if (opts.elite) {
@@ -917,7 +922,7 @@ export class Stage {
 
     build.reservations = reservations(this.roomGroup);
     this.freezeStaticMatrices();
-    const restore = this.cacheLayout(build);
+    const restore = this.cacheLayout(build, key);
     this.layouts.set(key, restore);
     return restore();
   }
@@ -944,36 +949,18 @@ export class Stage {
     for (const p of this.pistons) p.o.matrixAutoUpdate = true;
   }
 
-  /**
-   * ground-hugging fog billboards on a lit material — point lights push glow
-   * into the haze, which is as volumetric as we need to feel volumetric.
-   */
   private initFog() {
-    // the pack's smoke sprite, linearly upscaled — soft organic haze sheet
-    const mat = new THREE.MeshLambertMaterial({
-      map: spriteTex('big_smoke_7'),
-      transparent: true,
-      opacity: 0.2, // more presence — safe now that AO can't touch the sheets
-      depthWrite: false,
-      color: 0xaab0bc,
-      fog: false,
-      // ADDITIVE: haze can only brighten — it glows where light hits it and
-      // vanishes in darkness. A normal-blended lit quad renders darker than
-      // the lit floor behind it, which was the "dark smudge" artifact.
-      blending: THREE.AdditiveBlending,
-    });
-    // 22 sheets, not 36 — the fog layer was the single worst overdraw source
-    this.fogMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, 22);
+    this.fogMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), this.mist, 22);
     this.fogMesh.layers.set(FX_LAYER);
     this.fogMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.fogMesh.frustumCulled = false;
-    this.fogMesh.renderOrder = 5;
+    this.fogMesh.renderOrder = 1;
     this.scene.add(this.fogMesh);
   }
 
   private seedFog(rng: Rng, density: number) {
     this.fogData = [];
-    this.fogMesh.count = 22;
+    this.fogFrame = 1;
     const n = Math.min(22, Math.round(16 * density));
     for (let i = 0; i < n; i++) {
       this.fogData.push({
@@ -984,11 +971,7 @@ export class Stage {
         phase: rng.range(0, Math.PI * 2),
       });
     }
-    // park the unused instance slots below the floor ONCE — the per-frame loop
-    // no longer touches them
-    fogM.compose(fogPos.set(0, -10, 0), fogQ.identity(), fogScl.set(0, 0, 0));
-    for (let i = n; i < this.fogMesh.count; i++) this.fogMesh.setMatrixAt(i, fogM);
-    this.fogMesh.instanceMatrix.needsUpdate = true;
+    this.fogMesh.count = n;
   }
 
   setDoorOpen(open: boolean) {
@@ -1068,6 +1051,9 @@ export class Stage {
 
   private static skirtGeo = floorGrid(72, 84);
 
+  burn(zones: Parameters<Effects['burn']>[0]) {
+    this.effects.burn(zones);
+  }
   zap(...args: Parameters<Effects['arc']>) {
     this.effects.arc(...args);
   }
@@ -1099,9 +1085,19 @@ export class Stage {
     for (const l of this.lightPool) {
       if (l.userData.life > 0 && (l.userData.life -= dt) <= 0) this.releaseLight(l);
     }
+    // The damaged work lights dim independently. Each fixture and its pool fade
+    // together, keeping the rest of the room steady during a power dip.
     for (const c of this.cornerLights) {
-      const flick = Math.sin(now * 13 + c.phase) * Math.sin(now * 7.3 + c.phase * 2);
-      c.light.intensity = c.base * (0.8 + 0.2 * flick) * (Math.random() > 0.995 ? 0.25 : 1);
+      const power = supply(now, c.phase + this.rig.room);
+      c.light.intensity = c.base * power;
+      c.lamp.color.copy(this.lampColor).multiplyScalar(power);
+    }
+    for (let i = 0; i < this.parked.length; i++) {
+      const light = this.parked[i];
+      if (light.visible && light.userData.watts) {
+        const feed = supply(now, this.rig.room * 1.4 + i * 2.8);
+        light.intensity = light.userData.watts * (0.25 + 0.75 * feed);
+      }
     }
     // zone set dressing: blinking indicators, pulsing lights, machinery motion
     for (const b of this.blinks) {
@@ -1132,7 +1128,7 @@ export class Stage {
 
     // ground mist: horizontal sheets drifting just above the floor. The drift
     // is a slow sin — recompute every OTHER frame (imperceptible) and only the
-    // ACTIVE slots; inactive slots are parked once by seedFog, not per frame.
+    // active slots.
     this.fogFrame ^= 1;
     if (this.fogData.length > 0 && this.fogFrame === 0) {
       for (let i = 0; i < this.fogData.length; i++) {
@@ -1172,25 +1168,22 @@ export class Stage {
       return;
     }
 
-    // camera follows the player down the long rooms, clamped so we never look
-    // past the walls — the far half stays unseen until you walk toward it.
-    // Shake is LINEAR in trauma (the old quadratic curve swallowed the small
-    // shot/kill rumbles entirely) and decays fast so it reads as impact.
+    // Follow the player's feet, keeping the same viewing angle and field of view.
+    // Ease off horizontally only near the hull, where there is no more deck.
     this.trauma = Math.max(0, this.trauma - dt * 2.6);
     const sh = this.trauma * 0.55;
-    // horizontal: the camera tracks the player CLOSELY (0.55) so they stay near
-    // centre and can read both flanks of the room without walking to an edge.
-    const camX = playerX * THREE.MathUtils.clamp(1.2 - this.camera.aspect * 0.48, 0.55, 1);
-    // vertical: the view is biased NORTH of the player so the crusader sits in
-    // the bottom third of the screen — you see where you're going.
-    const AHEAD = 4;
-    const focusTarget = THREE.MathUtils.clamp(playerZ - AHEAD, -ARENA_D / 2 + 3.5, ARENA_D / 2 - 5);
-    this.camFocusZ += (focusTarget - this.camFocusZ) * Math.min(1, dt * 4.5);
+    const edge = playerX / (ARENA_W / 2);
+    const width = THREE.MathUtils.clamp((this.camera.aspect - 0.6) * 0.19, 0, 0.32);
+    const camX = playerX * (0.985 - width * edge * edge);
+    const target = this.focusFor(playerZ);
+    // Keep sudden reversals and fast movement inside the same short leash.
+    this.camFocusZ =
+      target + THREE.MathUtils.clamp((this.camFocusZ - target) * Math.exp(-dt * 13), -0.65, 0.65);
     this.camLift += (this.camLiftTarget - this.camLift) * Math.min(1, dt * 3);
     this.camera.position.set(
       this.camBase.x + camX + (Math.random() - 0.5) * sh * 1.0,
       this.camBase.y + this.camLift + (Math.random() - 0.5) * sh * 0.8,
-      this.camBase.z + this.camFocusZ + AHEAD + (Math.random() - 0.5) * sh * 0.6,
+      this.camBase.z + this.camFocusZ + (Math.random() - 0.5) * sh * 0.6,
     );
     this.camera.lookAt(tmpV.set(camX, 0, this.camFocusZ));
   }
@@ -1199,7 +1192,6 @@ export class Stage {
   clearRoom() {
     this.details = undefined;
     this.gateOpen = false;
-    this.pipeline.setHeat([]);
     this.resetEffects();
     this.fogMesh.count = 0;
     setAperture(0);
@@ -1237,16 +1229,19 @@ export class Stage {
     };
   }
 
-  /** snap the follow camera to the player (room transitions) */
-  snapCamera(playerZ: number) {
-    // match update()'s north-biased focus so room entry frames correctly
-    this.camFocusZ = THREE.MathUtils.clamp(playerZ - 4, -ARENA_D / 2 + 3.5, ARENA_D / 2 - 5);
+  private focusFor(z: number) {
+    return THREE.MathUtils.clamp(z - 1.55, -ARENA_D / 2 + 2.6, ARENA_D / 2 - 4.3);
   }
 
-  render() {
+  snapCamera(playerZ: number) {
+    this.camFocusZ = this.focusFor(playerZ);
+  }
+
+  render(delay = 0) {
+    this.effectClock.value = this.elapsed - delay;
     this.matchLights();
     this.scene.updateMatrixWorld();
     this.key.shadow.needsUpdate = !this.hangar.root.parent;
-    this.pipeline.render(this.trauma, this.camera, this.elapsed);
+    this.pipeline.render(this.trauma);
   }
 }

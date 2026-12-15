@@ -267,6 +267,42 @@ def polyp():
     pipe(eye,(0,-.421,.214),(0,-.466,.232),.131,.108,n=24)
     joint(stalk,'head',(0,0,.612))
 
+def bombardier():
+    # A rooted colony with a luminous brood sac and an asymmetric crown of
+    # recurved ribs. Its silhouette stays distinct from a forward-facing polyp.
+    root=node('bombardier')
+    for i in range(9):
+        a=tau*i/9
+        x,y=cos(a),sin(a)
+        t=.82+.17*cos(a*3)
+        sinew(hide,[(0,0,.38),(.31*x,.31*y,.34),(.56*x-.09*y,.56*y+.09*x,.137),
+              (t*x,t*y,.064),((t+.1)*x+.12*y,(t+.1)*y-.12*x,.014)],
+              [.147,.19,.114,.063,.003],9,.19)
+        crest(olive,(x*.359,y*.359,.278),.132,.18,.198)
+        tooth((.49*x,.49*y,.225),(.62*x,.62*y,.28),(.72*x,.72*y,.46),.065)
+    joint(root,'body')
+    for i in range(5):
+        crest(rind if i%2 else blood,(0,0,i*.104),.39-i*.026,.37-i*.021,.18)
+    stalk=joint(root,'extra',(0,0,.33))
+    for i in range(7):
+        a=tau*i/7+.22
+        x,y=cos(a),sin(a)
+        h=.58+.24*y+.117*cos(a*3)
+        b=(.57*x,.57*y,h)
+        sinew(amber if i%2 else bark,[(.19*x,.19*y,-.115),(.432*x,.432*y,.02),
+              (.54*x,.54*y,h*.51),b, (.69*x+.11*y,.69*y-.11*x,h+.283)],
+              [.096,.177,.129,.072,.002],9,.19,.79)
+        sinew(bone,[(.523*x,.523*y,.106),(.644*x,.644*y,h*.54),b],[.038,.052,.007])
+        tooth((.45*x,.45*y,.04),(.639*x,.639*y,.14),(.825*x,.825*y,.34),.097,chitin)
+    crest(blood,(0,0,.156),.476,.44,.431)
+    for i in range(9):
+        a=tau*i/9
+        x,y=cos(a),sin(a)
+        muscle(eye,(.376*x,.376*y,.135),(.223*x,.223*y,.536),.061)
+        tooth((.337*x,.337*y,.316),(.37*x,.37*y,.56),(.24*x,.24*y,.795+.115*x),.102)
+    crest(eye,(0,0,.523),.268,.252,.151)
+    joint(stalk,'head',(0,0,.456))
+
 def foreman():
     root=node('foreman')
     panel(ink,(0,0,.549),(2.17,2.38,.68),cut=.48)
@@ -396,6 +432,7 @@ for archetype in ['husk','bulwark','wretch','spitter']:
 quadruped(False)
 quadruped(True)
 polyp()
+bombardier()
 foreman()
 crew()
 save('grafted',True)

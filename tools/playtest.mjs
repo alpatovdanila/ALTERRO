@@ -142,7 +142,116 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
       require(Math.abs(heading()) < 0.001, 'Marine did not settle facing forward');
     }
     key('KeyW', false);
-    for (const [mode, amount] of [['normal', 15], ['hard', 10], ['nightmare', 6]]) {
+    const { stage } = a;
+    // The heat field, vapor and fire must share a clock with the interpolated
+    // camera. Panning or rendering another fraction of a tick cannot resimulate them.
+    const sources = stage.scene.children.filter((o) => o.material?.uniforms?.seconds);
+    require(sources.length >= 3 &&
+      sources.every(
+        (o) => o.material.uniforms.seconds === stage.effectClock,
+      ), 'Flame, heat and vapor have different time sources');
+    for (const moving of [false, true]) {
+      key('KeyW', moving);
+      a.step(1, 0.25);
+      const time = stage.effectClock.value;
+      a.step(0, 0.75);
+      require(Math.abs(stage.effectClock.value - time - 0.5 / 60) <
+        1e-8, 'Field clock missed a fractional frame');
+      a.step(12, 0.25);
+      require(Math.abs(stage.effectClock.value - time - 0.2) < 1e-8, 'Movement changed the field clock');
+    }
+    key('KeyW', false);
+    // Sweep diagonally in both directions. Check the marine's chest on screen,
+    // including the independent hull limits, at narrow and wide aspect ratios.
+    const originalAspect = stage.camera.aspect;
+    for (const aspect of [9 / 16, 4 / 3, 16 / 9, 21 / 9]) {
+      stage.camera.aspect = aspect;
+      stage.camera.updateProjectionMatrix();
+      stage.snapCamera(-14.4);
+      for (let i = 0; i <= 640; i++) {
+        const path = 1 - Math.abs(i - 320) / 160;
+        const x = 11.4 * path,
+          z = 14.4 * path;
+        stage.update(1 / 60, x, z);
+        stage.camera.updateMatrixWorld();
+        const point = stage.toScreen(x, 0.9, z);
+        require(Math.abs(point.x / innerWidth - 0.5) < 0.16 &&
+          Math.abs(point.y / innerHeight - 0.5) < 0.19, 'Camera lost the marine at ' + aspect);
+      }
+    }
+    stage.camera.aspect = originalAspect;
+    stage.camera.updateProjectionMatrix();
+
+    a.beginRun('overload', 'twinbarrel', 362, 'hard');
+    const siege = a.game;
+    siege.loadRoom(4);
+    const floor = stage.surface.paint.value;
+    const getMark = () => {
+      siege.invulnT = 90;
+      siege.fireCd = 100;
+      a.step(196);
+      const mark = siege.hazards.strikes[0];
+      require(mark?.source.def.behavior === 'artillery', 'Missing bombardier');
+      return mark;
+    };
+    const mark = getMark(),
+      locked = mark.pos.clone();
+    siege.playerPos.x -= 1;
+    a.step(1);
+    require(mark.pos.equals(locked), 'Artillery tracks after lock');
+    const caster = mark.source;
+    const head = caster.mesh.rig.head;
+    caster.hitFlashT = 0.089;
+    siege.actors.update(0);
+    siege.damageEnemy(caster, caster.hp * 3, 'player', { execute: true });
+    require(!siege.hazards.strikes.length, 'Orphaned strike');
+    require(head && !caster.mesh.rig.head, 'Missing dismemberment');
+    head.traverse((part) => {
+      if (part.isSprite) require(!part.visible, 'Halo left on remains');
+      if (part.isMesh) require(!part.material.emissive?.r, 'Hit tint left on remains');
+    });
+    a.step(450);
+    require(!siege.hazards.strikes.length &&
+      !siege.enemies.some(
+        (e) => e.def.behavior === 'artillery',
+      ), 'Bombardier came back during the same encounter');
+    siege.restartRoom();
+    require(stage.surface.paint.value === floor, 'Deck repainted on retry');
+    require(caster.mesh.rig.head === head, 'Pooled joint was lost');
+    head.traverse((part) => {
+      if (part.isSprite) require(part.visible, 'Missing halo on restored rig');
+      if (part.isMesh)
+        require([...caster.mesh.flashMats, ...caster.mesh.eyeMats].includes(
+          part.material,
+        ), 'Detached material on restored rig');
+    });
+    const retry = getMark();
+    siege.damageEnemy(retry.source, retry.source.maxHp * 0.3, 'player');
+    a.step(1);
+    require(!siege.hazards.strikes.length, 'Stagger failed to stop strike');
+    siege.restartRoom();
+    getMark();
+    a.step(90);
+    require(!siege.hazards.strikes.length, 'Artillery never resolved');
+
+    // Damage already in flight must not produce a live marine at the death
+    // screen or steal the last boss kill from a resurrection attempt.
+    siege.loadRoom(15, false);
+    siege.invulnT = 90;
+    a.step(60);
+    siege.invulnT = siege.hurtCdT = 0;
+    siege.stats.lifesteal = 0.2;
+    siege.damagePlayer(999);
+    const beforeHit = siege.boss.hp;
+    siege.damageEnemy(siege.boss, beforeHit, 'player');
+    require(siege.playerHp === 0 &&
+      siege.boss?.hp === beforeHit &&
+      siege.ending?.result === 'death', 'Damage resolved after player death');
+    for (const [mode, amount] of [
+      ['normal', 15],
+      ['hard', 10],
+      ['nightmare', 6],
+    ]) {
       a.beginRun('overload', 'runandgun', 617, mode);
       const test = a.game;
       test.playerHp = 40;
@@ -196,8 +305,8 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
           const looseLeaves = current.stage.roomGroup.children.filter((o) => o.name === 'Orchid');
           require(looseLeaves.length > 1, 'Missing the spill around the ruptured vat');
           for (const { position: p } of looseLeaves) {
-            require(current.reservations.some((o) =>
-              Math.hypot(o.x - p.x, o.z - p.z) < 0.001 && o.r >= 0.3,
+            require(current.reservations.some(
+              (o) => Math.hypot(o.x - p.x, o.z - p.z) < 0.001 && o.r >= 0.3,
             ), 'Loose plant footprint unprotected in hydroponics');
           }
         }
@@ -301,7 +410,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     };
   });
   console.log(
-    'Loadout, pause, controls, resurrection, retries, relics, cover, 70 path checks, waves and victory passed',
+    'Loadout, pause, controls, camera, artillery, debris, resurrection, retries, relics, cover, 70 path checks, waves and victory passed',
     result,
   );
 });

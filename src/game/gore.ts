@@ -425,11 +425,11 @@ export class Gore {
       g.life = g.maxLife;
       g.meat = kind === 'meat';
       g.bounced = false;
-      if (kind === 'meat') tmpColor.setHSL(0.99, 0.85, 0.16 + rand() * 0.1);
+      if (kind === 'meat') tmpColor.setHSL(0.008, 0.88, 0.19 + rand() * 0.12, THREE.SRGBColorSpace);
       else if (kind === 'ash') tmpColor.setHSL(0.08, 0.05, 0.06 + rand() * 0.05);
       else if (kind === 'brass') tmpColor.setHSL(0.11, 0.65, 0.42 + rand() * 0.12);
       else if (kind === 'metal') tmpColor.setHSL(0.58, 0.06, 0.22 + rand() * 0.18);
-      else tmpColor.setHSL(0.1, 0.15, 0.65 + rand() * 0.15);
+      else tmpColor.setHSL(0.082, 0.23, 0.37 + rand() * 0.24, THREE.SRGBColorSpace);
       this.gibMesh.setColorAt(i, tmpColor);
     }
     if (this.gibMesh.instanceColor) this.gibMesh.instanceColor.needsUpdate = true;

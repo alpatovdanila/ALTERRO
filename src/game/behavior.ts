@@ -47,7 +47,7 @@ export class Behavior {
           e.fireLight.intensity =
             8 + Math.sin(this.g.stats2.timeSec * 21 + e.walkPhase) * 3 + this.g.rng.next() * 2;
         }
-        if (this.g.rng.chance(dt * 30)) {
+        if (this.g.rng.chance(dt * 10)) {
           this.g.particles.fire(e.pos.clone().setY(0.45 * e.def.scale), 1, e.def.scale);
         }
         if (this.g.rng.chance(dt * 8)) this.g.particles.ember(e.pos.clone().setY(0.8 * e.def.scale), 1);
@@ -115,6 +115,8 @@ export class Behavior {
           this.enemyChase(e, dt);
           break;
         case 'windup':
+          // Resolve the spore after this tick's impacts so the last shot can stop it.
+          if (e.def.behavior === 'artillery') break;
           e.stateT -= dt;
           // shocker channels crackle while building
           if (e.def.behavior === 'shocker' && this.g.rng.chance(dt * 22)) {
@@ -245,6 +247,12 @@ export class Behavior {
     const speedMult = e.frenzied ? 1.5 : this.g.rules.speed;
 
     // (no aggro leash — the whole room hunts you from the moment you enter)
+
+    if (e.def.behavior === 'artillery') {
+      if (dist <= e.def.range! && e.attackCd <= 0 && !this.g.ultRunner.lockPlayer)
+        this.g.hazards.arm(e, targetPos);
+      return;
+    }
 
     // rooted mortar: aim, wait, lob — the whole room is in range
     if (e.def.behavior === 'turret') {

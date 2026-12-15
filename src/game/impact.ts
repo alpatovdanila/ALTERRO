@@ -1,3 +1,4 @@
+import { detachSkin } from '../render/grafted';
 import * as THREE from 'three';
 import type { Game, Enemy } from './game';
 import { HALF_D, HALF_W } from './arena';
@@ -22,7 +23,9 @@ export class Impact {
       silent?: boolean;
     } = {},
   ) {
-    if (e.hp <= 0 || e.state === 'spawn') return;
+    // A projectile can resolve later in the same tick as a lethal hit.
+    // Once the result is locked it cannot heal the marine or kill the boss.
+    if (this.g.over || e.hp <= 0 || e.state === 'spawn') return;
     const before = e.hp;
     e.hp -= amount;
     if (!opts.silent) e.hitFlashT = 0.09;
@@ -32,7 +35,7 @@ export class Impact {
       if (this.g.rng.chance(0.3)) this.g.particles.electric(e.pos.clone().setY(0.7 * e.def.scale), 2);
     }
     e.aggroed = true; // pain wakes the distant ones
-    if (opts.dir && e.def.behavior !== 'boss') {
+    if (opts.dir && e.def.behavior !== 'boss' && e.def.behavior !== 'artillery') {
       const force = (opts.kbForce ?? 3.2) / Math.max(0.5, e.def.scale);
       e.kb.addScaledVector(opts.dir, force);
       if (e.kb.length() > 10) e.kb.setLength(10);
@@ -40,6 +43,7 @@ export class Impact {
     // heavy hits on the living: flinch, and sometimes something comes off
     if (e.hp > 0 && amount > e.maxHp * 0.25 && e.def.behavior !== 'boss') {
       if (e.state === 'windup') {
+        if (e.def.behavior === 'artillery') this.g.hazards.cancel(e);
         e.state = 'recover';
         e.stateT = 0.3; // staggered out of the attack
       }
@@ -93,6 +97,7 @@ export class Impact {
 
     part.getWorldPosition(wp);
 
+    detachSkin(part);
     this.g.stage.scene.attach(part);
     const rand = () => this.g.rng.next();
     const vel = new THREE.Vector3((rand() - 0.5) * 3, 3.5 + rand() * 3.5, (rand() - 0.5) * 3);
@@ -140,6 +145,7 @@ export class Impact {
     const idx = this.g.enemies.indexOf(e);
     if (idx === -1) return;
     this.g.enemies.splice(idx, 1);
+    if (e.def.behavior === 'artillery') this.g.hazards.cancel(e);
 
     if (e.fireLight) {
       this.g.stage.releaseLight(e.fireLight);

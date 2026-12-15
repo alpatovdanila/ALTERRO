@@ -215,8 +215,8 @@ export class UltimateRunner {
         break;
       }
       case 'deadhand': {
-        // uplink: a targeting frame sweeps out from the center of the SCREEN,
-        // stamps a bracket on every hostile, then one missile answers each
+        // The circular scan expands from the marine. Corner brackets light up
+        // while it acquires targets, then each mark receives one strike.
         sfx.klaxon();
         g.stage.ring(g.playerPos, 26, 0xff3020, 1.5);
         g.stage.setMood(0x38100a, 0.6, 1.2);
@@ -432,7 +432,7 @@ export class UltimateRunner {
         }
 
         if (a.phase === 'frame') {
-          // ---- the targeting frame sweeps out from the screen center ----
+          // Acquire targets during the expanding scan.
           a.t -= dt;
           g.stage.addShake(dt * 0.5);
           if (a.t <= 0) {
