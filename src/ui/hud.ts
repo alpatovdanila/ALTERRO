@@ -1,3 +1,5 @@
+import { difficulties } from '../data/difficulty';
+import { sign } from './insignia';
 import type { Game } from '../game/game';
 import { FINAL_ROOM } from '../game/game';
 import { zoneForRoom } from '../render/zones';
@@ -47,7 +49,18 @@ export class Hud {
   private lastDash = -1;
   private lastLow = false;
 
+  private hpNum = document.getElementById('hp-num')!;
+  private xpNum = document.getElementById('xp-num')!;
+  private chargeNum = document.getElementById('charge-num')!;
+  private exit = document.createElement('div');
+
   constructor() {
+    this.exit.id = 'exit';
+    this.exit.className = 'hidden';
+    this.exit.innerHTML = sign('down') + 'Выход';
+    this.root.appendChild(this.exit);
+    document.getElementById('hp-label')!.insertAdjacentHTML('afterbegin', sign('vitality'));
+    document.getElementById('xp-label')!.insertAdjacentHTML('afterbegin', sign('rank'));
     // the ring hint reads ПРОБЕЛ on keyboard, (A) on a pad — CSS picks which
     this.dreadHint.innerHTML = RING_HINT;
   }
@@ -69,28 +82,51 @@ export class Hud {
     this.announce(n === FINAL_ROOM ? 'ЛИТЕЙНЫЙ ДОК' : zoneForRoom(n).name.toUpperCase());
   }
 
+  warmCharge() {
+    this.dreadWrap.classList.add('charged');
+    this.dreadHint.classList.remove('hidden');
+    this.dreadFill.style.strokeDashoffset = '0';
+    this.lastDash = -1;
+    this.edgeUlt.classList.add('on');
+    this.announce('УЛЬТА ГОТОВА', ULT_HINT);
+  }
+
   show(visible: boolean) {
     this.root.classList.toggle('hidden', !visible);
     if (!visible) {
       sfx.setDrone(false);
       this.wasCharged = false;
+      this.dreadWrap.classList.remove('charged');
+      this.dreadHint.classList.add('hidden');
+      this.announceEl.classList.remove('show');
+      this.edgeLow.classList.remove('on');
+      this.edgeUlt.classList.remove('on');
+      this.lastLow = false;
+      this.ultTimer.classList.add('hidden');
     }
   }
 
-  setRingColor(css: string) {
+  setRingColor(css: string, id: string) {
+    this.lastRoom = -1;
+    document.getElementById('dread-icon')!.innerHTML = sign(id);
+    document.documentElement.style.setProperty('--relic', css);
     (this.dreadFill.style as CSSStyleDeclaration).stroke = css;
-    (this.dreadFill.style as CSSStyleDeclaration).filter = `drop-shadow(0 0 3px ${css})`;
   }
 
   update(g: Game) {
+    this.exit.classList.toggle('hidden', !g.roomCleared || g.over || g.paused);
+    const hpText = Math.ceil(g.playerHp) + ' / ' + g.stats.maxHp;
+    const xpText = g.xp + ' / ' + g.xpNext;
+    if (this.hpNum.textContent !== hpText) this.hpNum.textContent = hpText;
+    if (this.xpNum.textContent !== xpText) this.xpNum.textContent = xpText;
     const hp = Math.max(0, Math.round((g.playerHp / g.stats.maxHp) * 100));
     if (hp !== this.lastHp) {
-      this.hpFill.style.width = `${hp}%`;
+      this.hpFill.style.transform = 'scaleX(' + hp / 100 + ')';
       this.lastHp = hp;
     }
     const xp = Math.min(100, Math.round((g.xp / g.xpNext) * 100));
     if (xp !== this.lastXp) {
-      this.xpFill.style.width = `${xp}%`;
+      this.xpFill.style.transform = 'scaleX(' + xp / 100 + ')';
       this.lastXp = xp;
     }
     if (g.level !== this.lastLevel) {
@@ -98,6 +134,12 @@ export class Hud {
       this.lastLevel = g.level;
     }
     if (g.room !== this.lastRoom) {
+      document.getElementById('room-count')!.textContent =
+        (g.difficulty === 'normal' ? '' : difficulties[g.difficulty].label + ' · ') +
+        'Зал ' +
+        String(g.room).padStart(2, '0') +
+        ' / ' +
+        FINAL_ROOM;
       this.roomLabel.textContent =
         g.room === FINAL_ROOM ? 'ЛИТЕЙНЫЙ ДОК' : zoneForRoom(g.room).name.toUpperCase();
       this.lastRoom = g.room;
@@ -109,7 +151,7 @@ export class Hud {
       const bhp = Math.max(0, Math.round((boss.hp / boss.maxHp) * 100));
       if (bhp !== this.lastBossHp) {
         this.bossName.textContent = boss.def.name;
-        this.bossFill.style.width = `${bhp}%`;
+        this.bossFill.style.transform = 'scaleX(' + bhp / 100 + ')';
         this.lastBossHp = bhp;
       }
     } else {
@@ -119,10 +161,11 @@ export class Hud {
     const frac = Math.min(1, g.ultCharge / g.ultChargeNeed);
     const dash = Math.round(RING_CIRC * (1 - frac));
     if (dash !== this.lastDash) {
+      this.chargeNum.textContent = Math.floor(frac * 100) + '%';
       this.dreadFill.style.strokeDashoffset = String(dash);
       this.lastDash = dash;
     }
-    const charged = frac >= 1;
+    const charged = g.ultReady;
     this.dreadWrap.classList.toggle('charged', charged);
     this.dreadHint.classList.toggle('hidden', !charged);
     if (charged && !this.wasCharged) {

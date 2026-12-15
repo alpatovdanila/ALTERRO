@@ -7,6 +7,13 @@ export class Rng {
     this.s = seed >>> 0;
   }
 
+  snapshot() {
+    return this.s;
+  }
+  restore(state: number) {
+    this.s = state >>> 0;
+  }
+
   next(): number {
     this.s = (this.s + 0x6d2b79f5) >>> 0;
     let t = this.s;

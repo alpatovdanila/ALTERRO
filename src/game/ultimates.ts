@@ -4,9 +4,43 @@ import type { UltimateId } from '../data/ultimates';
 import { buildGravelightOrb, buildCasket, buildSingularity, type BuiltMesh } from '../render/meshes';
 import { sfx } from '../core/sfx';
 import { ARENA_W, ARENA_D } from '../render/scene';
-import { cylGeo } from '../render/geocache';
+import { spindleGeo } from '../render/geocache';
 
-// Runtime for the 8 launch ultimates (DESIGN.md §5.5).
+// Orbital pulses overlap for 40 ms. Share the geometry and material and
+// reuse each visual as soon as the previous pulse leaves the scene.
+const orbitalGlow = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
+const pulse = () => new THREE.Mesh(spindleGeo(0.06, 0.13, 1.3), orbitalGlow);
+const tracers = [pulse(), pulse()];
+export function orbitalTrace() {
+  const free = tracers.find(mesh => !mesh.parent);
+  if (free) return free;
+  const mesh = pulse();
+  tracers.push(mesh);
+  return mesh;
+}
+
+const scan = document.createElement('div');
+const brackets: HTMLDivElement[] = [];
+
+function acquireBracket(i: number) {
+  const el = brackets[i] ??= document.createElement('div');
+  el.className = 'strike-mark';
+  return el;
+}
+
+export function warmScan() {
+  const app = document.getElementById('app')!;
+  scan.className = 'strike-frame';
+  const mark = acquireBracket(0);
+  mark.style.translate = '50vw 50vh';
+  app.append(scan, mark);
+  for (let i = 1; i < 16; i++) acquireBracket(i);
+  return () => {
+    scan.remove();
+    mark.remove();
+  };
+}
+
 // Every ultimate is a set piece: it owns the screen while it runs.
 
 const HALF_W = ARENA_W / 2;
@@ -71,6 +105,7 @@ export class UltimateRunner {
     const p = mark.pos.clone().setY(0.3);
     sfx.explosion();
     g.stage.addShake(0.45);
+    g.gore.physics.blast(mark.pos, 5, 10);
     g.stage.ring(mark.pos, 3.2, 0xff8a3a, 0.35);
     g.particles.explosion(p, 1.7);
     g.particles.fire(p, 8, 1.8);
@@ -81,7 +116,7 @@ export class UltimateRunner {
     const l = g.stage.lendLight(0xffa050, 90, 14);
     if (l) {
       l.position.set(mark.pos.x, 1.6, mark.pos.z);
-      setTimeout(() => g.stage.releaseLight(l), 280);
+      l.userData.life = 0.28;
     }
     if (this.rand() < 0.5) {
       g.stage.vents.push({ pos: p.clone().setY(0.25), kind: 'smoke', rate: 3.5, ttl: 5 });
@@ -185,10 +220,9 @@ export class UltimateRunner {
         sfx.klaxon();
         g.stage.ring(g.playerPos, 26, 0xff3020, 1.5);
         g.stage.setMood(0x38100a, 0.6, 1.2);
-        const frameEl = document.createElement('div');
+        const frameEl = scan;
         frameEl.className = 'strike-frame';
         document.getElementById('app')!.appendChild(frameEl);
-        setTimeout(() => frameEl.classList.add('expanded'), 30);
         this.a = { kind: 'deadhand', phase: 'frame', t: 0.7, marks: [], fired: 0, missiles: [], frameEl };
         break;
       }
@@ -391,10 +425,10 @@ export class UltimateRunner {
       case 'deadhand': {
         // brackets ride their targets in screen space
         for (const m of a.marks) {
+          if (!m.el.isConnected) continue;
           if (m.e && m.e.hp > 0 && g.enemies.includes(m.e)) m.pos.copy(m.e.pos);
           const s = g.stage.toScreen(m.pos.x, 0.9, m.pos.z);
-          m.el.style.left = `${s.x}px`;
-          m.el.style.top = `${s.y}px`;
+          m.el.style.translate = `${s.x}px ${s.y}px`;
         }
 
         if (a.phase === 'frame') {
@@ -406,8 +440,9 @@ export class UltimateRunner {
             const app = document.getElementById('app')!;
             for (const e of g.enemies) {
               if (e.state === 'spawn') continue;
-              const el = document.createElement('div');
-              el.className = 'strike-mark';
+              const el = acquireBracket(a.marks.length);
+              const point = g.stage.toScreen(e.pos.x, 0.9, e.pos.z);
+              el.style.translate = `${point.x}px ${point.y}px`;
               app.appendChild(el);
               a.marks.push({ e, pos: e.pos.clone(), el });
             }
@@ -435,10 +470,7 @@ export class UltimateRunner {
         if (a.t <= 0 && a.fired < a.marks.length) {
           const m = a.marks[a.fired];
           const from = new THREE.Vector3(m.pos.x + (this.rand() - 0.5) * 2, 15, m.pos.z - 3);
-          const mesh = new THREE.Mesh(
-            cylGeo(0.06, 0.13, 1.3, 6),
-            new THREE.MeshBasicMaterial({ color: 0xffd9a0 }),
-          );
+          const mesh = orbitalTrace();
           mesh.position.copy(from);
           mesh.lookAt(m.pos.x, 0, m.pos.z);
           mesh.rotateX(Math.PI / 2); // cylinder axis onto the flight line
@@ -534,6 +566,7 @@ export class UltimateRunner {
           }
           if (a.t <= 0) {
             // ejection: paint the room red
+            g.gore.physics.blast(a.center, 12, 16);
             g.stage.ring(a.center, 10, 0xb06af0, 0.5);
             g.stage.addShake(0.9);
             sfx.explosion();
@@ -569,6 +602,7 @@ export class UltimateRunner {
           a.mesh.root.position.y = Math.max(0, 12 * (a.landT / 0.35));
           if (a.landT <= 0) {
             g.stage.addShake(0.7);
+            g.gore.physics.blast(a.pos, 6, 9);
             g.stage.ring(a.pos, 5, 0x8adfff, 0.4);
             g.gore.burst(a.pos.clone().setY(0.3), this.rand, 10, 1.2, 'ash');
             sfx.explosion();

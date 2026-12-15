@@ -1,0 +1,258 @@
+import { play } from './harness.mjs';
+import assert from 'node:assert/strict';
+
+await play({ width: 1280, height: 720 }, true, async (p) => {
+  const click = (selector) => p.locator(selector).evaluate((node) => node.click());
+  const step = (n) => p.evaluate((n) => window.__alterro.step(n), n);
+  const mode = () => p.evaluate(() => window.__alterro.mode);
+  assert.equal(await mode(), 'menu');
+  assert.equal(await p.locator('.ult-card').count(), 2);
+  assert.equal(await p.locator('.trait-card').count(), 2);
+  assert.equal(await p.locator('#begin-btn').isDisabled(), true);
+  assert.equal(await p.locator('[data-mode]').count(), 3);
+  for (const [w, h] of [
+    [1920, 1080],
+    [1024, 768],
+    [390, 844],
+    [1280, 720],
+  ]) {
+    await p.setViewportSize({ width: w, height: h });
+    await step(2);
+    const rect = await p.locator('#begin-btn').boundingBox();
+    assert(
+      rect.x >= 0 && rect.x + rect.width <= w + 1 && rect.y + rect.height <= h + 1,
+      `Loadout at ${w}x${h} ${JSON.stringify(rect)}`,
+    );
+  }
+  await click('[data-id="overload"]');
+  await click('[data-id="twinbarrel"]');
+  await click('[data-mode="nightmare"]');
+  await click('#begin-btn');
+  await step(150);
+  assert.equal(await p.evaluate(() => window.__alterro.game.enemies.length), 0);
+  await p.keyboard.press('Escape');
+  assert.equal(await mode(), 'pause');
+  await step(300);
+  assert.equal(await p.evaluate(() => window.__alterro.game.enemies.length), 0);
+  await click('#music-btn');
+  await click('#music-btn');
+  await click('#resume-btn');
+  await step(93);
+  await p.evaluate(() => {
+    const a = window.__alterro,
+      g = a.game;
+    if (g.difficulty !== 'nightmare' || g.enemies.length < 4) throw Error('Missing opening wave');
+    g.ultCharge = g.ultChargeNeed;
+  });
+  await p.keyboard.press('Space');
+  await step(12);
+  assert(await p.evaluate(() => window.__alterro.game.ultWindupT > 0));
+  await p.keyboard.down('KeyW');
+  await step(30);
+  assert(
+    await p.evaluate(() => {
+      const g = window.__alterro.game;
+      return g.moving && g.shots.projectiles.length >= 2;
+    }),
+    'Twin Barrel mobility in Overload',
+  );
+  await p.keyboard.up('KeyW');
+  await p.evaluate(() => {
+    const a = window.__alterro,
+      g = a.game;
+    g.addDread(9999);
+    if (!g.overloadT || g.ultReady || g.ultCharge) throw Error('Overload self-charge');
+    g.invulnT = 0;
+    g.damagePlayer(999);
+    a.step(80);
+  });
+  assert.equal(await mode(), 'results');
+  await click('#res-btn');
+  await step(60);
+  await p.evaluate(() => {
+    const a = window.__alterro,
+      g = a.game;
+    if (g.resDropT > 0 || !g.resShieldT || !g.resurrectUsed) throw Error('Resurrection timing');
+    g.invulnT = g.hurtCdT = 0;
+    g.damagePlayer(999);
+    a.step(80);
+  });
+  assert.equal(await p.locator('#res-btn').count(), 0);
+  await click('#retry-btn');
+  assert.equal(await mode(), 'active');
+  assert(
+    await p.evaluate(() => {
+      const g = window.__alterro.game;
+      return g.resurrectUsed && g.playerHp === 100 && !g.ultCharge && g.level === 1;
+    }),
+  );
+  await p.keyboard.press('Escape');
+  await click('#restart-btn');
+  await p.keyboard.press('Escape');
+  await click('#quit-btn');
+  assert.equal(await mode(), 'menu');
+  for (const key of ['F3', 'F4']) {
+    await p.keyboard.press(key);
+    await step(2);
+    await p.keyboard.press(key);
+  }
+
+  const result = await p.evaluate(async () => {
+    const [data, cardData, enemyData, arena] = await Promise.all([
+      import('/src/data/ultimates.ts'),
+      import('/src/data/cards.ts'),
+      import('/src/data/enemies.ts'),
+      import('/src/game/arena.ts'),
+    ]);
+    const a = window.__alterro;
+    const require = (ok, label) => {
+      if (!ok) throw Error(label);
+    };
+    require(data.ULTIMATES.length === 9 && cardData.CARDS.length === 14, 'Roster changed');
+    require(arena.sweep(0, 0, 9, 0, 4, 0, 1) === 1 / 3, 'Swept collision');
+    const before = window.compiles;
+    for (const u of data.ULTIMATES) {
+      a.beginRun(u.id, 'runandgun', 617);
+      const g = a.game;
+      g.invulnT = 100;
+      g.loadRoom(3);
+      a.step(52);
+      g.ultCharge = g.ultChargeNeed;
+      a.input.ultimatePressed = true;
+      a.step(32);
+      require(g.stats2.ultUses === 1, 'Activation failed ' + u.id);
+      if (u.id === 'deadhand') a.step(98);
+      g.loadRoom(4);
+      require(!document.querySelector('.strike-frame') && !g.ultActive, 'Room cleanup ' + u.id);
+    }
+
+    a.beginRun('deadhand', 'runandgun', 398);
+    const g = a.game;
+    g.loadRoom(14);
+    const rack = g.destructibles.find((o) => o.kind === 'barrel');
+    const count = g.obstacles.length;
+    require(rack, 'Missing fuel rack');
+    const cardState = g.cardRng.snapshot();
+    g.cardRng.next();
+    g.damageDestructible(rack, 999);
+    a.step(8);
+    require(g.obstacles.length < count &&
+      g.gore.physics.parts.length > 0, 'Missing debris or collider rebuild');
+    g.restartRoom();
+    require(g.cardRng.snapshot() === cardState, 'Card randomness changed on retry');
+    require(g.obstacles.length === count &&
+      g.destructibles.every((d) => d.mesh.parent) &&
+      !g.gore.physics.parts.length, 'Restart did not restore props');
+    for (let i = 0; i < 5; i++) {
+      const load = (seed) => {
+        a.beginRun('overload', 'runandgun', seed);
+        return a.game;
+      };
+      const current = load(7243 + i);
+      for (let n = 1; n < 15; n++) {
+        current.loadRoom(n);
+        const obstacles = current.obstacles;
+        for (const e of current.enemies) {
+          const free = (o, r) => Math.hypot(o.x - e.pos.x, o.z - e.pos.z) >= r + e.radius + 0.25;
+          require(current.destructibles.every((d) =>
+            free(d.pos, d.r),
+          ), 'Enemy emerging through a prop in room ' + n);
+          require(current.reservations.every((o) => free(o, o.r)), 'Enemy emerging through scenery in room ' +
+            n);
+        }
+        for (const [j, obj] of current.destructibles.entries()) {
+          const gap = (o) => Math.hypot(o.x - obj.pos.x, o.z - obj.pos.z);
+          if (n === 14 && j < 2) continue;
+          require(current.reservations.every(
+            (o) => gap(o) > o.r + obj.r,
+          ), 'Loose prop intersects scenery in ' + n);
+          require(obstacles.every(
+            (o) => o === obj.collider || gap(o) > o.r + obj.r,
+          ), 'Overlapping loose prop in ' + n);
+          require(current.destructibles
+            .slice(j + 1)
+            .every((o) => gap(o.pos) > obj.r + o.r), 'Adjacent breakables overlap');
+        }
+        // Flood the walkable deck from the spawn pad using actual cover.
+        const nx = 91,
+          nz = 115,
+          free = new Uint8Array(nx * nz);
+        for (let z = 0; z < nz; z++)
+          for (let x = 0; x < nx; x++) {
+            const px = (x - 45) * 0.25,
+              pz = (z - 57) * 0.25;
+            free[x + nx * z] = +obstacles.every((o) => (o.x - px) ** 2 + (o.z - pz) ** 2 > (o.r + 0.55) ** 2);
+          }
+        const start = 45 + 109 * nx,
+          queue = [start];
+        require(free[start], 'Blocked deployment ' + n);
+        free[start] = 2;
+        for (let j = 0; j < queue.length; j++) {
+          const pos = queue[j],
+            x = pos % nx;
+          for (const d of [nx, -nx, -1, 1]) {
+            if ((d === 1 && x === nx - 1) || (d === -1 && !x) || free[pos + d] !== 1) continue;
+            free[pos + d] = 2;
+            queue.push(pos + d);
+          }
+        }
+        require(free[45] === 2, 'Exit unreachable in room ' + n + ' seed ' + i);
+      }
+    }
+
+    a.beginRun('overload', 'twinbarrel', 712);
+    const run = a.game;
+    run.invulnT = 1e4;
+    let waves = 0,
+      upgrades = 0;
+    for (let n = 1; n <= 14; n++) {
+      require(run.room === n, 'Incorrect room transition ' + n);
+      let ticks = 0;
+      while (
+        (!run.roomCleared ||
+          a.mode === 'upgrade' ||
+          run.rewards.pendingLevelUps ||
+          run.rewards.xpMotes.length) &&
+        ticks++ < 150
+      ) {
+        if (a.mode === 'upgrade') {
+          require(document.querySelectorAll('.wheel-card').length === 3, 'Card roll');
+          upgrades++;
+          window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit1' }));
+        }
+        a.step(20);
+        const targets = run.enemies.filter((e) => e.state !== 'spawn');
+        if (targets.length) waves++;
+        for (const e of targets) run.damageEnemy(e, e.hp, 'ult', { vaporize: true });
+      }
+      require(run.roomCleared && a.mode === 'active', 'Stalled wave ' + n);
+      run.playerPos.set(0, 0, -14.31);
+      a.step(39);
+    }
+    require(run.room === 15 && run.boss, 'Boss spawn');
+    a.step(70);
+    const b = run.boss;
+    run.damageEnemy(b, b.maxHp * 0.55, 'ult');
+    a.step(133);
+    require(b.boss.phase2 &&
+      b.boss.addsSpawned[0] &&
+      run.enemies.some((e) => e.def.id === 'crawler'), 'Missing boss phase or adds');
+    run.damageEnemy(b, b.hp, 'ult');
+    a.step(96);
+    require(a.mode === 'results' && document.querySelector('#relic-btn'), 'Victory');
+    document.querySelector('#restart-btn').click();
+    require(a.mode === 'active' && a.game.room === 1 && a.game.level === 1, 'New run');
+    require(window.compiles === before, 'New shader compiled in combat');
+    return {
+      waves,
+      upgrades,
+      rooms: run.room,
+      layouts: a.stage.layouts.size,
+      additionalShaders: window.compiles - before,
+    };
+  });
+  console.log(
+    'Loadout, pause, controls, resurrection, retries, relics, cover, 70 path checks, waves and victory passed',
+    result,
+  );
+});

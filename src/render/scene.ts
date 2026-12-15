@@ -1,16 +1,18 @@
+import { instrumentClock } from './instruments';
+import { reservations } from './aftermath';
+import { deck as floorGrid } from './forge';
+import { Surfaces } from './surfaces';
+import { detailRoom } from './scenery';
+import { Hangar } from './hangar';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
-import { CopyShader } from 'three/examples/jsm/shaders/CopyShader.js';
+import { Pipeline, FX_LAYER } from './pipeline';
+import { Effects } from './effects';
+export { FX_LAYER } from './pipeline';
 import { getTexLib, texturedStd, spriteTex, type TexSet } from './textures';
 import { zoneForRoom, type FxReg, type ZoneVent, type RoomBuild } from './zones';
-import { boxGeo, cylGeo, rockGeo, torusGeo } from './geocache';
-import type { Rng } from '../core/rng';
+import { plateGeo, spindleGeo, rockGeo, raceGeo } from './geocache';
+import { Rng } from '../core/rng';
 
 export type { Collider } from './zones';
 
@@ -22,106 +24,7 @@ export type { Collider } from './zones';
 export const ARENA_W = 24; // x: -12..12
 export const ARENA_D = 30; // z: -15..15 — two screens tall; the camera follows
 export const WALL_H = 2.2;
-
-/**
- * Effect sprites (particles, fog, rings, zaps) live on this layer. They are
- * excluded from the main render AND from GTAO's depth/normal prepass, then
- * drawn by FxOverlayPass AFTER the AO composite — so ambient occlusion can
- * never darken their edges (the old "dark smudge around effects" artifact).
- */
-export const FX_LAYER = 1;
-
-/** GTAO with its internal targets at half resolution. EffectComposer forces
- * pass.setSize(fullW, fullH) on add and on every resize, so the scale must
- * live in the override — constructor args alone do not survive. */
-class HalfResGTAOPass extends GTAOPass {
-  resolutionScale = 0.5;
-  setSize(width: number, height: number) {
-    super.setSize(
-      Math.max(1, Math.round(width * this.resolutionScale)),
-      Math.max(1, Math.round(height * this.resolutionScale)),
-    );
-  }
-}
-
-/** bloom with its mip chain one octave lower — bloom is blur by definition */
-class HalfResBloomPass extends UnrealBloomPass {
-  setSize(width: number, height: number) {
-    super.setSize(Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2)));
-  }
-}
-
-/**
- * Copies the AO-composited image into writeBuffer (whose depth attachment
- * still holds the world depth from RenderPass — GTAO never touches it), then
- * renders the FX layer on top with that depth. Effects stay occluded by
- * walls/props but are untouched by AO, and they draw over floor decals.
- */
-class FxOverlayPass extends Pass {
-  private copyQuad: FullScreenQuad;
-
-  constructor(
-    private sceneRef: THREE.Scene,
-    private cameraRef: THREE.Camera,
-  ) {
-    super();
-    this.needsSwap = true;
-    this.copyQuad = new FullScreenQuad(
-      new THREE.ShaderMaterial({
-        uniforms: THREE.UniformsUtils.clone(CopyShader.uniforms),
-        vertexShader: CopyShader.vertexShader,
-        fragmentShader: CopyShader.fragmentShader,
-        blending: THREE.NoBlending,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    );
-  }
-
-  render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
-    const oldAutoClear = renderer.autoClear;
-    const oldMask = this.cameraRef.layers.mask;
-    const oldBackground = this.sceneRef.background;
-    // BEFORE the copy: any renderer.render() clears the bound target while
-    // autoClear is on, which would wipe the world depth we depend on
-    renderer.autoClear = false;
-    // a Color background force-clears even with autoClear off
-    this.sceneRef.background = null;
-
-    (this.copyQuad.material as THREE.ShaderMaterial).uniforms.tDiffuse.value = readBuffer.texture;
-    renderer.setRenderTarget(writeBuffer);
-    this.copyQuad.render(renderer);
-
-    this.cameraRef.layers.set(FX_LAYER);
-    renderer.render(this.sceneRef, this.cameraRef);
-
-    this.cameraRef.layers.mask = oldMask;
-    this.sceneRef.background = oldBackground;
-    renderer.autoClear = oldAutoClear;
-  }
-
-  dispose() {
-    (this.copyQuad.material as THREE.ShaderMaterial).dispose();
-    this.copyQuad.dispose();
-  }
-}
-
-interface Zap {
-  line: THREE.Line;
-  t: number;
-}
-
-interface Ring {
-  mesh: THREE.Mesh;
-  t: number;
-  dur: number;
-  maxR: number;
-  mat: THREE.MeshBasicMaterial;
-  /** live position to follow (e.g. the player) — read every frame */
-  track?: THREE.Vector3;
-  /** implode inward instead of expanding outward */
-  converge?: boolean;
-}
+export const layoutCount = (n: number) => (n <= 5 || n === 11 ? 2 : 1);
 
 const tmpV = new THREE.Vector3();
 // module-scoped scratch for the per-frame fog recompose (was 5 allocs/frame)
@@ -132,25 +35,62 @@ const fogEuler = new THREE.Euler();
 const fogQ = new THREE.Quaternion();
 
 /** animated set-dressing registries, rebuilt per room */
-interface BlinkEntry { mat: THREE.MeshBasicMaterial; on: THREE.Color; off: THREE.Color; speed: number; phase: number }
-interface PulseLightEntry { light: THREE.PointLight; base: number; amp: number; speed: number; phase: number }
-interface SpinEntry { o: THREE.Object3D; axis: 'x' | 'y' | 'z'; speed: number }
-interface SwayEntry { o: THREE.Object3D; amp: number; speed: number }
-interface PistonEntry { o: THREE.Object3D; baseY: number; amp: number; speed: number; phase: number }
+interface BlinkEntry {
+  mat: THREE.MeshBasicMaterial;
+  on: THREE.Color;
+  off: THREE.Color;
+  speed: number;
+  phase: number;
+}
+interface PulseLightEntry {
+  light: THREE.PointLight;
+  base: number;
+  amp: number;
+  speed: number;
+  phase: number;
+}
+interface SpinEntry {
+  o: THREE.Object3D;
+  axis: 'x' | 'y' | 'z';
+  speed: number;
+}
+interface SwayEntry {
+  o: THREE.Object3D;
+  amp: number;
+  speed: number;
+}
+interface PistonEntry {
+  o: THREE.Object3D;
+  baseY: number;
+  amp: number;
+  speed: number;
+  phase: number;
+}
 
 export class Stage {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
-  private composer!: EffectComposer;
-  gtao!: GTAOPass;
+  private pipeline: Pipeline;
+  private effects: Effects;
+  private elapsed = 0;
+  get gtao() {
+    return this.pipeline.gtao;
+  }
 
   private ambient: THREE.AmbientLight;
   private hemi: THREE.HemisphereLight;
   private key: THREE.DirectionalLight;
   private muzzle: THREE.PointLight;
   private muzzleT = 0;
-  private cornerLights: { light: THREE.PointLight; lamp: THREE.MeshBasicMaterial; base: number; phase: number }[] = [];
+  private cornerLights: {
+    light: THREE.PointLight;
+    lamp: THREE.MeshBasicMaterial;
+    base: number;
+    phase: number;
+  }[] = [];
+  private surface = new Surfaces();
+  private details?: ReturnType<typeof detailRoom>;
   private floorMat!: THREE.MeshStandardMaterial;
   private doorSlab!: THREE.Mesh;
   private doorFrameMat!: THREE.MeshStandardMaterial;
@@ -185,9 +125,66 @@ export class Stage {
 
   /** fixed-size pool of transient point lights — constant scene light count */
   private lightPool: THREE.PointLight[] = [];
+  private parked: THREE.PointLight[] = [];
+  private lightingFor?: THREE.Object3D;
+  private doorTravel = 0;
+  private gateOpen = false;
+  private doorY = 0;
+  private layouts = new Map<number, ReturnType<Stage['cacheLayout']>>();
+  private cacheLayout(build: RoomBuild) {
+    const state = {
+      roomGroup: this.roomGroup!,
+      shellGroup: this.shellGroup!,
+      details: this.details!,
+      doorSlab: this.doorSlab,
+      doorGlow: this.doorGlow,
+      doorLampMat: this.doorLampMat,
+      doorFrameMat: this.doorFrameMat,
+      cornerLights: this.cornerLights,
+      blinks: this.blinks,
+      pulseLights: this.pulseLights,
+      spins: this.spins,
+      sways: this.sways,
+      pistons: this.pistons,
+    };
+    const fixtures = build.explosives?.map((e) => [e.mesh, e.mesh.parent!] as const);
+    const originals = this.spins.map((sp) => sp.o.quaternion.clone());
+    const vents = [...this.vents, ...build.vents];
+    const doorY = this.doorSlab.position.y;
+    return () => {
+      Object.assign(this, state);
+      for (const [mesh, parent] of fixtures ?? []) if (!mesh.parent) parent.add(mesh);
+      this.spins.forEach((s, i) => s.o.quaternion.copy(originals[i]));
+      this.scene.add(state.roomGroup, state.shellGroup);
+      this.vents = vents.slice();
+      this.doorY = doorY;
+      this.doorSlab.matrixAutoUpdate = true;
+      this.setDoorOpen(false);
+      this.effects.ignite(this.vents);
+      this.pipeline.setHeat(this.vents.filter((v) => v.kind === 'fire').map((v) => v.pos));
+      return { ...build, colliders: build.colliders.slice() };
+    };
+  }
 
-  private zaps: Zap[] = [];
-  private rings: Ring[] = [];
+  // Set a fixed number of practical lights across the hangar, every hall and
+  // both passes. Three includes the light counts in every lit shader key.
+  private matchLights() {
+    const active = this.hangar.root.parent ? this.hangar.root : (this.roomGroup ?? this.scene);
+    if (this.lightingFor === active) return;
+    this.lightingFor = active;
+    let used = 0;
+    const count = (o: THREE.Object3D) => {
+      if (o instanceof THREE.PointLight) {
+        o.layers.enable(FX_LAYER);
+        used++;
+      }
+    };
+    if (active !== this.scene) active.traverse(count);
+    this.shellGroup?.traverse(count);
+    this.parked.forEach((p, i) => {
+      p.visible = i >= used;
+    });
+  }
 
   private trauma = 0;
   private mood: { color: THREE.Color; amb: number; t: number } | null = null;
@@ -196,10 +193,10 @@ export class Stage {
   // brighter and PUNCHIER: the key climbs faster than the ambient, so the
   // scene gains contrast, not just exposure (playtest rounds 14/16)
   private readonly AMB_BASE = 0.56;
-  private readonly KEY_BASE = 2.15;
-  private camBase = new THREE.Vector3(0, 17.5, 12.8);
+  private readonly KEY_BASE = 3.2;
+  private camBase = new THREE.Vector3(0, 15.9, 10.9);
   /** menu close-up: when set, the camera dollies in on the hero instead */
-  menuFocus: THREE.Vector3 | null = null;
+  readonly hangar = new Hangar();
   /** smoothed camera focus — follows the player down the long rooms */
   private camFocusZ = ARENA_D / 2 - 5;
   /** extra camera height (Overload pulls the view back a bit), smoothed */
@@ -210,33 +207,37 @@ export class Stage {
   }
 
   constructor(host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     // hidden/embedded documents can report 0×0 at boot — never size to zero
-    this.renderer.setSize(Math.max(window.innerWidth, 640), Math.max(window.innerHeight, 360));
+    this.renderer.setSize(Math.max(window.innerWidth, 1), Math.max(window.innerHeight, 1));
     this.renderer.shadowMap.enabled = true;
-    // PCF (not soft): the map is baked and static, and soft filtering costs
-    // extra taps on every full-screen floor fragment
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.32;
     host.appendChild(this.renderer.domElement);
 
+    // The HDR render targets already use 4x MSAA. The default framebuffer
+    // receives just a fullscreen triangle. Update the world once for the
+    // shadow, opaque, AO and transparent passes.
     this.scene = new THREE.Scene();
+    this.scene.matrixAutoUpdate = false;
+    this.scene.matrixWorldAutoUpdate = false;
+    this.effects = new Effects(this.scene);
     this.scene.background = new THREE.Color(0x08080a);
     this.scene.fog = new THREE.FogExp2(0x0a0908, 0.011);
 
     // image-based lighting so PBR materials have something to reflect
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.19;
+    this.scene.environmentIntensity = 0.38;
     pmrem.dispose();
 
     // guard the aspect too: a hidden/embedded document can report 0×0 at
     // boot, and 0/0 = NaN poisons the projection matrix → black frame forever
     this.camera = new THREE.PerspectiveCamera(
       38,
-      Math.max(window.innerWidth, 640) / Math.max(window.innerHeight, 360),
+      Math.max(window.innerWidth, 1) / Math.max(window.innerHeight, 1),
       1,
       80,
     );
@@ -245,14 +246,12 @@ export class Stage {
 
     this.ambient = new THREE.AmbientLight(this.baseAmbColor, this.AMB_BASE);
     this.scene.add(this.ambient);
-    this.hemi = new THREE.HemisphereLight(0x454a58, 0x14130f, 0.68);
+    this.hemi = new THREE.HemisphereLight(0x91bde5, 0x5e4435, 0.82);
     this.scene.add(this.hemi);
 
-    // single shadowed key light — cold overhead work-lighting.
-    // Shadows are BAKED: rendered once per room (static geometry only), then
-    // frozen. Moving things use blob shadows — no per-frame shadow pass.
+    // The main pass refreshes the shadow map once per rendered frame.
     this.key = new THREE.DirectionalLight(0x9fb0cc, this.KEY_BASE);
-    this.key.position.set(7, 18, 6);
+    this.key.position.set(-13, 16, -3);
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(2048, 2048);
     this.key.shadow.camera.left = -ARENA_W / 2 - 2;
@@ -261,6 +260,7 @@ export class Stage {
     this.key.shadow.camera.bottom = -ARENA_D / 2 - 4;
     this.key.shadow.camera.far = 40;
     this.key.shadow.bias = -0.0004;
+    this.key.shadow.normalBias = 0.025;
     this.key.shadow.autoUpdate = false;
     this.scene.add(this.key);
     this.scene.add(this.key.target);
@@ -282,35 +282,25 @@ export class Stage {
     this.muzzle.position.set(0, 1.2, 0);
     this.scene.add(this.muzzle);
 
+    for (let i = 0; i < 12; i++) {
+      const spare = new THREE.PointLight(0x000000, 0, 1);
+      spare.position.set(0, -100, 0);
+      this.parked.push(spare);
+      this.scene.add(spare);
+    }
     this.buildArena();
     this.initFog();
 
-    // post chain: render (world only) → GTAO at half res (contact shadows in
-    // every seam — world geometry only) → FX overlay (sprites drawn after the
-    // AO composite, depth-tested against the world) → bloom → output.
-    const w0 = Math.max(window.innerWidth, 640);
-    const h0 = Math.max(window.innerHeight, 360);
-    // 2x MSAA: the composer ping-pongs this target through every pass, so 4x
-    // HalfFloat was pure bandwidth; 2x keeps edges acceptable at half the cost
-    const rt = new THREE.WebGLRenderTarget(w0, h0, { samples: 2, type: THREE.HalfFloatType });
-    this.composer = new EffectComposer(this.renderer, rt);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.gtao = new HalfResGTAOPass(this.scene, this.camera, w0, h0);
-    this.gtao.blendIntensity = 0.9;
-    this.composer.addPass(this.gtao);
-    this.composer.addPass(new FxOverlayPass(this.scene, this.camera));
-    const bloom = new HalfResBloomPass(new THREE.Vector2(w0, h0), 0.4, 0.55, 0.82);
-    this.composer.addPass(bloom);
-    this.composer.addPass(new OutputPass());
+    this.pipeline = new Pipeline(this.renderer, this.scene, this.camera);
     this.tagLightsForFx();
 
     window.addEventListener('resize', () => {
-      const w = Math.max(window.innerWidth, 640);
-      const h = Math.max(window.innerHeight, 360);
+      const w = Math.max(window.innerWidth, 1);
+      const h = Math.max(window.innerHeight, 1);
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
-      this.composer.setSize(w, h);
+      this.pipeline.resize(w, h);
     });
   }
 
@@ -333,7 +323,8 @@ export class Stage {
       roughness: 1,
       metalness: 0.45,
     });
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(ARENA_W, ARENA_D), this.floorMat);
+    this.surface.bind(this.floorMat);
+    const floor = new THREE.Mesh(floorGrid(ARENA_W, ARENA_D), this.floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     g.add(floor);
@@ -372,6 +363,7 @@ export class Stage {
       metalness: 0.05,
     });
 
+    this.surface.bind(this.skirtMat);
     this.scene.add(g);
   }
 
@@ -403,7 +395,7 @@ export class Stage {
       skirt.receiveShadow = true;
       g.add(skirt);
 
-      const rockMat = texturedStd('rock', 0x8f8d88, 0.95, 0.05, 1.2);
+      const rockMat = texturedStd('rock', 0x4e7589, 0.95, 0.05, 1.2);
       const placeRock = (x: number, z: number, s: number) => {
         const rk = new THREE.Mesh(rockGeo(rng.int(0, 5)), rockMat);
         rk.scale.set(s * rng.range(0.8, 1.3), s * rng.range(0.6, 1.0), s * rng.range(0.8, 1.3));
@@ -416,14 +408,14 @@ export class Stage {
       const placeTree = (x: number, z: number) => {
         const wood = texturedStd('rock', 0x2b2018, 0.95, 0, 2.5);
         const h = rng.range(2.6, 4.2);
-        const trunk = new THREE.Mesh(cylGeo(0.07, 0.18, h, 7), wood);
+        const trunk = new THREE.Mesh(spindleGeo(0.07, 0.18, h, 7), wood);
         trunk.position.set(x, h / 2, z);
         trunk.rotation.z = rng.range(-0.15, 0.15);
         trunk.castShadow = true;
         g.add(trunk);
         for (let b = 0; b < rng.int(2, 4); b++) {
           const bl = rng.range(0.7, 1.5);
-          const branch = new THREE.Mesh(cylGeo(0.025, 0.05, bl, 5), wood);
+          const branch = new THREE.Mesh(spindleGeo(0.025, 0.05, bl, 5), wood);
           branch.position.set(x + rng.range(-0.3, 0.3), h * rng.range(0.5, 0.9), z + rng.range(-0.3, 0.3));
           branch.rotation.set(rng.range(-0.6, 0.6), rng.next() * 6.28, rng.range(0.7, 1.5));
           branch.castShadow = true;
@@ -435,10 +427,20 @@ export class Stage {
         const side = rng.int(0, 3);
         let x = 0;
         let z = 0;
-        if (side === 0) { x = -HW - rng.range(0.8, 3.5); z = rng.range(-HD - 2, HD + 2); }
-        else if (side === 1) { x = HW + rng.range(0.8, 3.5); z = rng.range(-HD - 2, HD + 2); }
-        else if (side === 2) { z = HD + rng.range(0.9, 3.5); x = rng.range(-HW - 2, HW + 2); }
-        else { z = -HD - rng.range(0.9, 3); x = rng.range(-HW - 2, HW + 2); if (Math.abs(x) < 3.4) continue; }
+        if (side === 0) {
+          x = -HW - rng.range(0.8, 3.5);
+          z = rng.range(-HD - 2, HD + 2);
+        } else if (side === 1) {
+          x = HW + rng.range(0.8, 3.5);
+          z = rng.range(-HD - 2, HD + 2);
+        } else if (side === 2) {
+          z = HD + rng.range(0.9, 3.5);
+          x = rng.range(-HW - 2, HW + 2);
+        } else {
+          z = -HD - rng.range(0.9, 3);
+          x = rng.range(-HW - 2, HW + 2);
+          if (Math.abs(x) < 3.4) continue;
+        }
         placeRock(x, z, rng.range(0.7, 2.0));
       }
       for (let i = 0; i < 8; i++) {
@@ -459,7 +461,7 @@ export class Stage {
     // every wall gets texels locked to WORLD scale (~one tile per 3m) — a
     // 24m bulkhead must never stretch a single texture across its length
     const mkWall = (w: number, d: number, x: number, z: number) => {
-      const m = new THREE.Mesh(boxGeo(w, WALL_H, d), this.wallFitMat(Math.max(w, d)));
+      const m = new THREE.Mesh(plateGeo(w, WALL_H, d), this.wallFitMat(Math.max(w, d)));
       m.position.set(x, WALL_H / 2, z);
       m.castShadow = true;
       m.receiveShadow = true;
@@ -468,7 +470,10 @@ export class Stage {
     mkWall((ARENA_W - doorW) / 2 + t, t, -(doorW / 2 + (ARENA_W - doorW) / 4 + t / 2), -HD - t / 2);
     mkWall((ARENA_W - doorW) / 2 + t, t, doorW / 2 + (ARENA_W - doorW) / 4 + t / 2, -HD - t / 2);
     mkWall(ARENA_W + t * 2, t, 0, HD + t / 2);
-    mkWall(t, ARENA_D + t * 2, -HW - t / 2, 0);
+    if (zone.name === 'Пробоина') {
+      mkWall(t, 9 + t, -HW - t / 2, -10.5 - t / 2);
+      mkWall(t, 15 + t, -HW - t / 2, 7.5 + t / 2);
+    } else mkWall(t, ARENA_D + t * 2, -HW - t / 2, 0);
     mkWall(t, ARENA_D + t * 2, HW + t / 2, 0);
 
     // corner work lights (mid-wall pair cut — four cover the room, and every
@@ -477,8 +482,10 @@ export class Stage {
     const corners: [number, number][] = zone.noCornerLights
       ? []
       : [
-          [-HW + 1.2, -HD + 1.2], [HW - 1.2, -HD + 1.2],
-          [-HW + 1.2, HD - 1.2], [HW - 1.2, HD - 1.2],
+          [-HW + 1.2, -HD + 1.2],
+          [HW - 1.2, -HD + 1.2],
+          [-HW + 1.2, HD - 1.2],
+          [HW - 1.2, HD - 1.2],
         ];
     for (let i = 0; i < corners.length; i++) {
       const [x, z] = corners[i];
@@ -486,22 +493,33 @@ export class Stage {
       const light = new THREE.PointLight(0xff7b1c, 25, 13, 1.7);
       light.position.set(x, 2.4, z);
       g.add(light);
-      const post = new THREE.Mesh(boxGeo(0.18, 2.4, 0.18), new THREE.MeshStandardMaterial({ color: 0x1a1b1f, roughness: 0.8, metalness: 0.6 }));
+      const post = new THREE.Mesh(
+        plateGeo(0.18, 2.4, 0.18),
+        new THREE.MeshStandardMaterial({ color: 0x1a1b1f, roughness: 0.8, metalness: 0.6 }),
+      );
       post.position.set(x, 1.2, z);
       post.castShadow = true;
       g.add(post);
       const lampMat = new THREE.MeshBasicMaterial({ color: 0xffa04a });
-      const lamp = new THREE.Mesh(boxGeo(0.3, 0.22, 0.3), lampMat);
+      const lamp = new THREE.Mesh(plateGeo(0.3, 0.22, 0.3), lampMat);
       lamp.position.set(x, 2.45, z);
       g.add(lamp);
       this.cornerLights.push({ light, lamp: lampMat, base: 25, phase: i * 1.7 });
     }
 
     switch (zone.doorStyle) {
-      case 'blast': this.buildBlastDoor(g, doorW); break;
-      case 'containment': this.buildContainmentDoor(g, doorW); break;
-      case 'crew': this.buildCrewDoor(g, doorW); break;
-      default: this.buildBulkheadDoor(g, doorW); break;
+      case 'blast':
+        this.buildBlastDoor(g, doorW);
+        break;
+      case 'containment':
+        this.buildContainmentDoor(g, doorW);
+        break;
+      case 'crew':
+        this.buildCrewDoor(g, doorW);
+        break;
+      default:
+        this.buildBulkheadDoor(g, doorW);
+        break;
     }
   }
 
@@ -529,9 +547,15 @@ export class Stage {
   }
 
   /** shared slab + glow wiring every door style needs */
-  private doorCore(g: THREE.Group, doorW: number, slabMat: THREE.MeshStandardMaterial, slabH = WALL_H, slabD = 0.8) {
+  private doorCore(
+    g: THREE.Group,
+    doorW: number,
+    slabMat: THREE.MeshStandardMaterial,
+    slabH = WALL_H,
+    slabD = 0.8,
+  ) {
     this.doorFrameMat = slabMat;
-    this.doorSlab = new THREE.Mesh(boxGeo(doorW, slabH, slabD), slabMat);
+    this.doorSlab = new THREE.Mesh(plateGeo(doorW, slabH, slabD), slabMat);
     this.doorSlab.position.set(0, slabH / 2, -ARENA_D / 2 - 0.4);
     this.doorSlab.castShadow = true;
     g.add(this.doorSlab);
@@ -543,25 +567,29 @@ export class Stage {
 
   private buildBulkheadDoor(g: THREE.Group, doorW: number) {
     const HD = ARENA_D / 2;
-    this.doorCore(g, doorW, new THREE.MeshStandardMaterial({ color: 0x2c2f36, roughness: 0.55, metalness: 0.7 }));
+    this.doorCore(
+      g,
+      doorW,
+      new THREE.MeshStandardMaterial({ color: 0x2c2f36, roughness: 0.55, metalness: 0.7 }),
+    );
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x383b42, roughness: 0.5, metalness: 0.75 });
     const hazardMat = new THREE.MeshStandardMaterial({ color: 0x9a7a1e, roughness: 0.6, metalness: 0.4 });
     for (const sx of [-1, 1]) {
-      const col = new THREE.Mesh(boxGeo(0.5, WALL_H + 0.5, 1.1), frameMat);
+      const col = new THREE.Mesh(plateGeo(0.5, WALL_H + 0.5, 1.1), frameMat);
       col.position.set(sx * (doorW / 2 + 0.25), (WALL_H + 0.5) / 2, -HD - 0.4);
       col.castShadow = true;
       g.add(col);
-      const stripe = new THREE.Mesh(boxGeo(0.52, 0.3, 1.12), hazardMat);
+      const stripe = new THREE.Mesh(plateGeo(0.52, 0.3, 1.12), hazardMat);
       stripe.position.set(sx * (doorW / 2 + 0.25), 0.6, -HD - 0.4);
       g.add(stripe);
     }
     // lintel is a hair deeper than the columns it crosses — coplanar overlap
     // between the two was the door z-fighting
-    const lintel = new THREE.Mesh(boxGeo(doorW + 1.5, 0.45, 1.16), frameMat);
+    const lintel = new THREE.Mesh(plateGeo(doorW + 1.5, 0.45, 1.16), frameMat);
     lintel.position.set(0, WALL_H + 0.28, -HD - 0.4);
     lintel.castShadow = true;
     g.add(lintel);
-    const doorLamp = new THREE.Mesh(boxGeo(0.5, 0.16, 0.16), this.doorLampMat);
+    const doorLamp = new THREE.Mesh(plateGeo(0.5, 0.16, 0.16), this.doorLampMat);
     doorLamp.position.set(0, WALL_H + 0.28, -HD + 0.05);
     g.add(doorLamp);
   }
@@ -574,28 +602,31 @@ export class Stage {
     const hazard = new THREE.MeshStandardMaterial({ color: 0x9a7a1e, roughness: 0.6, metalness: 0.4 });
     // horizontal armor ribs on the slab
     for (const ry of [0.5, 1.2, 1.9]) {
-      const rib = new THREE.Mesh(boxGeo(doorW + 0.1, 0.18, 1.06), slabMat);
-      rib.position.set(0, ry, -HD - 0.4);
-      g.add(rib);
+      const rib = new THREE.Mesh(plateGeo(doorW + 0.1, 0.18, 1.06), slabMat);
+      rib.position.set(0, ry - this.doorSlab.position.y, 0);
+      this.doorSlab.add(rib);
     }
     // wide chevron lintel + piston towers
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x2e3138, roughness: 0.5, metalness: 0.8 });
     for (const sx of [-1, 1]) {
-      const tower = new THREE.Mesh(boxGeo(0.9, WALL_H + 1.4, 1.3), frameMat);
+      const tower = new THREE.Mesh(plateGeo(0.9, WALL_H + 1.4, 1.3), frameMat);
       tower.position.set(sx * (doorW / 2 + 0.5), (WALL_H + 1.4) / 2, -HD - 0.4);
       tower.castShadow = true;
       g.add(tower);
-      const piston = new THREE.Mesh(cylGeo(0.09, 0.09, 1.1, 8), new THREE.MeshStandardMaterial({ color: 0x55595f, roughness: 0.35, metalness: 0.9 }));
+      const piston = new THREE.Mesh(
+        spindleGeo(0.09, 0.09, 1.1, 8),
+        new THREE.MeshStandardMaterial({ color: 0x55595f, roughness: 0.35, metalness: 0.9 }),
+      );
       piston.position.set(sx * (doorW / 2 + 0.5), WALL_H + 1.0, -HD + 0.2);
       piston.rotation.x = 0.9;
       g.add(piston);
     }
     // deeper than the piston towers it crosses — kills the z-fight
-    const lintel = new THREE.Mesh(boxGeo(doorW + 2.2, 0.6, 1.36), hazard);
+    const lintel = new THREE.Mesh(plateGeo(doorW + 2.2, 0.6, 1.36), hazard);
     lintel.position.set(0, WALL_H + 0.9, -HD - 0.4);
     lintel.castShadow = true;
     g.add(lintel);
-    const doorLamp = new THREE.Mesh(boxGeo(0.7, 0.18, 0.18), this.doorLampMat);
+    const doorLamp = new THREE.Mesh(plateGeo(0.7, 0.18, 0.18), this.doorLampMat);
     doorLamp.position.set(0, WALL_H + 0.9, -HD + 0.28);
     g.add(doorLamp);
   }
@@ -606,7 +637,10 @@ export class Stage {
     const slabMat = new THREE.MeshStandardMaterial({ color: 0x2e3a34, roughness: 0.45, metalness: 0.8 });
     this.doorCore(g, doorW, slabMat);
     // porthole in the slab
-    const port = new THREE.Mesh(cylGeo(0.32, 0.32, 0.85, 14), new THREE.MeshBasicMaterial({ color: 0x184a2a }));
+    const port = new THREE.Mesh(
+      spindleGeo(0.32, 0.32, 0.85, 14),
+      new THREE.MeshBasicMaterial({ color: 0x184a2a }),
+    );
     port.rotation.x = Math.PI / 2;
     port.position.set(0, 1.25, -HD - 0.4);
     this.doorSlab.add(port);
@@ -614,19 +648,19 @@ export class Stage {
     // rounded pylons + warning ring lamps
     const pylonMat = new THREE.MeshStandardMaterial({ color: 0x3a443e, roughness: 0.5, metalness: 0.75 });
     for (const sx of [-1, 1]) {
-      const py = new THREE.Mesh(cylGeo(0.42, 0.5, WALL_H + 0.8, 10), pylonMat);
+      const py = new THREE.Mesh(spindleGeo(0.42, 0.5, WALL_H + 0.8, 10), pylonMat);
       py.position.set(sx * (doorW / 2 + 0.4), (WALL_H + 0.8) / 2, -HD - 0.4);
       py.castShadow = true;
       g.add(py);
-      const ring = new THREE.Mesh(torusGeo(0.44, 0.05, 6, 14), new THREE.MeshBasicMaterial({ color: 0x5adc9a }));
+      const ring = new THREE.Mesh(raceGeo(0.44, 0.05), new THREE.MeshBasicMaterial({ color: 0x5adc9a }));
       ring.rotation.x = Math.PI / 2;
       ring.position.set(sx * (doorW / 2 + 0.4), WALL_H + 0.5, -HD - 0.4);
       g.add(ring);
     }
-    const lintel = new THREE.Mesh(boxGeo(doorW + 1.8, 0.4, 1.0), pylonMat);
+    const lintel = new THREE.Mesh(plateGeo(doorW + 1.8, 0.4, 1.0), pylonMat);
     lintel.position.set(0, WALL_H + 0.4, -HD - 0.4);
     g.add(lintel);
-    const doorLamp = new THREE.Mesh(boxGeo(0.5, 0.16, 0.16), this.doorLampMat);
+    const doorLamp = new THREE.Mesh(plateGeo(0.5, 0.16, 0.16), this.doorLampMat);
     doorLamp.position.set(0, WALL_H + 0.4, -HD + 0.05);
     g.add(doorLamp);
   }
@@ -637,23 +671,26 @@ export class Stage {
     const slabMat = new THREE.MeshStandardMaterial({ color: 0x4a4640, roughness: 0.6, metalness: 0.5 });
     this.doorCore(g, doorW, slabMat);
     // window slit + handle wheel
-    const slit = new THREE.Mesh(boxGeo(0.8, 0.18, 0.86), new THREE.MeshBasicMaterial({ color: 0x2a2416 }));
+    const slit = new THREE.Mesh(plateGeo(0.8, 0.18, 0.86), new THREE.MeshBasicMaterial({ color: 0x2a2416 }));
     slit.position.set(0, 1.45 - WALL_H / 2, 0);
     this.doorSlab.add(slit);
-    const wheel = new THREE.Mesh(torusGeo(0.22, 0.045, 6, 12), new THREE.MeshStandardMaterial({ color: 0x6a3025, roughness: 0.5, metalness: 0.7 }));
+    const wheel = new THREE.Mesh(
+      raceGeo(0.22, 0.045),
+      new THREE.MeshStandardMaterial({ color: 0x6a3025, roughness: 0.5, metalness: 0.7 }),
+    );
     wheel.position.set(0, 0.95 - WALL_H / 2, 0.46);
     this.doorSlab.add(wheel);
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x54504a, roughness: 0.6, metalness: 0.55 });
     for (const sx of [-1, 1]) {
-      const col = new THREE.Mesh(boxGeo(0.35, WALL_H + 0.3, 1.0), frameMat);
+      const col = new THREE.Mesh(plateGeo(0.35, WALL_H + 0.3, 1.0), frameMat);
       col.position.set(sx * (doorW / 2 + 0.18), (WALL_H + 0.3) / 2, -HD - 0.4);
       g.add(col);
     }
-    const lintel = new THREE.Mesh(boxGeo(doorW + 1.0, 0.35, 1.06), frameMat);
+    const lintel = new THREE.Mesh(plateGeo(doorW + 1.0, 0.35, 1.06), frameMat);
     lintel.position.set(0, WALL_H + 0.15, -HD - 0.4);
     g.add(lintel);
     // a small home-made sign lamp, still warm
-    const doorLamp = new THREE.Mesh(boxGeo(0.34, 0.14, 0.14), this.doorLampMat);
+    const doorLamp = new THREE.Mesh(plateGeo(0.34, 0.14, 0.14), this.doorLampMat);
     doorLamp.position.set(0, WALL_H + 0.15, -HD + 0.02);
     g.add(doorLamp);
   }
@@ -664,10 +701,13 @@ export class Stage {
     const hullMat = texturedStd('panel', 0x5c5348, 0.55, 0.7, 3, 2.2);
     // the hull towers over the north edge — plates, ribs, scorch
     for (const [w, h, x, tilt] of [
-      [9.5, 6.5, -7.4, 0.06], [9.5, 7.5, 7.4, -0.05], [5, 5.6, -2.2, 0.02], [5, 6.2, 2.2, -0.03],
+      [9.5, 6.5, -7.4, 0.06],
+      [9.5, 7.5, 7.4, -0.05],
+      [5, 5.6, -2.2, 0.02],
+      [5, 6.2, 2.2, -0.03],
     ] as [number, number, number, number][]) {
       if (Math.abs(x) < doorW / 2 + 1 && h < 6) continue;
-      const plate = new THREE.Mesh(boxGeo(w, h, 1.2), hullMat);
+      const plate = new THREE.Mesh(plateGeo(w, h, 1.2), hullMat);
       plate.position.set(x, h / 2 - 0.3, -HD - 0.7);
       plate.rotation.z = tilt;
       plate.castShadow = true;
@@ -678,29 +718,49 @@ export class Stage {
     for (let i = 0; i < 5; i++) {
       const rx = -10 + i * 5 + rng.range(-0.5, 0.5);
       if (Math.abs(rx) < doorW / 2 + 0.8) continue;
-      const rib = new THREE.Mesh(boxGeo(0.5, 7.5, 1.5), hullMat);
+      const rib = new THREE.Mesh(plateGeo(0.5, 7.5, 1.5), hullMat);
       rib.position.set(rx, 3.3, -HD - 0.6);
       rib.castShadow = true;
       g.add(rib);
     }
     // the airlock: recessed frame, heavy hatch, orange guide strips
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x3a352c, roughness: 0.45, metalness: 0.8 });
-    this.doorCore(g, doorW, new THREE.MeshStandardMaterial({ color: 0x33302a, roughness: 0.5, metalness: 0.75 }), WALL_H + 0.8, 1.0);
+    this.doorCore(
+      g,
+      doorW,
+      new THREE.MeshStandardMaterial({ color: 0x33302a, roughness: 0.5, metalness: 0.75 }),
+      WALL_H + 0.8,
+      1.0,
+    );
     for (const sx of [-1, 1]) {
-      const jamb = new THREE.Mesh(boxGeo(0.7, WALL_H + 1.6, 1.4), frameMat);
+      const jamb = new THREE.Mesh(plateGeo(0.7, WALL_H + 1.6, 1.4), frameMat);
       jamb.position.set(sx * (doorW / 2 + 0.4), (WALL_H + 1.6) / 2, -HD - 0.5);
       jamb.castShadow = true;
       g.add(jamb);
-      const strip = new THREE.Mesh(boxGeo(0.12, WALL_H + 1.2, 0.1), new THREE.MeshBasicMaterial({ color: 0xff8a3a }));
+      const strip = new THREE.Mesh(
+        plateGeo(0.12, WALL_H + 1.2, 0.1),
+        new THREE.MeshBasicMaterial({ color: 0xff8a3a }),
+      );
       strip.position.set(sx * (doorW / 2 + 0.12), (WALL_H + 1.2) / 2, -HD + 0.12);
       g.add(strip);
-      this.pulseLights.push({ light: (() => { const l = new THREE.PointLight(0xff8a3a, 22, 10, 1.8); l.position.set(sx * (doorW / 2 + 0.6), 1.8, -HD + 1.2); g.add(l); return l; })(), base: 22, amp: 5, speed: 1.1, phase: sx });
+      this.pulseLights.push({
+        light: (() => {
+          const l = new THREE.PointLight(0xff8a3a, 22, 10, 1.8);
+          l.position.set(sx * (doorW / 2 + 0.6), 1.8, -HD + 1.2);
+          g.add(l);
+          return l;
+        })(),
+        base: 22,
+        amp: 5,
+        speed: 1.1,
+        phase: sx,
+      });
     }
-    const lintel = new THREE.Mesh(boxGeo(doorW + 2.4, 0.7, 1.5), frameMat);
+    const lintel = new THREE.Mesh(plateGeo(doorW + 2.4, 0.7, 1.5), frameMat);
     lintel.position.set(0, WALL_H + 1.15, -HD - 0.5);
     lintel.castShadow = true;
     g.add(lintel);
-    const doorLamp = new THREE.Mesh(boxGeo(0.6, 0.18, 0.18), this.doorLampMat);
+    const doorLamp = new THREE.Mesh(plateGeo(0.6, 0.18, 0.18), this.doorLampMat);
     doorLamp.position.set(0, WALL_H + 1.15, -HD + 0.3);
     g.add(doorLamp);
   }
@@ -708,7 +768,7 @@ export class Stage {
   /** a canyon pass blocked by wreck debris — surface-to-surface transitions */
   private buildCanyonPass(g: THREE.Group, rng: Rng, doorW: number) {
     const HD = ARENA_D / 2;
-    const rockMat = texturedStd('rock', 0x8a8680, 0.95, 0.05, 1.2);
+    const rockMat = texturedStd('rock', 0x557683, 0.95, 0.05, 1.2);
     // outcrops flanking the pass — pushed apart so the gap reads WIDE
     for (const sx of [-1, 1]) {
       for (let i = 0; i < 4; i++) {
@@ -727,7 +787,7 @@ export class Stage {
     this.doorCore(g, doorW + 1.6, wreck, WALL_H + 0.7, 0.5);
     this.doorSlab.rotation.z = 0.07;
     // salvage beacon bolted to it + fires burning at the outcrops' feet
-    const doorLamp = new THREE.Mesh(boxGeo(0.3, 0.16, 0.16), this.doorLampMat);
+    const doorLamp = new THREE.Mesh(plateGeo(0.3, 0.16, 0.16), this.doorLampMat);
     doorLamp.position.set(0.6, WALL_H - 0.4 - WALL_H / 2, 0.3);
     this.doorSlab.add(doorLamp);
     for (const sx of [-1, 1]) {
@@ -735,7 +795,11 @@ export class Stage {
       fl.position.set(sx * (doorW / 2 + 1.6), 1.0, -HD + 0.8);
       g.add(fl);
       this.pulseLights.push({ light: fl, base: 16, amp: 5, speed: 5.5, phase: sx * 2 });
-      this.vents.push({ pos: new THREE.Vector3(sx * (doorW / 2 + 1.6), 0.2, -HD + 0.4), kind: 'fire', rate: 5 });
+      this.vents.push({
+        pos: new THREE.Vector3(sx * (doorW / 2 + 1.6), 0.2, -HD + 0.4),
+        kind: 'fire',
+        rate: 5,
+      });
     }
   }
 
@@ -744,21 +808,14 @@ export class Stage {
    * what each room *is* — surfaces, palette, set dressing, animated lights,
    * ambient vents. Deliberate design, not random clutter.
    */
-  buildRoom(rng: Rng, opts: { boss: boolean; elite: boolean; room: number }): RoomBuild {
-    if (this.roomGroup) {
-      // geometries are cached (geocache.ts), programs are shared — no disposal,
-      // no re-upload hitch at the next door
-      this.scene.remove(this.roomGroup);
-    }
-    this.roomGroup = new THREE.Group();
-    this.scene.add(this.roomGroup);
-    this.blinks = [];
-    this.pulseLights = [];
-    this.spins = [];
-    this.sways = [];
-    this.pistons = [];
-    this.vents = [];
-
+  buildRoom(random: Rng, opts: { boss: boolean; elite: boolean; room: number }, variant?: number): RoomBuild {
+    // Rooms with a variable plan have two pre-built arrangements. Breakable
+    // props, enemies and drops use the run seed independently on every visit.
+    const count = layoutCount(opts.room);
+    const key = opts.room + 16 * (variant ?? random.int(0, count - 1));
+    const rng = new Rng(0x2d0b1 ^ (key * 5581));
+    if (this.roomGroup) this.scene.remove(this.roomGroup);
+    if (this.shellGroup) this.scene.remove(this.shellGroup);
     const zone = zoneForRoom(opts.room);
 
     // surfaces
@@ -775,7 +832,7 @@ export class Stage {
       if (t) t.repeat.set(repX, repY);
     }
     this.floorMat.aoMap = fset.aoMap ?? null;
-    this.floorMat.color.setHex(zone.floorTint);
+    this.floorMat.color.setHex(zone.floorTint).multiplyScalar(zone.outdoor ? 1 : 1.14);
     this.floorMat.metalness = zone.floorTex === 'ground' ? 0.05 : 0.45;
     // per-zone floor finish: 1 = dead matte, lower = worn metal / waxed tile
     // (the roughness map still varies it per-texel — scratches shine first)
@@ -793,7 +850,7 @@ export class Stage {
       this.floorMat.emissiveIntensity = 0;
     }
     this.floorMat.needsUpdate = true;
-    this.zoneFloorTint = zone.floorTint;
+    this.zoneFloorTint = this.floorMat.color.getHex();
 
     this.seedFog(rng, zone.fogSheets ?? (zone.floorTex === 'ground' ? 1.5 : 1));
 
@@ -807,18 +864,35 @@ export class Stage {
     this.wallMat.needsUpdate = true;
 
     // perimeter + themed door (open horizon outdoors, bulkheads indoors)
-    this.buildShell(zone, rng);
+    this.skirtMat.color.setHex(zone.floorTint);
 
+    this.key.color.setHex(zone.outdoor ? 0xe0d5c9 : 0xb6d5f7);
+    this.scene.environmentIntensity = zone.outdoor ? 0.39 : 0.48;
     // palette
+
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.color.setHex(zone.outdoor ? 0x263244 : 0x172636);
+    fog.density = zone.fogDensity * 1.12;
+
+    const cached = this.layouts.get(key);
+    if (cached) {
+      const build = cached();
+      this.surface.stamp(opts.room, zone, build);
+      return build;
+    }
+    this.roomGroup = new THREE.Group();
+    this.scene.add(this.roomGroup);
+    this.blinks = [];
+    this.pulseLights = [];
+    this.spins = [];
+    this.sways = [];
+    this.pistons = [];
+    this.vents = [];
+    this.buildShell(zone, rng);
     for (const c of this.cornerLights) {
       c.light.color.setHex(zone.accent);
       c.lamp.color.setHex(zone.lamp);
     }
-    const fog = this.scene.fog as THREE.FogExp2;
-    fog.color.setHex(zone.fog);
-    fog.density = zone.fogDensity;
-
-    // set dressing
     const fx: FxReg = {
       blink: (mat, on, off, speed, phase = 0) =>
         this.blinks.push({ mat, on: new THREE.Color(on), off: new THREE.Color(off), speed, phase }),
@@ -826,16 +900,11 @@ export class Stage {
         this.pulseLights.push({ light, base, amp, speed, phase }),
       spin: (o, axis, speed) => this.spins.push({ o, axis, speed }),
       sway: (o, amp, speed) => this.sways.push({ o, amp, speed }),
-      piston: (o, amp, speed, phase = 0) =>
-        this.pistons.push({ o, baseY: o.position.y, amp, speed, phase }),
+      piston: (o, amp, speed, phase = 0) => this.pistons.push({ o, baseY: o.position.y, amp, speed, phase }),
     };
     const build = zone.decorate(this.roomGroup, rng, fx);
-    this.vents.push(...build.vents); // shell may have contributed vents already
-
-    this.releaseAllLights();
-    this.tagLightsForFx(); // new shell/zone lights must shine on the FX pass too
-    // bake the static shadow map exactly once for this room's geometry
-    this.key.shadow.needsUpdate = true;
+    this.details = detailRoom(this.roomGroup, zone, opts.room, build);
+    this.surface.stamp(opts.room, zone, build);
 
     // elite rooms get a hunting strobe regardless of zone
     if (opts.elite) {
@@ -845,8 +914,11 @@ export class Stage {
       this.pulseLights.push({ light: strobe, base: 6, amp: 6, speed: 2.6, phase: 0 });
     }
 
+    build.reservations = reservations(this.roomGroup);
     this.freezeStaticMatrices();
-    return build;
+    const restore = this.cacheLayout(build);
+    this.layouts.set(key, restore);
+    return restore();
   }
 
   /**
@@ -869,7 +941,6 @@ export class Stage {
     for (const s of this.sways) s.o.matrixAutoUpdate = true;
     for (const p of this.pistons) p.o.matrixAutoUpdate = true;
   }
-
 
   /**
    * ground-hugging fog billboards on a lit material — point lights push glow
@@ -900,6 +971,7 @@ export class Stage {
 
   private seedFog(rng: Rng, density: number) {
     this.fogData = [];
+    this.fogMesh.count = 22;
     const n = Math.min(22, Math.round(16 * density));
     for (let i = 0; i < n; i++) {
       this.fogData.push({
@@ -919,12 +991,16 @@ export class Stage {
 
   setDoorOpen(open: boolean) {
     if (!this.doorSlab) return; // shell not built yet (first loadRoom)
-    this.doorSlab.visible = !open;
+    this.gateOpen = open;
+    if (!open) {
+      this.doorTravel = 0;
+      this.doorSlab.position.y = this.doorY;
+      this.doorSlab.visible = true;
+    }
     this.doorGlow.intensity = open ? 14 : 0;
     this.doorFrameMat.emissive.setHex(open ? 0x1a4a26 : 0x000000);
     this.doorLampMat.color.setHex(open ? 0x38e05a : 0x5a1410);
   }
-
 
   setScorched(on: boolean) {
     this.floorMat.color.setHex(on ? 0x35302a : this.zoneFloorTint);
@@ -977,6 +1053,7 @@ export class Stage {
     l.intensity = 0;
     l.position.set(0, -50, 0);
     l.userData.free = true;
+    l.userData.life = 0;
   }
 
   releaseAllLights() {
@@ -987,48 +1064,40 @@ export class Stage {
     this.mood = { color: new THREE.Color(color), amb: ambScale, t: dur };
   }
 
-  zap(from: THREE.Vector3, to: THREE.Vector3, color: number) {
-    const pts: THREE.Vector3[] = [];
-    const segs = 7;
-    for (let i = 0; i <= segs; i++) {
-      const p = from.clone().lerp(to, i / segs);
-      if (i > 0 && i < segs) {
-        p.x += (Math.random() - 0.5) * 0.7;
-        p.y += Math.random() * 0.5;
-        p.z += (Math.random() - 0.5) * 0.7;
-      }
-      pts.push(p);
-    }
-    const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 1 });
-    const line = new THREE.Line(geo, mat);
-    line.layers.set(FX_LAYER);
-    this.scene.add(line);
-    this.zaps.push({ line, t: 0.13 });
+  private static skirtGeo = floorGrid(72, 84);
+
+  zap(...args: Parameters<Effects['arc']>) {
+    this.effects.arc(...args);
+  }
+  ring(...args: Parameters<Effects['pulse']>) {
+    this.effects.pulse(...args);
   }
 
-  private static ringGeo = new THREE.RingGeometry(0.9, 1, 48);
-  private static skirtGeo = new THREE.PlaneGeometry(72, 84);
-
-  ring(pos: THREE.Vector3, maxR: number, color: number, dur: number, track?: THREE.Vector3, converge = false) {
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.85,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      fog: false,
-    });
-    const mesh = new THREE.Mesh(Stage.ringGeo, mat);
-    mesh.layers.set(FX_LAYER); // draws after AO and decals — never buried in blood
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(pos.x, 0.06, pos.z);
-    this.scene.add(mesh);
-    this.rings.push({ mesh, t: 0, dur, maxR, mat, track, converge });
+  resetEffects() {
+    this.effects.clear();
+    this.trauma = this.camLift = this.camLiftTarget = this.muzzleT = this.muzzle.intensity = 0;
+    this.mood = null;
+    this.ambient.color.copy(this.baseAmbColor);
+    this.ambient.intensity = this.AMB_BASE;
+    this.key.intensity = this.KEY_BASE;
+    this.releaseAllLights();
   }
 
   update(dt: number, playerX: number, playerZ = 0) {
-    const now = performance.now() / 1000;
+    if (this.gateOpen && this.doorTravel < 1) {
+      this.doorTravel = Math.min(1, this.doorTravel + dt * 1.72);
+      const t = this.doorTravel;
+      this.doorSlab.position.y = this.doorY - 4.1 * t * t * (3 - 2 * t);
+      this.doorSlab.visible = t < 1;
+    }
+    this.surface.update(dt);
+    this.details?.update(dt);
+    const now = (this.elapsed += dt);
+    instrumentClock.value += dt;
+    this.effects.update(dt, this.camera);
+    for (const l of this.lightPool) {
+      if (l.userData.life > 0 && (l.userData.life -= dt) <= 0) this.releaseLight(l);
+    }
     for (const c of this.cornerLights) {
       const flick = Math.sin(now * 13 + c.phase) * Math.sin(now * 7.3 + c.phase * 2);
       c.light.intensity = c.base * (0.8 + 0.2 * flick) * (Math.random() > 0.995 ? 0.25 : 1);
@@ -1047,7 +1116,10 @@ export class Stage {
       pl.light.intensity = Math.max(0, pl.base + Math.sin(now * pl.speed + pl.phase) * pl.amp);
     }
     for (const sp of this.spins) {
-      sp.o.rotation[sp.axis] += sp.speed * dt;
+      const angle = sp.speed * dt;
+      if (sp.axis === 'y') sp.o.rotateY(angle);
+      else if (sp.axis === 'x') sp.o.rotateX(angle);
+      else sp.o.rotateZ(angle);
     }
     for (const sw of this.sways) {
       sw.o.rotation.z = Math.sin(now * sw.speed) * sw.amp;
@@ -1093,39 +1165,9 @@ export class Stage {
       this.key.intensity += (this.KEY_BASE - this.key.intensity) * Math.min(1, dt * 3);
     }
 
-    for (let i = this.zaps.length - 1; i >= 0; i--) {
-      const z = this.zaps[i];
-      z.t -= dt;
-      (z.line.material as THREE.LineBasicMaterial).opacity = Math.max(0, z.t / 0.13);
-      if (z.t <= 0) {
-        this.scene.remove(z.line);
-        z.line.geometry.dispose(); // unique point data — safe, doesn't touch programs
-        this.zaps.splice(i, 1);
-      }
-    }
-
-    for (let i = this.rings.length - 1; i >= 0; i--) {
-      const r = this.rings[i];
-      r.t += dt;
-      if (r.track) r.mesh.position.set(r.track.x, 0.06, r.track.z);
-      const k = Math.min(1, r.t / r.dur);
-      // converging rings implode from maxR to the center (activation "gather");
-      // the default expands from the center outward (impact "shockwave")
-      const scale = r.converge ? 0.05 + (1 - k) * r.maxR : 0.05 + k * r.maxR;
-      r.mesh.scale.set(scale, scale, 1);
-      // converge stays bright as it collapses, then snaps out at the very end
-      r.mat.opacity = r.converge ? 0.85 * Math.min(1, (1 - k) * 4) : 0.85 * (1 - k);
-      if (k >= 1) {
-        this.scene.remove(r.mesh);
-        this.rings.splice(i, 1);
-      }
-    }
-
     // menu close-up: dolly in on the crusader, ignore the arena rig
-    if (this.menuFocus) {
-      tmpV.set(this.menuFocus.x + 2.2, 3.4, this.menuFocus.z + 5.8);
-      this.camera.position.lerp(tmpV, Math.min(1, dt * 5));
-      this.camera.lookAt(this.menuFocus.x + 1.5, 1.1, this.menuFocus.z);
+    if (this.hangar.root.parent) {
+      this.hangar.update(dt, this.camera);
       return;
     }
 
@@ -1137,7 +1179,7 @@ export class Stage {
     const sh = this.trauma * 0.55;
     // horizontal: the camera tracks the player CLOSELY (0.55) so they stay near
     // centre and can read both flanks of the room without walking to an edge.
-    const camX = playerX * 0.55;
+    const camX = playerX * THREE.MathUtils.clamp(1.2 - this.camera.aspect * 0.48, 0.55, 1);
     // vertical: the view is biased NORTH of the player so the crusader sits in
     // the bottom third of the screen — you see where you're going.
     const AHEAD = 4;
@@ -1152,8 +1194,15 @@ export class Stage {
     this.camera.lookAt(tmpV.set(camX, 0, this.camFocusZ));
   }
 
-  /** menu shows the hero against the void: drop the whole room build */
+  /** Tear down the room and return to the hangar lighting. */
   clearRoom() {
+    this.details = undefined;
+    this.gateOpen = false;
+    this.pipeline.setHeat([]);
+    this.resetEffects();
+    this.fogMesh.count = 0;
+    this.scene.environmentIntensity = 0.27;
+    this.key.color.setHex(0xb6d5f7);
     if (this.roomGroup) {
       this.scene.remove(this.roomGroup);
       this.roomGroup = null;
@@ -1190,6 +1239,9 @@ export class Stage {
   }
 
   render() {
-    this.composer.render();
+    this.matchLights();
+    this.scene.updateMatrixWorld();
+    this.key.shadow.needsUpdate = !this.hangar.root.parent;
+    this.pipeline.render(this.trauma, this.camera, this.elapsed);
   }
 }

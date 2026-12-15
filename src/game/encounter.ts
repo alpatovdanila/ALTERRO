@@ -1,0 +1,209 @@
+import type { Game } from './game';
+import { ENEMIES, type EnemyDef } from '../data/enemies';
+import { HALF_W, HALF_D, FINAL_ROOM } from './arena';
+import { sfx } from '../core/sfx';
+
+// The opening encounter, overlaps at two survivors, and the longer gap
+// after a total wipe all use the same wave budget and the run's RNG.
+export class Encounter {
+  private remaining = 0;
+  private quiet = 0;
+  private entrance = 0;
+
+  constructor(private g: Game) {}
+
+  start(room: number) {
+    this.quiet = 0;
+    this.entrance = room === 1 ? 3 : 0;
+    this.remaining = room === FINAL_ROOM ? 0 : room <= 2 ? 1 : room <= 9 ? 2 : 3;
+    if (room === FINAL_ROOM) {
+      this.g.spawnEnemy(ENEMIES.foreman, 0, -8);
+      for (const x of [-4, 4]) this.g.spawnEnemy(ENEMIES.husk, x, -5);
+      sfx.bossRoar();
+      this.g.stage.addShake(0.5);
+    } else if (!this.entrance) this.spawnWave(false);
+  }
+
+  get ended() {
+    return !this.remaining && this.entrance <= 0 && this.g.room !== FINAL_ROOM && !this.g.enemies.length;
+  }
+
+  update(dt: number) {
+    if (this.entrance > 0) {
+      this.entrance -= dt;
+      if (this.entrance <= 0) this.spawnWave(false);
+      return;
+    }
+    const { enemies, ultRunner } = this.g;
+    if (!this.remaining || ultRunner.active) return;
+    this.quiet = enemies.length ? 0 : this.quiet + dt;
+    const thinning =
+      enemies.length > 0 &&
+      enemies.length <= this.g.rules.reinforce &&
+      enemies.every((e) => e.state !== 'spawn');
+    if (thinning || this.quiet >= 2 * this.g.rules.cooldown) {
+      this.quiet = 0;
+      this.remaining--;
+      this.spawnWave(true);
+    }
+  }
+
+  private roomPool(n: number): { def: EnemyDef; w: number }[] {
+    const E = ENEMIES;
+    // ranged presence runs HIGH throughout — the air should be full of things
+    // to dodge, not just teeth to outrun
+    // (spitter weights carry a 1.25x bump — the light ranged line leads the hell)
+    if (n <= 2)
+      return [
+        { def: E.husk, w: 4 },
+        { def: E.crawler, w: 3 },
+        { def: E.spitter, w: 1.25 },
+      ]; // surface
+    if (n === 3)
+      return [
+        { def: E.husk, w: 3 },
+        { def: E.crawler, w: 2 },
+        { def: E.spitter, w: 2.5 },
+      ];
+    if (n <= 5)
+      return [
+        { def: E.ram, w: 3 },
+        { def: E.polyp, w: 3 },
+        { def: E.spitter, w: 1.25 },
+        { def: E.crawler, w: 1 },
+      ]; // cargo
+    if (n === 6)
+      return [
+        { def: E.husk, w: 3 },
+        { def: E.wretch, w: 2 },
+        { def: E.spitter, w: 2.5 },
+      ]; // quarters
+    if (n === 7)
+      return [
+        { def: E.crawler, w: 5 },
+        { def: E.spitter, w: 2.5 },
+        { def: E.husk, w: 1 },
+      ]; // mess
+    if (n === 8)
+      return [
+        { def: E.spitter, w: 5 },
+        { def: E.crawler, w: 2 },
+        { def: E.polyp, w: 1 },
+      ]; // hydroponics
+    if (n <= 10)
+      return [
+        { def: E.ram, w: 3 },
+        { def: E.polyp, w: 3 },
+        { def: E.wretch, w: 1 },
+        { def: E.spitter, w: 1.25 },
+      ]; // engines
+    if (n === 11)
+      return [
+        { def: E.wretch, w: 3 },
+        { def: E.spitter, w: 2.5 },
+        { def: E.ram, w: 1 },
+        { def: E.polyp, w: 1 },
+      ];
+    if (n === 12)
+      return [
+        { def: E.wretch, w: 2 },
+        { def: E.polyp, w: 3 },
+        { def: E.spitter, w: 2.5 },
+      ]; // reactor
+    if (n === 13)
+      return [
+        { def: E.wretch, w: 3 },
+        { def: E.spitter, w: 3.75 },
+        { def: E.polyp, w: 1 },
+      ]; // control
+    return [
+      { def: E.polyp, w: 4 },
+      { def: E.ram, w: 2 },
+      { def: E.spitter, w: 2.5 },
+    ]; // fire control
+  }
+
+  private pickWeighted(pool: { def: EnemyDef; w: number }[]): EnemyDef {
+    const total = pool.reduce((s, p) => s + p.w, 0);
+    let r = this.g.rng.next() * total;
+    for (const p of pool) {
+      r -= p.w;
+      if (r <= 0) return p.def;
+    }
+    return pool[0].def;
+  }
+
+  /** one wave of themed enemies; reinforcements announce themselves */
+  private spawnWave(reinforcement: boolean) {
+    const n = this.g.room;
+    const { rules, difficulty } = this.g;
+    let budget = (3.5 + n * 1.1) * 1.21 * rules.wave;
+    const picks: EnemyDef[] = [];
+    if (!reinforcement && (n === 5 || n === 10 || (n > 10 && this.g.rng.chance(0.35)))) {
+      picks.push(ENEMIES.bulwark);
+      budget -= ENEMIES.bulwark.cost;
+    }
+    if (!reinforcement && n === 14) {
+      // the armory opens with three heavies bearing down the racks
+      for (let i = 0; i < 3; i++) {
+        picks.push(ENEMIES.ram);
+        budget -= ENEMIES.ram.cost;
+      }
+    }
+    // Put predictable crossfire on opposite flanks. Keep the deck's main
+    // enemy family and budget intact as the room population grows.
+    if (difficulty !== 'normal') {
+      picks.push(ENEMIES.spitter, n < 4 ? ENEMIES.polyp : ENEMIES.crawler);
+      if (difficulty === 'nightmare') picks.push(n % 2 ? ENEMIES.ram : ENEMIES.spitter);
+      budget -= n <= 3 ? 0 : 2.5;
+    }
+    const pool = this.roomPool(n);
+    let guard = 60;
+    while (budget > 0.4 && guard-- > 0) {
+      const def = this.pickWeighted(pool);
+      if (def.cost > budget + 0.3) continue;
+      picks.push(def);
+      budget -= def.cost;
+    }
+
+    const placed: { x: number; z: number }[] = [];
+    for (const def of picks) {
+      let x = 0;
+      let z = 0;
+      let valid = false;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        x = this.g.rng.range(-HALF_W + 1.6, HALF_W - 1.6);
+        z = this.g.rng.range(-HALF_D + 1.6, HALF_D - 7.5);
+        if (difficulty !== 'normal' && placed.length < 3 && attempt < 32) {
+          x = (placed.length % 2 ? -1 : 1) * this.g.rng.range(3.2, 9.7);
+          z = Math.max(-12.4, Math.min(12.4, this.g.playerPos.z + this.g.rng.range(-6, 4)));
+        }
+        const dp = Math.hypot(x - this.g.playerPos.x, z - this.g.playerPos.z);
+        if (dp < 6) continue;
+        if (placed.some((p) => Math.hypot(p.x - x, p.z - z) < 1.4)) continue;
+        if (
+          this.g.obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + Math.max(0.8, def.radius + 0.25))
+        )
+          continue;
+        const clearance = def.radius + 0.25;
+        if (this.g.destructibles.some((d) => Math.hypot(d.pos.x - x, d.pos.z - z) < d.r + clearance))
+          continue;
+        if (this.g.reservations.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + clearance)) continue;
+        if (this.g.enemies.some((e) => Math.hypot(e.pos.x - x, e.pos.z - z) < e.radius + clearance)) continue;
+        valid = true;
+        break;
+      }
+      if (!valid) continue;
+      placed.push({ x, z });
+      const e = this.g.spawnEnemy(def, x, z);
+      if (reinforcement) {
+        e.aggroed = true;
+        this.g.stage.ring(e.pos, 1.6, 0xff5030, 0.6);
+      }
+    }
+    if (reinforcement) {
+      sfx.slamWarn();
+      this.g.stage.addShake(0.2);
+    }
+  }
+}

@@ -1,0 +1,332 @@
+import { Motion } from './render/motion';
+import type { Difficulty } from './data/difficulty';
+import { graftedReady } from './render/grafted';
+import { Input } from './core/input';
+import { Rng } from './core/rng';
+import { Loop, STEP } from './core/loop';
+import { sfx } from './core/sfx';
+import { rollCards } from './data/cards';
+import type { TraitId } from './data/traits';
+import { ULTIMATES, type UltimateDef } from './data/ultimates';
+import { Game } from './game/game';
+import { Gore } from './game/gore';
+import { Stage } from './render/scene';
+import { Particles, particlesReady } from './render/particles';
+import { texturesReady } from './render/textures';
+import { suitReady } from './render/crusader';
+import { salvageReady } from './render/salvage';
+import { warmup } from './render/warmup';
+import { Hud } from './ui/hud';
+import { diagnostics } from './ui/diagnostics';
+import { showStart, showWheel, showDeath, showVictory, showPause, clearScreen, cheats } from './ui/screens';
+
+type Mode = 'loading' | 'menu' | 'active' | 'pause' | 'upgrade' | 'crossing' | 'results';
+const screen = document.getElementById('screen')!;
+const fade = document.getElementById('fx-fade')!;
+const stage = new Stage(document.getElementById('canvas-host')!);
+const rng = new Rng(0x5eed);
+const gore = new Gore(stage.scene, () => rng.next());
+const particles = new Particles(stage.scene, () => rng.next());
+const input = new Input();
+const hud = new Hud();
+const motion = new Motion();
+const monitor = diagnostics(stage, input);
+let mode: Mode = 'loading';
+let run: Game | null = null;
+let crossing = 0;
+let needsDraw = true;
+const invalidate = () => {
+  needsDraw = true;
+};
+window.addEventListener('resize', invalidate);
+document.getElementById('gtao-panel')!.addEventListener('input', invalidate);
+
+// Only this state transition owns pause and screen lifetimes. Inputs that
+// picked an option must not also activate a charged relic on the same tick.
+function enter(next: Mode) {
+  mode = next;
+  invalidate();
+  motion.reset();
+  clearScreen();
+  input.consumeUltimate();
+  fade.style.opacity = next === 'crossing' ? '1' : '0';
+  if (run) run.paused = next !== 'active';
+  hud.show(!!run && next !== 'results');
+}
+
+function leaveRun() {
+  run?.destroy();
+  run = null;
+  particles.clear();
+  stage.clearRoom();
+  stage.hangar.hide();
+  stage.camera.clearViewOffset();
+}
+
+function showMenu() {
+  leaveRun();
+  enter('menu');
+  stage.scene.add(stage.hangar.root);
+  stage.hangar.dress(ULTIMATES[0]);
+  sfx.setMusicMode('normal');
+  sfx.startMusic('menu');
+  showStart(begin, (u, t) => stage.hangar.dress(u ?? ULTIMATES[0], t ?? undefined));
+}
+
+function begin(
+  ult: UltimateDef,
+  trait: TraitId,
+  difficulty: Difficulty = 'normal',
+  seed = crypto.getRandomValues(new Uint32Array(1))[0],
+) {
+  leaveRun();
+  sfx.unlock();
+  sfx.setMusicMode('normal');
+  sfx.startMusic('game');
+  const g: Game = new Game(
+    stage,
+    gore,
+    particles,
+    input,
+    seed,
+    ult,
+    trait,
+    {
+      onCeremony: () => hud.announce('НОВЫЙ УРОВЕНЬ'),
+      onNotify: (title, sub) => hud.announce(title, sub),
+      onLevelUp() {
+        if (run !== g || g.over) return;
+        enter('upgrade');
+        showWheel(
+          rollCards(3, g.cardCtx, () => g.cardRng.next()),
+          (card) => {
+            card.apply(g.cardCtx);
+            enter('active');
+          },
+        );
+      },
+      onRoomExit() {
+        if (mode !== 'active') return;
+        crossing = 0.38;
+        enter('crossing');
+      },
+      onDeath() {
+        if (run !== g) return;
+        enter('results');
+        sfx.setMusicMode('off');
+        sfx.loseJingle();
+        showDeath(
+          g.stats2,
+          !g.resurrectUsed,
+          () => {
+            g.resurrect();
+            sfx.setMusicMode('normal');
+            enter('active');
+          },
+          showMenu,
+          difficulty === 'nightmare'
+            ? () => {
+                g.restartRoom();
+                hud.announceRoom(g.room);
+                sfx.setMusicMode('normal');
+                enter('active');
+              }
+            : undefined,
+        );
+      },
+      onVictory() {
+        if (run !== g) return;
+        enter('results');
+        sfx.setMusicMode('low');
+        sfx.winJingle();
+        showVictory(g.stats2, () => begin(ult, trait, difficulty), showMenu);
+      },
+    },
+    difficulty,
+  );
+  run = g;
+  stage.update(0, 0, g.playerPos.z);
+  g.cheatFullUlt = cheats.fullUlt;
+  enter('active');
+  hud.setRingColor(ult.cssColor, ult.id);
+  hud.announceRoom(1);
+}
+
+function togglePause() {
+  const g = run;
+  if (!g || g.over) return;
+  const resume = () => {
+    enter('active');
+    sfx.setMusicMode('normal');
+  };
+  if (mode === 'pause') return resume();
+  if (mode !== 'active') return;
+  enter('pause');
+  sfx.setMusicMode('off');
+  showPause(
+    sfx.musicEnabled,
+    () => {
+      sfx.setMusicEnabled(!sfx.musicEnabled);
+      return sfx.musicEnabled;
+    },
+    () => {
+      g.restartRoom();
+      hud.announceRoom(g.room);
+      resume();
+    },
+    resume,
+    showMenu,
+  );
+}
+
+function navigate(step: number, confirm: boolean) {
+  const items = Array.from(screen.querySelectorAll<HTMLButtonElement>('button:enabled'));
+  if (!items.length) return;
+  const current = items.findIndex((o) => o.classList.contains('gp-focus') || o === document.activeElement);
+  const index = current === -1 ? 0 : (current + step + items.length) % items.length;
+  items.forEach((o, i) => o.classList.toggle('gp-focus', i === index));
+  if (step) {
+    items[index].focus({ preventScroll: true });
+    items[index].scrollIntoView({ block: 'nearest' });
+    sfx.uiSelect();
+  }
+  if (confirm) {
+    input.consumeUltimate();
+    items[index].click();
+  }
+}
+
+function poll() {
+  input.pollGamepad();
+  const pad = input.lastInput === 'gamepad';
+  document.body.classList.toggle('using-gamepad', pad);
+  const nav = input.consumeNav(),
+    confirm = input.consumeConfirm(),
+    back = input.consumeBack();
+  if (input.consumeStart() || (back && mode === 'pause')) togglePause();
+  if (
+    !screen.inert &&
+    screen.childElementCount &&
+    (nav || confirm || (pad && !screen.querySelector('.gp-focus')))
+  )
+    navigate(nav?.x || nav?.z || 0, confirm);
+  if (mode !== 'active' || run?.over) input.consumeUltimate();
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'F3' || e.code === 'F4') {
+    e.preventDefault();
+    if (!e.repeat) monitor.toggle(e.code);
+  } else if (e.code === 'Escape' && !e.repeat) togglePause();
+  else if (!screen.inert && screen.childElementCount && e.code.startsWith('Arrow')) {
+    e.preventDefault();
+    navigate(e.code === 'ArrowLeft' || e.code === 'ArrowUp' ? -1 : 1, false);
+  } else if (screen.childElementCount && e.code === 'Enter' && document.activeElement === document.body) {
+    e.preventDefault();
+    navigate(0, true);
+  }
+});
+screen.addEventListener('pointermove', () => screen.querySelector('.gp-focus')?.classList.remove('gp-focus'));
+window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
+window.addEventListener('gamepadconnected', () => hud.announce('ГЕЙМПАД ПОДКЛЮЧЁН'));
+window.addEventListener('gamepaddisconnected', () => hud.announce('ГЕЙМПАД ОТКЛЮЧЁН'));
+
+function tick(interpolate: boolean) {
+  if (mode === 'crossing' && run) {
+    crossing -= STEP;
+    if (crossing > 0) return;
+    run.loadRoom(run.room + 1);
+    hud.announceRoom(run.room);
+    enter('active');
+  }
+  if (mode === 'menu') {
+    stage.update(STEP, 0);
+    return;
+  }
+  if (mode !== 'active' || !run) return;
+  if (interpolate) motion.capture(stage.scene, stage.camera);
+  run.update(STEP);
+  stage.update(STEP, run.playerPos.x, run.playerPos.z);
+  particles.setCamera(stage.camera);
+  particles.update(STEP);
+  gore.update(STEP);
+}
+
+function render() {
+  stage.render();
+}
+const loop = new Loop(tick, poll, (start, steps, alpha) => {
+  // CSS handles cards, fades and pause screens. Leave the last composited
+  // world frame in place until the scene changes or its viewport is resized.
+  if (!needsDraw && mode !== 'active' && !(mode === 'menu' && steps > 0) && !monitor.enabled) return;
+  if (run && mode === 'active' && !run.over && (steps || needsDraw)) hud.update(run);
+  needsDraw = false;
+  if (mode === 'active' && alpha < 1) {
+    motion.blend(alpha);
+    monitor.render(start, steps, render);
+    motion.restore();
+  } else monitor.render(start, steps, render);
+});
+
+function devTools() {
+  Object.assign(window, {
+    __alterro: {
+      get game() {
+        return run;
+      },
+      get mode() {
+        return mode;
+      },
+      sfx,
+      stage,
+      input,
+      beginRun(id: string, trait: TraitId = 'twinbarrel', seed?: number, difficulty: Difficulty = 'normal') {
+        const def = ULTIMATES.find((u) => u.id === id);
+        if (def) begin(def, trait, difficulty, seed);
+        return !!def;
+      },
+      step(n = 1) {
+        loop.advance(n);
+      },
+      shot(w = 960) {
+        stage.render();
+        const src = stage.renderer.domElement;
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = Math.round((src.height * w) / src.width);
+        c.getContext('2d')!.drawImage(src, 0, 0, c.width, c.height);
+        return c.toDataURL('image/jpeg', 0.85);
+      },
+    },
+  });
+}
+
+async function boot() {
+  const label = document.getElementById('loader-text')!;
+  try {
+    label.textContent = 'ЗАГРУЗКА МОДЕЛЕЙ И ТЕКСТУР…';
+    await Promise.all([
+      texturesReady,
+      graftedReady,
+      particlesReady,
+      suitReady,
+      salvageReady,
+      sfx.preload(),
+      document.fonts.load('600 18px Oswald', 'АЛЬТЕРРО 123'),
+      document.fonts.load('400 14px "Roboto Condensed"', 'Зал 01'),
+    ]);
+    label.textContent = 'КОМПИЛЯЦИЯ ШЕЙДЕРОВ…';
+    await warmup(stage, gore, particles, input, hud, (step) => {
+      label.textContent = 'ПОДГОТОВКА ЗАЛОВ · ' + step + ' / 15';
+    });
+    showMenu();
+    if (import.meta.env.DEV) devTools();
+    loop.advance(1);
+    document.getElementById('loader')!.classList.add('hidden');
+    loop.start();
+  } catch (e) {
+    console.error(e);
+    label.textContent = 'ОШИБКА ЗАГРУЗКИ. ОБНОВИ СТРАНИЦУ.';
+  }
+}
+void boot();

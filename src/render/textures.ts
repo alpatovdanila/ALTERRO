@@ -94,7 +94,7 @@ function pbrSet(name: string, opts: { emissiveFromColor?: boolean } = {}): TexSe
 
 // ------------------------------------------------------------ shared library
 // Loaded once, used by the stage (floors/walls) AND by prop builders.
-let texLib: { deck: TexSet; tile: TexSet; ground: TexSet; panel: TexSet; rock: TexSet } | null = null;
+let texLib: { deck: TexSet; tile: TexSet; ground: TexSet; panel: TexSet; rock: TexSet; grit: THREE.Texture; ash: THREE.Texture } | null = null;
 
 export function getTexLib() {
   if (!texLib) {
@@ -106,6 +106,8 @@ export function getTexLib() {
       ground: pbrSet('ground_02'),
       panel: pbrSet('metal_01'),
       rock: pbrSet('cliff_rocks_03'),
+      grit: tex('pbr/ground_stones_02/ground_stones_02_color_1k.png', true),
+      ash: tex('pbr/lava_rocks_01/lava_rocks_01_color_1k.png', true),
     };
   }
   return texLib;

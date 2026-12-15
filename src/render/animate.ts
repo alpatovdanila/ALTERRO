@@ -1,7 +1,7 @@
 import type { Enemy } from '../game/game';
 import type { AnimRig } from './meshes';
 
-// Procedural animation over the primitive rigs. No keyframes — poses are
+// Procedural animation over the articulated rigs. No keyframes — poses are
 // functions of walk phase, state, and time. Cheap, robust, always in sync
 // with the sim.
 
@@ -15,42 +15,6 @@ function walk(rig: AnimRig, phase: number, amount: number, armScale = 0.7) {
   if (rig.legR2) rig.legR2.rotation.x = swing;
   if (rig.armL && armScale > 0) rig.armL.rotation.x = -swing * armScale;
   if (rig.armR && armScale > 0) rig.armR.rotation.x = swing * armScale;
-}
-
-export function animatePlayer(
-  rig: AnimRig,
-  opts: { moving: boolean; bobT: number; recoil: number; windup: number; time: number },
-) {
-  const phase = opts.bobT * 9;
-  const amount = opts.moving ? 0.55 : 0;
-  const swing = Math.sin(phase) * amount;
-  if (rig.legL) rig.legL.rotation.x = swing;
-  if (rig.legR) rig.legR.rotation.x = -swing;
-  if (rig.torso) {
-    // breathe at rest; on the march the armor SWAYS — shoulders roll with the
-    // stride, hips counter-twist, the lean pulses with each footfall
-    rig.torso.rotation.x = opts.moving
-      ? 0.09 + Math.sin(phase * 2) * 0.02
-      : Math.sin(opts.time * 1.6) * 0.015;
-    rig.torso.rotation.z = opts.moving ? Math.sin(phase) * 0.06 : Math.sin(opts.time * 1.1) * 0.008;
-    rig.torso.rotation.y = opts.moving ? Math.sin(phase + Math.PI) * 0.045 : 0;
-    if (opts.windup > 0) {
-      rig.torso.rotation.x = -0.18; // plant and brace
-      rig.torso.rotation.z = 0;
-      rig.torso.rotation.y = 0;
-    }
-  }
-  if (rig.gun) {
-    rig.gun.position.z = 0.42 - opts.recoil * 0.9;
-    rig.gun.rotation.x = -opts.recoil * 1.4;
-    // the barrel rides the step rhythm (twice per stride), settles to breathing
-    const baseY = (rig.gun.userData.baseY ??= rig.gun.position.y);
-    rig.gun.position.y = baseY + (opts.moving ? Math.sin(phase * 2) * 0.015 : Math.sin(opts.time * 1.6) * 0.006);
-  }
-  if (rig.head) {
-    rig.head.rotation.x = opts.moving ? 0.06 : 0;
-    rig.head.rotation.z = opts.moving ? -Math.sin(phase) * 0.03 : 0; // gaze stays level against the sway
-  }
 }
 
 export function animateEnemy(e: Enemy, time: number) {
@@ -94,14 +58,14 @@ export function animateEnemy(e: Enemy, time: number) {
       walk(rig, e.walkPhase * 1.6, 0.7 * e.animSpeed, 0);
       if (rig.torso) {
         if (e.state === 'windup') {
-          rig.torso.position.y = 0.42 * e.def.scale - 0.1 * (1 - e.stateT / 0.9); // crouch
+          rig.torso.position.y = 0.42 - 0.1 * (1 - e.stateT / 0.9); // crouch
           rig.torso.rotation.x = 0.12;
         } else if (e.state === 'lunge') {
-          rig.torso.position.y = 0.42 * e.def.scale;
+          rig.torso.position.y = 0.42;
           rig.torso.rotation.x = -0.14; // wedge down, full ram
-          if (rig.extra) rig.extra.position.z = -0.3 * e.def.scale + Math.sin(time * 50) * 0.04; // pistons hammering
+          if (rig.extra) rig.extra.position.z = -0.3 + Math.sin(time * 50) * 0.04; // pistons hammering
         } else {
-          rig.torso.position.y = 0.42 * e.def.scale;
+          rig.torso.position.y = 0.42;
           rig.torso.rotation.x = 0;
           rig.torso.rotation.z = Math.sin(e.walkPhase * 1.6) * 0.05 * e.animSpeed; // hull rocks as it stalks
         }
@@ -111,7 +75,10 @@ export function animateEnemy(e: Enemy, time: number) {
     case 'boss': {
       // treads don't animate; the claws and cabin do
       const battack = e.boss?.attack;
-      const clawT = battack === 'charge-warn' || battack === 'charging' ? Math.sin(time * 18) * 0.25 : Math.sin(time * 2.1) * 0.06;
+      const clawT =
+        battack === 'charge-warn' || battack === 'charging'
+          ? Math.sin(time * 18) * 0.25
+          : Math.sin(time * 2.1) * 0.06;
       if (rig.armL) rig.armL.rotation.x = clawT;
       if (rig.armR) rig.armR.rotation.x = -clawT;
       if (rig.torso) rig.torso.rotation.y = Math.sin(time * 0.8) * 0.03; // cabin surveys the room

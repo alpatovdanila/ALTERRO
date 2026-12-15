@@ -7,8 +7,14 @@ import type { Collider } from '../render/scene';
 // fallback that routes them around cover.
 
 const DIRS: [number, number][] = [
-  [1, 0], [-1, 0], [0, 1], [0, -1],
-  [1, 1], [1, -1], [-1, 1], [-1, -1],
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+  [1, 1],
+  [1, -1],
+  [-1, 1],
+  [-1, -1],
 ];
 
 export class FlowField {
@@ -21,7 +27,7 @@ export class FlowField {
   private dist!: Float32Array;
   private flowX!: Float32Array;
   private flowZ!: Float32Array;
-  private queue: Int32Array;
+  private queue: number[] = [];
 
   constructor(worldW: number, worldD: number, cell = 1) {
     this.cell = cell;
@@ -33,7 +39,6 @@ export class FlowField {
     this.dist = new Float32Array(this.w * this.d);
     this.flowX = new Float32Array(this.w * this.d);
     this.flowZ = new Float32Array(this.w * this.d);
-    this.queue = new Int32Array(this.w * this.d);
   }
 
   /** rasterize static obstacles (inflated by a typical enemy radius) */
@@ -102,7 +107,7 @@ export class FlowField {
           if (!this.walkable[cz * this.w + nx] || !this.walkable[nz * this.w + cx]) continue;
         }
         const step = dx !== 0 && dz !== 0 ? 1.414 : 1;
-        if (cd + step < this.dist[ni]) {
+        if (cd + step < this.dist[ni] - 1e-4) {
           this.dist[ni] = cd + step;
           this.queue[tail++] = ni;
         }
@@ -126,7 +131,8 @@ export class FlowField {
           if (nx < 0 || nz < 0 || nx >= this.w || nz >= this.d) continue;
           const ni = nz * this.w + nx;
           if (!this.walkable[ni]) continue;
-          if (dx !== 0 && dz !== 0 && (!this.walkable[cz * this.w + nx] || !this.walkable[nz * this.w + cx])) continue;
+          if (dx !== 0 && dz !== 0 && (!this.walkable[cz * this.w + nx] || !this.walkable[nz * this.w + cx]))
+            continue;
           if (this.dist[ni] < best) {
             best = this.dist[ni];
             bx = dx;
@@ -152,8 +158,12 @@ export class FlowField {
 
 /** segment-vs-obstacle-circles visibility test */
 export function losClear(
-  ax: number, az: number, bx: number, bz: number,
-  obstacles: Collider[], clearance = 0.4,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  obstacles: Collider[],
+  clearance = 0.4,
 ): boolean {
   const dx = bx - ax;
   const dz = bz - az;

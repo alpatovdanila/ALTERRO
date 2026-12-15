@@ -1,0 +1,212 @@
+#hud {
+  --health: #ff5744;
+  --xp: #ffbd55;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+  font: 600 clamp(13px, min(2.15vh, 1.3vw), 22px)/1.18 var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  background: linear-gradient(#05070bd9, transparent 15%);
+}
+#hud-top {
+  display: grid;
+  grid-template-columns: 24% 1fr 24%;
+  padding: 1.26em 2.2em;
+  gap: 1em;
+}
+#hp-label,
+#xp-label {
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+  margin-bottom: 0.55em;
+  text-shadow: 0 2px 6px #000;
+}
+#hp-num,
+#xp-num {
+  margin-left: auto;
+  font-size: 0.96em;
+  letter-spacing: 0.045em;
+}
+#hp-wrap .sign {
+  color: var(--health);
+  height: 1.3em;
+}
+#xp-wrap .sign {
+  color: var(--xp);
+  height: 1.32em;
+}
+#zone {
+  text-align: center;
+  text-shadow: 0 1px 5px #000;
+}
+#room-count {
+  font-size: 0.75em;
+  letter-spacing: 0.25em;
+  color: #ffb170;
+}
+#room-label {
+  margin-top: 0.32em;
+  font-size: 1.23em;
+  letter-spacing: 0.11em;
+}
+#hp-bar,
+#xp-bar,
+#boss-bar {
+  height: 0.65em;
+  background: #0b0e13cc;
+  box-shadow: 0 0 0 1px #bcc5cf66;
+  transform: skewX(-19deg);
+}
+#hp-fill,
+#xp-fill,
+#boss-fill {
+  height: 100%;
+  transform-origin: left center;
+  transition: transform 0.16s ease-out;
+  will-change: transform;
+}
+#hp-fill {
+  background: linear-gradient(90deg, #d6261a, var(--health));
+}
+#hp-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 2px), #14141388 calc(10% - 2px) 10%);
+}
+#xp-fill {
+  background: linear-gradient(90deg, #df8532, var(--xp));
+}
+#boss-wrap {
+  position: absolute;
+  bottom: 2em;
+  left: 31%;
+  width: 38%;
+  text-align: center;
+  text-shadow: 0 2px 8px #000;
+}
+#boss-name {
+  font-size: 1.4em;
+  margin-bottom: 0.45em;
+  letter-spacing: 0.18em;
+}
+#boss-fill {
+  background: linear-gradient(90deg, #c22216, #ff592f);
+}
+#dread-wrap {
+  position: absolute;
+  bottom: 1.55em;
+  left: 2em;
+  width: 5.45em;
+  height: 5.45em;
+  background: #080e17da;
+  border-radius: 50%;
+  box-shadow: 0 3px 22px #0007;
+}
+#dread-ring {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+#dread-ring circle {
+  fill: none;
+  stroke-width: 5;
+  stroke: #60728466;
+}
+#dread-fill {
+  stroke-dasharray: 263.9;
+  stroke-dashoffset: 263.9;
+  transition: stroke-dashoffset 0.15s;
+}
+#dread-icon {
+  position: absolute;
+  top: 0.85em;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--relic);
+}
+#dread-icon .sign {
+  width: 2.5em;
+  height: 2.5em;
+}
+#charge-num {
+  position: absolute;
+  top: 68%;
+  width: 100%;
+  text-align: center;
+  font-size: 0.84em;
+}
+#dread-hint {
+  position: absolute;
+  top: 50%;
+  left: 108%;
+  transform: translateY(-50%);
+  text-shadow: 0 2px 5px #000;
+  white-space: nowrap;
+}
+.charged {
+  outline: 2px solid var(--relic);
+  box-shadow: 0 0 0.85em color-mix(in srgb, var(--relic) 58%, transparent);
+}
+#exit {
+  position: absolute;
+  top: 16%;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #a0ffcb;
+  text-align: center;
+  text-shadow: 0 1px 5px #000;
+  font-size: 0.92em;
+  letter-spacing: 0.16em;
+}
+#exit svg {
+  display: block;
+  margin: 0 auto 0.18em;
+  transform: rotate(180deg);
+}
+@media (max-width: 800px) {
+  #hud-top {
+    padding: 1em;
+    grid-template-columns: 28% 1fr 28%;
+  }
+  #hud {
+    font-size: clamp(10px, 1.6vw, 13px);
+  }
+  #room-label {
+    font-size: 1em;
+  }
+  #hp-label,
+  #xp-label {
+    gap: 0.28em;
+  }
+  #dread-wrap {
+    bottom: 1em;
+    left: 1em;
+  }
+}
+@media (max-width: 560px) {
+  #hp-label,
+  #xp-label {
+    font-size: 0;
+  }
+  #hp-num,
+  #level-num,
+  #xp-num {
+    font-size: 11px;
+  }
+  #hp-num {
+    margin: 0;
+  }
+  #hp-bar,
+  #xp-bar {
+    margin-top: 0.6em;
+  }
+  #dread-hint {
+    top: -20%;
+    left: 0;
+    font-size: 0.9em;
+  }
+}

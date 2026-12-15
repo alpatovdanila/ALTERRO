@@ -76,8 +76,8 @@ atlasCanvas.width = ATLAS;
 atlasCanvas.height = ATLAS;
 const atlasTex = new THREE.CanvasTexture(atlasCanvas);
 atlasTex.colorSpace = THREE.SRGBColorSpace;
-atlasTex.magFilter = THREE.NearestFilter; // crisp pixel-art sprites
-atlasTex.minFilter = THREE.NearestFilter;
+atlasTex.magFilter = THREE.LinearFilter;
+atlasTex.minFilter = THREE.LinearFilter;
 atlasTex.generateMipmaps = false;
 
 function loadImage(url: string): Promise<HTMLImageElement> {
@@ -92,8 +92,7 @@ function loadImage(url: string): Promise<HTMLImageElement> {
 /** resolves when the sprite atlas is assembled (boot awaits this) */
 export const particlesReady = (async () => {
   const ctx = atlasCanvas.getContext('2d')!;
-  const seq = (base: string, n: number) =>
-    Array.from({ length: n }, (_, i) => `particles/${base}_${i}.png`);
+  const seq = (base: string, n: number) => Array.from({ length: n }, (_, i) => `particles/${base}_${i}.png`);
   const families: [string, string[]][] = [
     ['explosion', seq('explosion', 16)],
     ['smoke', seq('big_smoke', 12)],
@@ -107,8 +106,9 @@ export const particlesReady = (async () => {
   const put = (img: CanvasImageSource, i: number) => {
     ctx.drawImage(img, (i % GRID) * CELL, Math.floor(i / GRID) * CELL, CELL, CELL);
   };
-  for (const [name, urls] of families) {
-    const imgs = await Promise.all(urls.map(loadImage));
+  const sheets = await Promise.all(families.map(([, urls]) => Promise.all(urls.map(loadImage))));
+  for (const [i, [name]] of families.entries()) {
+    const imgs = sheets[i];
     ANIMS[name] = { start: cell, count: imgs.length };
     for (const img of imgs) put(img, cell++);
   }
@@ -127,9 +127,11 @@ export const particlesReady = (async () => {
 function cellRect(index: number): [number, number, number, number] {
   const col = index % GRID;
   const row = Math.floor(index / GRID);
-  return [col / GRID, 1 - (row + 1) / GRID, 1 / GRID, 1 / GRID];
+  const inset = 0.5 / ATLAS;
+  return [col / GRID + inset, 1 - (row + 1) / GRID + inset, 1 / GRID - inset * 2, 1 / GRID - inset * 2];
 }
 
+const frames = Array.from({ length: GRID * GRID }, (_, i) => cellRect(i));
 const tmpMat = new THREE.Matrix4();
 const tmpQ = new THREE.Quaternion();
 const tmpQ2 = new THREE.Quaternion();
@@ -176,10 +178,8 @@ class Pool {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 10;
     scene.add(this.mesh);
-    for (let i = 0; i < max; i++) {
-      this.ps.push(makeP());
-      this.write(i);
-    }
+    this.mesh.count = 0;
+    for (let i = 0; i < max; i++) this.ps.push(makeP());
   }
 
   setCamera(cam: THREE.Camera) {
@@ -198,7 +198,7 @@ class Pool {
     const k = 1 - p.life / p.maxLife;
     // flipbook: advance through the frame range over the lifetime
     const frame = p.frame0 + Math.min(p.frameCount - 1, Math.floor(k * p.frameCount));
-    const rect = cellRect(frame);
+    const rect = frames[frame];
     this.uvAttr.setXYZW(i, rect[0], rect[1], rect[2], rect[3]);
     const size = p.size0 + (p.size1 - p.size0) * k;
     let sx = size;
@@ -226,8 +226,9 @@ class Pool {
   }
 
   spawn(anim: string): P {
-    const p = this.ps[this.cursor];
-    this.cursor = (this.cursor + 1) % this.ps.length;
+    const full = this.mesh.count === this.ps.length;
+    const p = this.ps[full ? this.cursor : this.mesh.count++];
+    if (full) this.cursor = (this.cursor + 1) % this.ps.length;
     p.active = true;
     p.jitter = 0;
     p.stretch = false;
@@ -245,14 +246,16 @@ class Pool {
 
   update(dt: number, rand: () => number) {
     let dirty = false;
-    for (let i = 0; i < this.ps.length; i++) {
+    for (let i = 0; i < this.mesh.count; i++) {
       const p = this.ps[i];
       if (!p.active) continue;
       dirty = true; // an active particle means the buffer changed this frame
       p.life -= dt;
       if (p.life <= 0) {
         p.active = false;
-        this.write(i);
+        this.ps[i] = this.ps[--this.mesh.count];
+        this.ps[this.mesh.count] = p;
+        i--;
         continue;
       }
       if (p.jitter > 0) {
@@ -296,6 +299,13 @@ export class Particles {
     this.smoke = new Pool(scene, SMOKE_MAX, THREE.NormalBlending, 0.34);
   }
 
+  clear() {
+    for (const pool of [this.add, this.smoke]) {
+      pool.mesh.count = 0;
+      pool.cursor = 0;
+    }
+  }
+
   setCamera(cam: THREE.Camera) {
     this.add.setCamera(cam);
     this.smoke.setCamera(cam);
@@ -308,7 +318,11 @@ export class Particles {
       p.pos.copy(pos);
       const a = this.rand() * Math.PI * 2;
       const up = 1 + this.rand() * 3;
-      p.vel.set(Math.cos(a) * spread * (1 + this.rand() * 3), up, Math.sin(a) * spread * (1 + this.rand() * 3));
+      p.vel.set(
+        Math.cos(a) * spread * (1 + this.rand() * 3),
+        up,
+        Math.sin(a) * spread * (1 + this.rand() * 3),
+      );
       if (dir) p.vel.addScaledVector(dir, 3 + this.rand() * 4);
       p.maxLife = p.life = 0.25 + this.rand() * 0.3;
       p.size0 = 0.06 + this.rand() * 0.05;
@@ -321,11 +335,19 @@ export class Particles {
   }
 
   /** slow gray smoke — muzzle wisps, exhaust stacks, aftermath */
-  puff(pos: THREE.Vector3, n: number, opts: { size?: number; rise?: number; dark?: boolean; life?: number } = {}) {
+  puff(
+    pos: THREE.Vector3,
+    n: number,
+    opts: { size?: number; rise?: number; dark?: boolean; life?: number } = {},
+  ) {
     for (let i = 0; i < n; i++) {
       const p = this.smoke.spawn('smoke');
       p.pos.set(pos.x + (this.rand() - 0.5) * 0.2, pos.y, pos.z + (this.rand() - 0.5) * 0.2);
-      p.vel.set((this.rand() - 0.5) * 0.6, (opts.rise ?? 1) * (0.7 + this.rand() * 0.7), (this.rand() - 0.5) * 0.6);
+      p.vel.set(
+        (this.rand() - 0.5) * 0.6,
+        (opts.rise ?? 1) * (0.7 + this.rand() * 0.7),
+        (this.rand() - 0.5) * 0.6,
+      );
       p.maxLife = p.life = (opts.life ?? 1.2) * (0.7 + this.rand() * 0.6);
       const s = opts.size ?? 1;
       p.size0 = 0.3 * s;
@@ -344,7 +366,11 @@ export class Particles {
       const p = this.smoke.spawn('smoke');
       p.pos.copy(pos);
       const a = this.rand() * Math.PI * 2;
-      p.vel.set(Math.cos(a) * (0.5 + this.rand()), 0.4 + this.rand() * 0.8, Math.sin(a) * (0.5 + this.rand()));
+      p.vel.set(
+        Math.cos(a) * (0.5 + this.rand()),
+        0.4 + this.rand() * 0.8,
+        Math.sin(a) * (0.5 + this.rand()),
+      );
       p.maxLife = p.life = 0.5 + this.rand() * 0.4;
       p.size0 = 0.2;
       p.size1 = 0.6 + this.rand() * 0.3;
@@ -390,7 +416,11 @@ export class Particles {
   electric(pos: THREE.Vector3, n: number, color = 0x9adfff) {
     for (let i = 0; i < n; i++) {
       const p = this.add.spawn('effect');
-      p.pos.set(pos.x + (this.rand() - 0.5) * 0.3, pos.y + (this.rand() - 0.5) * 0.3, pos.z + (this.rand() - 0.5) * 0.3);
+      p.pos.set(
+        pos.x + (this.rand() - 0.5) * 0.3,
+        pos.y + (this.rand() - 0.5) * 0.3,
+        pos.z + (this.rand() - 0.5) * 0.3,
+      );
       p.vel.set(0, 0, 0);
       p.maxLife = p.life = 0.1 + this.rand() * 0.15;
       p.size0 = 0.09 + this.rand() * 0.08;

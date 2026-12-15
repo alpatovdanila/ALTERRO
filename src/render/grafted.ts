@@ -1,0 +1,119 @@
+import * as T from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import type { EnemyDef } from '../data/enemies';
+import { contact, halo } from './kit';
+
+export interface AnimRig {
+  legL?: T.Object3D;
+  legR?: T.Object3D;
+  legL2?: T.Object3D;
+  legR2?: T.Object3D;
+  armL?: T.Object3D;
+  armR?: T.Object3D;
+  torso?: T.Object3D;
+  head?: T.Object3D;
+  extra?: T.Object3D;
+}
+
+export interface BuiltMesh {
+  root: T.Group;
+  flashMats: T.MeshStandardMaterial[];
+  eyeMats: T.MeshBasicMaterial[];
+  rig: AnimRig;
+}
+
+const prototypes = new Map<string, T.Object3D>();
+const skin = new T.MeshStandardMaterial({ vertexColors: true, metalness: 0.27, roughness: 0.55 });
+const eye = new T.MeshBasicMaterial();
+const joints = new Set(['head', 'torso', 'legL', 'legR', 'legL2', 'legR2', 'armL', 'armR', 'extra']);
+
+export const graftedReady = new GLTFLoader()
+  .loadAsync(import.meta.env.BASE_URL + 'models/grafted.glb')
+  .then(({ scene }) => {
+    for (const body of scene.children) {
+      body.traverse((o) => {
+        if (!(o instanceof T.Mesh)) return;
+        o.material = o.material.name === 'Iris' ? eye : skin;
+        o.castShadow = o.receiveShadow = true;
+      });
+      prototypes.set(body.name, body);
+    }
+  });
+
+export function fallenCrew(variant: number) {
+  return prototypes.get('crew' + (variant % 3))!.clone();
+}
+
+// Joint names and bind offsets come from the Blender file. The same hierarchy
+// drives walking, attack anticipation and detachable limbs in the physics sim.
+function assembleEnemy(def: EnemyDef) {
+  const root = new T.Group();
+  const body = prototypes.get(def.id)!.clone();
+  body.scale.setScalar(def.behavior === 'boss' ? 1 : def.scale * (def.behavior === 'swarm' ? 1.18 : 1));
+  root.add(body);
+  contact(root, def.radius * 4.3);
+  const rig: AnimRig = {};
+  const paint = skin.clone();
+  const lens = eye.clone();
+  lens.color.setHex(def.eyeColor).multiplyScalar(3);
+  body.traverse((o) => {
+    const joint = o.name.split('_').pop()!;
+    if (joint === 'sac') root.userData.sac = o;
+    if (joints.has(joint)) rig[joint as keyof AnimRig] = o;
+    if (o instanceof T.Mesh) {
+      if (o.material === skin) o.material = paint;
+      if (o.material === eye) o.material = lens;
+    }
+  });
+  if (rig.head) halo(rig.head, def.eyeColor, 0, 0.074, 0.34, 0.78, 0.42);
+  if (def.behavior === 'boss') {
+    root.userData.stackL = new T.Vector3(-0.71, 3.06, -0.67);
+    root.userData.stackR = new T.Vector3(0.71, 3.06, -0.67);
+    halo(rig.torso!, def.eyeColor, 0, 1.21, 1.12, 2.4, 0.51);
+  }
+  // Save bind transforms once. A detached joint may spend the rest of the
+  // room in the physics world, so recycle the rig only after debris clears.
+  const neutral = { ...rig };
+  const bind = [...Object.values(rig), root.userData.sac as T.Object3D | undefined]
+    .filter((o): o is T.Object3D => !!o)
+    .map((o) => ({
+      o,
+      parent: o.parent!,
+      position: o.position.clone(),
+      quaternion: o.quaternion.clone(),
+      scale: o.scale.clone(),
+    }));
+  return {
+    root,
+    rig,
+    flashMats: [paint],
+    eyeMats: [lens],
+    release() {
+      root.removeFromParent();
+      root.rotation.set(0, 0, 0);
+      root.scale.setScalar(1);
+      root.visible = true;
+      paint.emissive.set(0);
+      lens.color.setHex(def.eyeColor).multiplyScalar(3);
+      for (const b of bind) {
+        if (b.o.parent !== b.parent) b.parent.add(b.o);
+        b.o.position.copy(b.position);
+        b.o.quaternion.copy(b.quaternion);
+        b.o.scale.copy(b.scale);
+      }
+      Object.assign(rig, neutral);
+      pool(def).push(this);
+    },
+  };
+}
+
+const rigs = new Map<string, ReturnType<typeof assembleEnemy>[]>();
+function pool(def: EnemyDef): ReturnType<typeof assembleEnemy>[] {
+  let available = rigs.get(def.id);
+  if (!available) rigs.set(def.id, (available = []));
+  return available;
+}
+
+export function buildEnemy(def: EnemyDef) {
+  return pool(def).pop() ?? assembleEnemy(def);
+}

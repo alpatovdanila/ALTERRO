@@ -1,0 +1,301 @@
+import * as THREE from 'three';
+import type { Enemy, Game, Destructible } from './game';
+import type { Projectile } from './entities';
+import { buildBolt, buildMortarOrb, buildGlob } from '../render/meshes';
+import { HALF_D, HALF_W, sweep } from './arena';
+import { sfx } from '../core/sfx';
+
+type Kind = number | 'glob' | 'mortar';
+type Shot = Projectile & { kind: Kind };
+const reserves = new Map<Kind, Shot[]>();
+const up = new THREE.Vector3(0, 1, 0);
+const single = [0],
+  pair = [-0.17, 0.17];
+
+function reserve(kind: Kind) {
+  let pool = reserves.get(kind);
+  if (!pool) {
+    pool = [];
+    reserves.set(kind, pool);
+  }
+  return pool;
+}
+
+// Kind-specific pools keep meshes, hit sets and transforms between rooms.
+// A free shot must never retain a reference to an enemy or a live light.
+function makeShot(kind: Kind): Shot {
+  const mesh = kind === 'mortar' ? buildMortarOrb() : kind === 'glob' ? buildGlob() : buildBolt(kind);
+  return {
+    kind,
+    mesh,
+    pos: new THREE.Vector3(),
+    vel: new THREE.Vector3(),
+    damage: 0,
+    fromPlayer: typeof kind === 'number',
+    targetEnemies: false,
+    hit: new Set(),
+    life: 0,
+    pierceLeft: 0,
+    ricochetLeft: 0,
+    burnDps: 0,
+    pierceObstacles: false,
+    hitRadius: kind === 'mortar' ? 0.8 : 0.5,
+    light: null,
+  };
+}
+
+export function prepareShots() {
+  const sizes: [Kind, number][] = [
+    [0x4aa0ff, 64],
+    [0xffdf8a, 16],
+    [0xff6a3c, 8],
+    ['glob', 24],
+    ['mortar', 6],
+  ];
+  for (const [kind, count] of sizes) {
+    const pool = reserve(kind);
+    while (pool.length < count) pool.push(makeShot(kind));
+  }
+}
+
+export class Projectiles {
+  private projectiles: Shot[] = [];
+  constructor(private g: Game) {}
+
+  private spawn(
+    kind: Kind,
+    x: number,
+    z: number,
+    dir: THREE.Vector3,
+    speed: number,
+    damage: number,
+    life: number,
+  ) {
+    const p = reserve(kind).pop() ?? makeShot(kind);
+    p.pos.set(x, 0, z);
+    p.vel.copy(dir).multiplyScalar(speed);
+    p.damage = damage;
+    p.life = life;
+    p.mesh.position.set(x, 0.85, z);
+    this.g.stage.scene.add(p.mesh);
+    this.projectiles.push(p);
+    return p;
+  }
+
+  private recycle(p: Shot) {
+    p.mesh.removeFromParent();
+    this.g.stage.releaseLight(p.light);
+    p.light = null;
+    p.hit.clear();
+    reserve(p.kind).push(p);
+  }
+
+  clear() {
+    for (const p of this.projectiles) this.recycle(p);
+    this.projectiles.length = 0;
+  }
+
+  fireVolley(target: Enemy) {
+    const dir = new THREE.Vector3().subVectors(target.pos, this.g.playerPos).setY(0).normalize();
+    this.g.facing = Math.atan2(dir.x, dir.z);
+    const n = this.g.stats.multishot;
+    const spread = 0.14;
+    for (let i = 0; i < n; i++) {
+      const off = (i - (n - 1) / 2) * spread;
+      const d = dir.clone().applyAxisAngle(up, off);
+      // Twin Barrel doctrine: every bolt is a parallel PAIR (side by side,
+      // same heading — not a spread), and every future volley upgrade keeps it
+      const lateral = this.g.trait === 'twinbarrel' ? pair : single;
+      const right = new THREE.Vector3(d.z, 0, -d.x);
+      const overload = this.g.overloadT > 0;
+      for (const lat of lateral) {
+        // Overload is a FIXED-power mode: base damage, no crit/burn/pierce/
+        // ricochet, fixed rate. Only projectile COUNT (multishot + twin barrel)
+        // carries through — damage/ROF/modifier upgrades do NOT stack with it.
+        const crit = overload ? false : this.g.rng.chance(this.g.stats.critChance);
+        const boltColor = overload ? 0x4aa0ff : crit ? 0xff6a3c : 0xffdf8a;
+        const ox = this.g.playerPos.x + right.x * lat;
+        const oz = this.g.playerPos.z + right.z * lat;
+        const damage = overload
+          ? this.g.baseDamage * this.g.ultPotency
+          : this.g.stats.damage * (crit ? 2 : 1);
+        const p = this.spawn(boltColor, ox, oz, d, 18, damage, 2.2);
+        p.mesh.rotation.y = Math.atan2(d.x, d.z);
+        p.pierceObstacles = overload;
+        p.pierceLeft = overload ? 0 : this.g.stats.pierce;
+        p.ricochetLeft = overload ? 0 : this.g.stats.ricochet;
+        p.burnDps = overload ? 0 : this.g.stats.burnDps;
+        p.light = this.g.stage.lendLight(overload ? 0x4aa0ff : 0xffb054, 6, 5);
+      }
+    }
+    // firing has a body: recoil, flash, brass, sparks, smoke — and a rumble
+    // that grows with the weight of the volley
+    const volleyBolts = n * (this.g.trait === 'twinbarrel' ? 2 : 1);
+    this.g.recoil = 0.14;
+    this.g.stage.muzzleFlash(this.g.playerPos.x, this.g.playerPos.z);
+    // Overload rattles the whole screen — real mayhem, twice the rumble
+    const shakeMul = this.g.overloadT > 0 ? 2.2 : 1;
+    this.g.stage.addShake(Math.min(0.17, 0.05 + volleyBolts * 0.018) * shakeMul);
+    const fwd = new THREE.Vector3(Math.sin(this.g.facing), 0, Math.cos(this.g.facing));
+    const muzzle = this.g.playerPos.clone().addScaledVector(fwd, 0.75);
+    muzzle.y = 1.05;
+    this.g.particles.sparks(muzzle, 3, fwd, 0.5);
+    this.g.particles.puff(muzzle, 1, { size: 0.55, life: 0.8 });
+    const right = new THREE.Vector3(Math.cos(this.g.facing), 0, -Math.sin(this.g.facing));
+    const eject = this.g.playerPos.clone().addScaledVector(right, 0.4);
+    eject.y = 1;
+    this.g.gore.burst(eject, () => this.g.rng.next(), 1, 0.45, 'brass');
+    sfx.shot();
+  }
+
+  fireEnemyGlob(from: Enemy, targetPos: THREE.Vector3, atEnemies: boolean, angleOffset = 0) {
+    const dir = new THREE.Vector3().subVectors(targetPos, from.pos).setY(0).normalize();
+    if (angleOffset !== 0) dir.applyAxisAngle(up, angleOffset);
+    const p = this.spawn(
+      'glob',
+      from.pos.x,
+      from.pos.z,
+      dir,
+      6.98 * this.g.rules.shotSpeed,
+      from.damage * (atEnemies ? 2 : 1),
+      3.5,
+    );
+    p.targetEnemies = atEnemies;
+    p.hit.add(from);
+    p.light = angleOffset === 0 ? this.g.stage.lendLight(0x9dff4a, 5, 4) : null;
+    if (angleOffset === 0) sfx.enemyShot();
+  }
+
+  /** turret mortar: big, slow, glowing — the whole point is walking out of the way */
+  fireMortar(from: Enemy, targetPos: THREE.Vector3) {
+    const dir = new THREE.Vector3().subVectors(targetPos, from.pos).setY(0).normalize();
+    const p = this.spawn(
+      'mortar',
+      from.pos.x,
+      from.pos.z,
+      dir,
+      3.3 * this.g.rules.shotSpeed,
+      from.damage,
+      14,
+    );
+    p.targetEnemies = from.frenzied;
+    p.hit.add(from);
+    p.light = this.g.stage.lendLight(0xff8038, 8, 5);
+    const muzzle = from.pos.clone().setY(1);
+    this.g.particles.sparks(muzzle, 4, dir, 0.6);
+    this.g.particles.puff(muzzle, 2, { size: 0.8, dark: true });
+    sfx.mortarShot();
+  }
+
+  private impact(p: Projectile, e: Enemy) {
+    p.hit.add(e);
+    const impactDir = p.vel.clone().setY(0).normalize();
+    const isCrit = p.fromPlayer && p.damage > this.g.stats.damage;
+    if (isCrit) this.g.stage.addShake(0.08); // big hits rumble
+    this.g.damageEnemy(e, p.damage, p.fromPlayer ? 'player' : 'enemy', {
+      dir: impactDir,
+      kbForce: isCrit ? 5.2 : 3.2, // crits shove HARD
+    });
+    if (p.burnDps > 0 && e.hp > 0) {
+      e.burnT = 3;
+      e.burnDps = Math.max(e.burnDps, p.burnDps);
+    }
+    const wound = e.pos.clone().setY(0.7 * e.def.scale);
+    if (e.def.gore === 'machine') {
+      // armor-piercing impact (sparks come from damageEnemy): parts, oil
+      this.g.gore.burst(wound, () => this.g.rng.next(), 3, 0.6, 'metal', impactDir);
+      this.g.gore.splat(e.pos.x, e.pos.z, () => this.g.rng.next(), 1, 0.6, true);
+    } else {
+      // wet impact: meat chips off, mist hangs, spatter walks away from the wound
+      this.g.gore.burst(wound, () => this.g.rng.next(), 5, 0.65, 'meat', impactDir);
+      this.g.particles.mist(wound, 3);
+      this.g.gore.splat(e.pos.x, e.pos.z, () => this.g.rng.next(), 2, 0.7);
+      if (this.g.rng.chance(0.35)) {
+        this.g.gore.spray(e.pos.x, e.pos.z, impactDir.x, impactDir.z, 3, 0.6);
+      }
+    }
+  }
+
+  // Resolve the closest contact along the full displacement. A glancing
+  // shot can no longer skip a thin prop, or strike a target behind it.
+  private fly(p: Projectile, dt: number) {
+    const { x, z } = p.pos,
+      dx = p.vel.x * dt,
+      dz = p.vel.z * dt;
+    const g = this.g;
+    let first = Infinity;
+    let prop: Destructible | undefined;
+    let enemy: Enemy | undefined;
+    let player = false;
+    if (!p.pierceObstacles) {
+      for (const d of g.destructibles) {
+        const t = sweep(x, z, dx, dz, d.pos.x, d.pos.z, d.r + 0.15);
+        if (t < first) {
+          first = t;
+          prop = d;
+        }
+      }
+      for (const o of g.solidObstacles) {
+        const t = sweep(x, z, dx, dz, o.x, o.z, o.r);
+        if (t < first) {
+          first = t;
+          prop = undefined;
+        }
+      }
+    }
+    if (p.fromPlayer || p.targetEnemies) {
+      for (const e of g.enemies) {
+        if (e.state === 'spawn' || p.hit.has(e)) continue;
+        const t = sweep(x, z, dx, dz, e.pos.x, e.pos.z, e.radius + 0.18);
+        if (t < first) {
+          first = t;
+          enemy = e;
+          prop = undefined;
+        }
+      }
+    } else {
+      const t = sweep(x, z, dx, dz, g.playerPos.x, g.playerPos.z, p.hitRadius);
+      if (t < first) {
+        first = t;
+        player = true;
+        prop = undefined;
+      }
+    }
+    p.pos.addScaledVector(p.vel, dt * Math.min(first, 1));
+    if (prop) g.damageDestructible(prop, p.damage);
+    if (player) g.damagePlayer(p.damage);
+    if (enemy) {
+      this.impact(p, enemy);
+      if (p.pierceLeft > 0) {
+        p.pierceLeft--;
+        return true;
+      }
+      if (p.ricochetLeft > 0) {
+        const next = g.nearestEnemy(p.pos, p.hit);
+        if (next && p.pos.distanceToSquared(next.pos) < 81) {
+          p.ricochetLeft--;
+          const speed = p.vel.length();
+          p.vel.subVectors(next.pos, p.pos).setY(0).setLength(speed);
+          p.mesh.rotation.y = Math.atan2(p.vel.x, p.vel.z);
+          return true;
+        }
+      }
+    }
+    return first === Infinity && Math.abs(p.pos.x) < HALF_W - 0.2 && Math.abs(p.pos.z) < HALF_D - 0.2;
+  }
+
+  update(dt: number) {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.life -= dt;
+      if (p.life > 0 && this.fly(p, dt)) {
+        p.light?.position.set(p.pos.x, 0.85, p.pos.z);
+        p.mesh.position.set(p.pos.x, 0.85, p.pos.z);
+        continue;
+      }
+      if (p.fromPlayer && p.life > 0) this.g.particles.sparks(p.pos.clone().setY(0.6), 4, undefined, 0.8);
+      this.recycle(p);
+      this.projectiles.splice(i, 1);
+    }
+  }
+}

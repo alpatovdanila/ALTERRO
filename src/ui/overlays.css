@@ -1,0 +1,281 @@
+/* ---------- fullscreen FX overlays ---------- */
+#fx-flash,
+#fx-red,
+#fx-choir,
+#fx-fade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+}
+#fx-flash {
+  background: #fffbe8;
+  z-index: 40;
+}
+#fx-red {
+  /* the ONE event that flashes the screen: the crusader taking a hit */
+  background: radial-gradient(ellipse at center, rgba(150, 8, 8, 0.1) 28%, rgba(200, 14, 8, 0.78) 100%);
+  z-index: 30;
+  transition: opacity 0.09s linear;
+}
+#fx-choir {
+  background: radial-gradient(ellipse at center, transparent 55%, rgba(190, 0, 0, 0.4) 100%);
+  z-index: 30;
+  transition: opacity 0.5s linear;
+}
+#fx-fade {
+  background: #000;
+  z-index: 50;
+  transition: opacity 0.35s linear;
+}
+
+/* ---------- orbital strike targeting (screen space) ---------- */
+.strike-frame {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 36;
+  pointer-events: none;
+  width: 97vw;
+  height: 95vh;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--ember);
+  box-shadow:
+    0 0 18px rgba(255, 123, 28, 0.5),
+    inset 0 0 18px rgba(255, 123, 28, 0.2);
+  animation: acquire-targets 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: opacity 0.3s linear;
+}
+@keyframes acquire-targets {
+  from {
+    transform: translate(-50%, -50%) scale(0.035);
+  }
+  to {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+.strike-frame.locked {
+  opacity: 0;
+}
+.strike-mark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  will-change: translate;
+  z-index: 36;
+  pointer-events: none;
+  width: 65px;
+  height: 73px;
+  margin: -36px 0 0 -32px;
+  border: 5px solid var(--ember);
+  box-shadow:
+    0 0 16px rgba(255, 123, 28, 0.9),
+    inset 0 0 14px rgba(255, 123, 28, 0.45);
+  animation: mark-pop 0.16s ease-out;
+}
+/* diagonal reticle lines crossing the locked target — a hard "acquired" X */
+.strike-mark::before,
+.strike-mark::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 150%;
+  height: 3px;
+  margin: -1.5px 0 0 -75%;
+  background: var(--ember);
+  transform-origin: center;
+  box-shadow: 0 0 7px rgba(255, 123, 28, 0.85);
+  opacity: 0.75;
+}
+.strike-mark::before {
+  transform: rotate(45deg);
+}
+.strike-mark::after {
+  transform: rotate(-45deg);
+}
+@keyframes mark-pop {
+  0% {
+    scale: 2.6;
+    opacity: 0;
+  }
+  100% {
+    scale: 1;
+    opacity: 1;
+  }
+}
+
+/* ---------- screen-edge states ---------- */
+#edge-low,
+#edge-ult {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 32;
+  opacity: 0;
+  transition: opacity 0.4s linear;
+}
+#edge-low {
+  box-shadow: inset 0 0 90px 30px rgba(190, 16, 10, 0.75);
+}
+#edge-low.on {
+  opacity: 1;
+  animation: low-pulse 1s ease-in-out infinite;
+}
+@keyframes low-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+#edge-ult {
+  box-shadow: inset 0 0 80px 22px color-mix(in srgb, var(--relic) 45%, transparent);
+}
+#edge-ult.on {
+  opacity: 1;
+  animation: ult-breathe 1.6s ease-in-out infinite;
+}
+@keyframes ult-breathe {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+/* ---------- center announcements ---------- */
+#announce {
+  position: absolute;
+  top: 24%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 34;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-family: var(--font-display);
+  font-size: min(4vw, 5vh);
+  letter-spacing: 0.075em;
+  color: var(--bone);
+  text-shadow:
+    0 3px 6px #000,
+    0 0 30px #000;
+  opacity: 0;
+  white-space: nowrap;
+  text-align: center;
+}
+/* a smaller centered hint sitting under the big announcement line */
+#announce .ann-sub {
+  margin-top: 6px;
+  font-size: min(3vw, 2.1vh);
+  letter-spacing: 3px;
+  color: var(--bone);
+  text-shadow: 2px 2px 0 #000;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+#announce.show {
+  animation: announce-pop 1.6s ease-out forwards;
+}
+@keyframes announce-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.1);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -55%) scale(0.98);
+  }
+}
+
+/* ---------- Overload final-seconds countdown ---------- */
+#ult-timer {
+  position: absolute;
+  top: 20%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 35;
+  pointer-events: none;
+  font-family: var(--font-display);
+  font-size: min(7vh, 60px);
+  letter-spacing: 4px;
+  color: #bfe0ff;
+  text-shadow:
+    3px 3px 0 #000,
+    0 0 30px rgba(74, 160, 255, 0.95);
+}
+#ult-timer.tick {
+  animation: ult-tick 0.5s ease-out;
+}
+@keyframes ult-tick {
+  0% {
+    opacity: 0.2;
+    transform: translate(-50%, -50%) scale(1.7);
+  }
+  30% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+/* ---------- dev overlays: perf monitor (F3) + GTAO tuning (F4) ---------- */
+#perf {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 60;
+  pointer-events: none;
+  white-space: pre;
+  font:
+    12px/1.55 Consolas,
+    'Courier New',
+    monospace;
+  color: #9fc79f;
+  background: rgba(7, 7, 8, 0.72);
+  padding: 8px 12px;
+}
+#gtao-panel {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 60;
+  width: 240px;
+  font-family: var(--font-body);
+  font-size: 13px;
+  color: var(--bone);
+  background: rgba(10, 10, 12, 0.88);
+  padding: 12px 14px;
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
+}
+#gtao-title {
+  font-family: var(--font-display);
+  font-size: 13px;
+  letter-spacing: 2px;
+  color: var(--ember);
+  margin-bottom: 4px;
+}
+#gtao-panel label {
+  display: flex;
+  justify-content: space-between;
+  margin: 8px 0 2px;
+  color: var(--ash);
+  letter-spacing: 1px;
+  font-size: 12px;
+}
+#gtao-panel label span {
+  color: var(--bone);
+}
+#gtao-panel input[type='range'] {
+  width: 100%;
+  accent-color: var(--blood-hot);
+}

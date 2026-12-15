@@ -55,7 +55,7 @@ const LIB: Record<string, SoundDef> = {
   grunt: { files: nums('scream', 0, 4, '.wav'), vol: 0.65, rate: 0.58, rateVar: 0.07, throttle: 260 },
   // heavy: power armor, not sneakers — loud, pitched down
   stepDirt: { files: nums('stepdirt', 0, 9, '.wav'), vol: 0.62, rate: 0.8, rateVar: 0.1, throttle: 180 },
-  stepStone: { files: nums('stepstone', 0, 2, '.ogg'), vol: 0.7, rate: 0.75, rateVar: 0.1, throttle: 180 },
+  stepStone: { files: nums('stepdirt', 0, 4, '.wav'), vol: 0.7, rate: 0.75, rateVar: 0.1, throttle: 180 },
 };
 
 const STREAMS = ['theme.mp3', 'menu.mp3', 'ambience.wav'];

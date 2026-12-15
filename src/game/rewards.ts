@@ -1,0 +1,177 @@
+import * as THREE from 'three';
+import type { Game, Enemy } from './game';
+import type { Orb, XpMote } from './entities';
+import { buildOrb, buildXpMote } from '../render/meshes';
+import { sfx } from '../core/sfx';
+
+const motes: XpMote[] = [];
+const heals: Orb[] = [];
+const dir = new THREE.Vector3();
+
+export function preparePickups() {
+  while (motes.length < 24)
+    motes.push({ mesh: buildXpMote(), pos: new THREE.Vector3(), xp: 0, flying: false, flyT: 0, t: 0 });
+  while (heals.length < 6) heals.push({ mesh: buildOrb(), pos: new THREE.Vector3(), t: 0 });
+}
+
+export class Rewards {
+  pendingLevelUps = 0;
+  private moteCombo = 0;
+  private moteGraceT = 0;
+  private harvest = 0;
+  private ceremonyT = 0;
+  private orbs: Orb[] = [];
+  private xpMotes: XpMote[] = [];
+  constructor(private g: Game) {}
+
+  clear(bank: boolean) {
+    for (const m of this.xpMotes) {
+      if (bank) this.grantXp(m.xp);
+      m.mesh.removeFromParent();
+      motes.push(m);
+    }
+    for (const o of this.orbs) {
+      o.mesh.removeFromParent();
+      heals.push(o);
+    }
+    this.orbs.length = this.xpMotes.length = 0;
+    this.harvest = this.ceremonyT = this.moteGraceT = this.moteCombo = 0;
+  }
+
+  drop(e: Enemy) {
+    if (e.def.xp > 0) {
+      const m = motes.pop() ?? {
+        mesh: buildXpMote(),
+        pos: new THREE.Vector3(),
+        xp: 0,
+        flying: false,
+        flyT: 0,
+        t: 0,
+      };
+      m.pos.set(e.pos.x, 0.3, e.pos.z);
+      m.mesh.position.copy(m.pos);
+      m.xp = e.def.xp;
+      m.flying = false;
+      m.flyT = 0;
+      m.t = this.g.rng.range(0, 6.28);
+      this.g.stage.scene.add(m.mesh);
+      this.xpMotes.push(m);
+    }
+    if (this.g.rng.chance(0.1)) {
+      const orb = heals.pop() ?? { mesh: buildOrb(), pos: new THREE.Vector3(), t: 0 };
+      orb.pos.set(e.pos.x, 0, e.pos.z);
+      orb.mesh.position.set(e.pos.x, 0.4, e.pos.z);
+      orb.t = 0;
+      this.g.stage.scene.add(orb.mesh);
+      this.orbs.push(orb);
+    }
+  }
+
+  collect() {
+    this.harvest = 0.9;
+  }
+
+  update(dt: number) {
+    this.updateOrbs(dt);
+    this.updateXpMotes(dt);
+    if (this.harvest > 0) {
+      this.harvest -= dt;
+      if (this.harvest <= 0) for (const m of this.xpMotes) m.flying = true;
+    }
+    // level-up sequence: motes stream in → the moment lands (riff, banner,
+    // gold ring) → only then the Rite Wheel appears
+    this.moteGraceT = Math.max(0, this.moteGraceT - dt);
+    if (
+      this.pendingLevelUps > 0 &&
+      this.xpMotes.length === 0 &&
+      this.moteGraceT <= 0 &&
+      this.ceremonyT <= 0
+    ) {
+      this.ceremonyT = 1.35;
+      sfx.levelUpRiff();
+      this.g.stage.ring(this.g.playerPos, 4.5, 0xd8c25a, 0.9, this.g.playerPos); // rides with the player
+      this.g.stage.addShake(0.3);
+      this.g.particles.electric(this.g.playerPos.clone().setY(1.2), 10, 0xd8c25a);
+      this.g.events.onCeremony();
+    }
+    if (this.ceremonyT > 0) {
+      this.ceremonyT -= dt;
+      if (this.g.rng.chance(dt * 24)) this.g.particles.ember(this.g.playerPos.clone().setY(0.4), 2);
+      if (this.ceremonyT <= 0) this.consumeLevelUp();
+    }
+  }
+
+  private grantXp(n: number) {
+    this.g.xp += n;
+    while (this.g.xp >= this.g.xpNext) {
+      this.g.xp -= this.g.xpNext;
+      this.g.level++;
+      // steep curve: ~1 level per room early, ~1 per 2 rooms by the deep floors
+      this.g.xpNext = 10 + (this.g.level - 1) * 18;
+      this.pendingLevelUps++;
+    }
+    // the wheel does NOT open here — the ceremony in update() paces it
+  }
+
+  consumeLevelUp(): boolean {
+    if (this.pendingLevelUps <= 0) return false;
+    this.pendingLevelUps--;
+    this.g.events.onLevelUp();
+    return true;
+  }
+
+  private updateXpMotes(dt: number) {
+    for (let i = this.xpMotes.length - 1; i >= 0; i--) {
+      const m = this.xpMotes[i];
+      m.t += dt;
+      if (!m.flying) {
+        // idle glitter where it fell
+        m.mesh.position.set(m.pos.x, 0.3 + Math.sin(m.t * 3) * 0.06, m.pos.z);
+        m.mesh.rotation.y += dt * 2;
+        continue;
+      }
+      // direct homing — no inertia, so nothing can end up orbiting the player;
+      // speed ramps with flight time and a timeout hard-collects stragglers
+      m.flyT += dt;
+      dir.set(this.g.playerPos.x - m.pos.x, 0.8 - m.pos.y, this.g.playerPos.z - m.pos.z);
+      const dist = dir.length();
+      const speed = 7 + m.flyT * 26;
+      const step = speed * dt;
+      if (dist < Math.max(1.1, step) || m.flyT > 2.5) {
+        this.grantXp(m.xp);
+        this.moteCombo++;
+        this.moteGraceT = 0.45;
+        sfx.mote(this.moteCombo);
+        m.mesh.removeFromParent();
+        motes.push(m);
+        this.xpMotes.splice(i, 1);
+        continue;
+      }
+      m.pos.addScaledVector(dir.normalize(), step);
+      m.mesh.position.copy(m.pos);
+      m.mesh.rotation.y += dt * 10;
+    }
+    if (this.xpMotes.length === 0) this.moteCombo = 0;
+  }
+
+  private updateOrbs(dt: number) {
+    for (let i = this.orbs.length - 1; i >= 0; i--) {
+      const o = this.orbs[i];
+      o.t += dt;
+      const d = o.pos.distanceTo(this.g.playerPos);
+      if (d < 2.6) {
+        dir.subVectors(this.g.playerPos, o.pos).normalize();
+        o.pos.addScaledVector(dir, 8 * dt);
+      }
+      o.mesh.position.set(o.pos.x, 0.35 + Math.sin(o.t * 4) * 0.1, o.pos.z);
+      if (d < 0.6) {
+        this.g.playerHp = Math.min(this.g.stats.maxHp, this.g.playerHp + 15);
+        sfx.pickup();
+        o.mesh.removeFromParent();
+        heals.push(o);
+
+        this.orbs.splice(i, 1);
+      }
+    }
+  }
+}

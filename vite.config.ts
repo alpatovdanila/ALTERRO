@@ -38,6 +38,17 @@ function shotEndpoint(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [shotEndpoint()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('/node_modules/three/build/')) return 'three';
+          if (id.includes('/node_modules/three/examples/')) return 'three-extras';
+          if (id.includes('/node_modules/cannon-es/')) return 'physics';
+        },
+      },
+    },
+  },
   server: {
     // honor an assigned port (preview tooling) — fall back to 5173
     port: Number(process.env.PORT) || 5173,

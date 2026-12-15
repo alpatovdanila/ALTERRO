@@ -1,15 +1,17 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ALTERRO — Hollow Crusade</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Russo+One&family=Oswald:wght@500;700&display=swap"
-      rel="stylesheet"
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23ff802e' d='M1 30L12 2h8l11 28h-8L16 10 9 30ZM13 27l3-9 3 9Z'/%3E%3C/svg%3E"
     />
+    <link rel="preload" href="/models/forge.glb" as="fetch" crossorigin />
+    <link rel="preload" href="/models/marine.glb" as="fetch" crossorigin />
+    <link rel="preload" href="/models/salvage.glb" as="fetch" crossorigin />
+    <link rel="preload" href="/models/grafted.glb" as="fetch" crossorigin />
+    <title>ALTERRO — Hollow Crusade</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -33,12 +35,15 @@
       <div id="hud" class="hidden">
         <div id="hud-top">
           <div id="hp-wrap">
-            <div id="hp-label">ЗДОРОВЬЕ</div>
+            <div id="hp-label">Здоровье <b id="hp-num"></b></div>
             <div id="hp-bar"><div id="hp-fill"></div></div>
           </div>
-          <div id="room-label">ЗАЛ 1</div>
+          <div id="zone">
+            <div id="room-count"></div>
+            <div id="room-label"></div>
+          </div>
           <div id="xp-wrap">
-            <div id="xp-label">УРОВЕНЬ <span id="level-num">1</span></div>
+            <div id="xp-label">Уровень <b id="level-num">1</b><span id="xp-num"></span></div>
             <div id="xp-bar"><div id="xp-fill"></div></div>
           </div>
         </div>
@@ -51,13 +56,14 @@
             <circle class="ring-bg" cx="50" cy="50" r="42" />
             <circle class="ring-fill" id="dread-fill" cx="50" cy="50" r="42" />
           </svg>
-          <div id="dread-icon">☠</div>
+          <div id="dread-icon"></div>
+          <div id="charge-num"></div>
           <div id="dread-hint" class="hidden">ПРОБЕЛ — ВЫПУСТИТЬ</div>
         </div>
       </div>
 
       <!-- dev overlays: perf monitor (F3) + GTAO tuning (F4) -->
-      <div id="perf"></div>
+      <div id="perf" class="hidden"></div>
       <div id="gtao-panel" class="hidden"></div>
 
       <!-- modal screens (start / wheel / death / victory) -->

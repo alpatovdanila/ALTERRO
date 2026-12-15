@@ -7,3 +7,6 @@ resources/
 
 # local tooling/session config
 .claude/
+
+# Blender build scripts
+__pycache__/
