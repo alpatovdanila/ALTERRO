@@ -41,6 +41,8 @@ await play({ width, height }, false, async (p) => {
       if (PerformanceObserver.supportedEntryTypes.includes('long-animation-frame'))
         observer.observe({ type: 'long-animation-frame' });
       const all = [];
+      const impacts = [];
+      let hitCount = 0;
       const records = [];
       let before = await next();
       for (let n = 1; n <= 15; n++) {
@@ -51,6 +53,16 @@ await play({ width, height }, false, async (p) => {
         const g = a.game;
         if (n !== 1) g.loadRoom(n);
         const load = performance.now() - started;
+        // Track the impact frame plus two frames of presentation latency.
+        if (n === 1) {
+          const impact = g.shots.impact.bind(g.shots);
+          g.shots.impact = (...args) => {
+            hitCount++;
+            return impact(...args);
+          };
+        }
+        let hits = hitCount;
+        let watch = 0;
         g.invulnT = 90;
         g.playerPos.set(0, 0, 4);
         s.snapCamera(4);
@@ -70,6 +82,14 @@ await play({ width, height }, false, async (p) => {
               at: Math.round(performance.now() - started),
               frame: times.length,
             });
+          if (hits !== hitCount) {
+            hits = hitCount;
+            watch = 3;
+          }
+          if (watch > 0) {
+            impacts.push(t - before);
+            watch--;
+          }
           times.push(t - before);
           before = t;
           if (a.mode === 'upgrade') {
@@ -116,10 +136,14 @@ await play({ width, height }, false, async (p) => {
         });
       }
       all.sort((a, b) => a - b);
+      impacts.sort((a, b) => a - b);
       observer.disconnect();
       const frames = all.length;
       const overall = {
         frames,
+        hits: hitCount,
+        impactP99: impacts[Math.floor(impacts.length * 0.99)]?.toFixed(2),
+        impactMax: impacts.at(-1)?.toFixed(2),
         p50: all[Math.floor(frames * 0.5)].toFixed(2),
         p99: all[Math.floor(frames * 0.99)].toFixed(2),
         max: all.at(-1).toFixed(2),

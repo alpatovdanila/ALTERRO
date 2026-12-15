@@ -1,3 +1,4 @@
+import { changed, preparePool } from './instances';
 import * as THREE from 'three';
 import { FX_LAYER } from './pipeline';
 import { combustion, turbulence } from './atmosphere';
@@ -11,7 +12,6 @@ const ADD_MAX = 1024;
 const SMOKE_MAX = 320;
 
 interface P {
-  active: boolean;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   life: number;
@@ -36,7 +36,6 @@ interface P {
 
 function makeP(): P {
   return {
-    active: false,
     pos: new THREE.Vector3(),
     vel: new THREE.Vector3(),
     life: 0,
@@ -211,11 +210,10 @@ class Pool {
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
     // FX layer: drawn after the AO composite so GTAO can't darken sprite edges
     this.mesh.layers.set(FX_LAYER);
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    preparePool(this.mesh);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 10;
     scene.add(this.mesh);
-    this.mesh.count = 0;
     for (let i = 0; i < max; i++) this.ps.push(makeP());
   }
 
@@ -227,11 +225,6 @@ class Pool {
 
   write(i: number) {
     const p = this.ps[i];
-    if (!p.active) {
-      tmpMat.compose(p.pos, this.camQuat, tmpS.set(0, 0, 0));
-      this.mesh.setMatrixAt(i, tmpMat);
-      return;
-    }
     const k = 1 - p.life / p.maxLife;
     if (p.frame0 < 0) this.uvAttr.setXYZW(i, p.frame0, k, p.phase, 0);
     else {
@@ -268,7 +261,6 @@ class Pool {
     const full = this.mesh.count === this.ps.length;
     const p = this.ps[full ? this.cursor : this.mesh.count++];
     if (full) this.cursor = (this.cursor + 1) % this.ps.length;
-    p.active = true;
     p.jitter = 0;
     p.stretch = false;
     p.spin = 0;
@@ -282,17 +274,11 @@ class Pool {
     return p;
   }
 
-  private hadActive = false;
-
   update(dt: number, rand: () => number) {
-    let dirty = false;
     for (let i = 0; i < this.mesh.count; i++) {
       const p = this.ps[i];
-      if (!p.active) continue;
-      dirty = true; // an active particle means the buffer changed this frame
       p.life -= dt;
       if (p.life <= 0) {
-        p.active = false;
         this.ps[i] = this.ps[--this.mesh.count];
         this.ps[this.mesh.count] = p;
         i--;
@@ -316,14 +302,10 @@ class Pool {
       p.rot += p.spin * dt;
       this.write(i);
     }
-    // only re-upload when something actually moved — idle pools (menu, lulls)
-    // no longer push 1024+320 dead instances to the GPU every frame
-    if (dirty || this.hadActive) {
-      this.mesh.instanceMatrix.needsUpdate = true;
-      this.uvAttr.needsUpdate = true;
-      if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
-    }
-    this.hadActive = dirty;
+    const count = this.mesh.count;
+    changed(this.mesh.instanceMatrix, 0, count);
+    changed(this.uvAttr, 0, count);
+    changed(this.mesh.instanceColor!, 0, count);
   }
 }
 

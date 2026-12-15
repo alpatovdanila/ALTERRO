@@ -32,6 +32,15 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   assert.equal(await p.evaluate(() => window.__alterro.game.enemies.length), 0);
   await p.keyboard.press('Escape');
   assert.equal(await mode(), 'pause');
+  const monitor = p.locator('#perf');
+  const toggle = p.locator('#perf-btn');
+  assert.equal(await monitor.isVisible(), false);
+  await click('#perf-btn');
+  assert.equal(await monitor.isVisible(), true);
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+  await p.keyboard.press('F3');
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  assert.equal(await monitor.isVisible(), false);
   await step(300);
   assert.equal(await p.evaluate(() => window.__alterro.game.enemies.length), 0);
   await click('#music-btn');

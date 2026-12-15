@@ -202,6 +202,7 @@ export function showPause(
   restart: () => void,
   resume: () => void,
   quit: () => void,
+  monitor: { readonly enabled: boolean; toggle(code: string): void },
 ) {
   const music = (on: boolean) => 'Музыка　' + (on ? 'Вкл' : 'Выкл');
   openPanel(
@@ -210,6 +211,7 @@ export function showPause(
     <div class="kicker">Alterro</div><h1>Пауза</h1>
     <button class="btn primary" id="resume-btn">Продолжить</button>
     <button class="btn" id="music-btn">${music(musicOn)}</button>
+    <button class="btn" id="perf-btn" aria-pressed="${monitor.enabled}">Монитор FPS · F3</button>
     <button class="btn" id="restart-btn">Начать зал заново</button>
     <button class="btn" id="quit-btn">В главное меню</button>
     <div class="hint-line">${navigation}</div>
@@ -218,6 +220,10 @@ export function showPause(
   bind('music-btn', () => {
     sfx.uiSelect();
     screen.querySelector('#music-btn')!.textContent = music(toggle());
+  });
+  bind('perf-btn', () => {
+    sfx.uiSelect();
+    monitor.toggle('F3');
   });
   bind('resume-btn', resume);
   bind('restart-btn', restart);

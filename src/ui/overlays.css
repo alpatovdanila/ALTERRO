@@ -214,21 +214,33 @@
   }
 }
 
-/* ---------- dev overlays: perf monitor (F3) + GTAO tuning (F4) ---------- */
+/* Performance monitor (F3) and GTAO tuning (F4) */
+#perf-btn::after {
+  content: 'Выкл';
+}
+#perf-btn[aria-pressed='true']::after {
+  content: 'Вкл';
+  color: #97eac6;
+}
 #perf {
   position: absolute;
-  left: 12px;
+  right: 12px;
+  contain: layout paint;
   bottom: 12px;
   z-index: 60;
   pointer-events: none;
   white-space: pre;
   font:
-    12px/1.55 Consolas,
+    clamp(12px, 1.25vh, 18px) / 1.45 Consolas,
     'Courier New',
     monospace;
-  color: #9fc79f;
-  background: rgba(7, 7, 8, 0.72);
+  color: #c2dedc;
+  border-right: 2px solid #ff984b;
+  background: rgba(7, 11, 16, 0.86);
   padding: 8px 12px;
+}
+#perf:has(+ #gtao-panel:not(.hidden)) {
+  bottom: 190px;
 }
 #gtao-panel {
   position: absolute;

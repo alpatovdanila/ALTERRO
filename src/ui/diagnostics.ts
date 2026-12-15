@@ -9,49 +9,88 @@ export function diagnostics(stage: Stage, input: Input) {
     TIME_ELAPSED_EXT: number;
     GPU_DISJOINT_EXT: number;
   } | null;
-  const gpuQueries: WebGLQuery[] = [];
-  let cpuMs = 0;
-  let gpuMs = 0;
-  let fpsFrames = 0;
+  // Keep the most recent two seconds of frame intervals, including frames
+  // with no simulation tick. CPU and GPU durations alone miss pacing stalls.
+  const intervals = new Float32Array(1024);
+  const recent = new Float32Array(intervals.length);
+  let cursor = 0;
+  let previous = 0;
+  let elapsed = 0;
+  let frames = 0;
   let simTicks = 0;
-  let perfWindowT = performance.now();
+  let cpu = 0;
+  let enabled = false;
 
-  function pollGpuQueries() {
-    if (!timerExt) return;
-    if (glCtx.getParameter(timerExt.GPU_DISJOINT_EXT)) {
-      // timer state is garbage after a disjoint event — throw the batch away
-      for (const q of gpuQueries.splice(0)) glCtx.deleteQuery(q);
-      return;
-    }
-    while (gpuQueries.length > 0) {
-      const q = gpuQueries[0];
-      if (!glCtx.getQueryParameter(q, glCtx.QUERY_RESULT_AVAILABLE)) break;
-      const ns = glCtx.getQueryParameter(q, glCtx.QUERY_RESULT) as number;
-      gpuMs = gpuMs * 0.85 + (ns / 1e6) * 0.15;
-      glCtx.deleteQuery(q);
-      gpuQueries.shift();
-    }
+  // One reusable, asynchronous query. Never wait for the GPU or accumulate
+  // pending timers if the driver is behind.
+  let query: WebGLQuery | null = null;
+  let pending = false;
+  let gpuMs: number | null = null;
+  let nextQuery = 0;
+
+  function reset() {
+    previous = elapsed = frames = simTicks = cpu = cursor = nextQuery = 0;
+    intervals.fill(0);
+    if (query) glCtx.deleteQuery(query);
+    query = null;
+    pending = false;
+    gpuMs = null;
   }
+  document.addEventListener('visibilitychange', reset);
 
-  function updatePerfText() {
-    const now = performance.now();
-    const winMs = now - perfWindowT;
-    if (winMs < 500) return;
-    const fps = (fpsFrames / winMs) * 1000;
-    const tps = (simTicks / winMs) * 1000;
-    fpsFrames = 0;
-    simTicks = 0;
-    perfWindowT = now;
-    const budget = 1000 / 60;
-    const worst = Math.max(cpuMs, timerExt ? gpuMs : 0);
-    const headroom = Math.max(0, (1 - worst / budget) * 100);
+  function measure(start: number, ticks: number, draw: () => void) {
+    if (!enabled) return draw();
+    if (timerExt && start >= nextQuery) {
+      query ??= glCtx.createQuery();
+      if (query && pending && glCtx.getQueryParameter(query, glCtx.QUERY_RESULT_AVAILABLE)) {
+        const disjoint = glCtx.getParameter(timerExt.GPU_DISJOINT_EXT);
+        gpuMs = disjoint ? null : glCtx.getQueryParameter(query, glCtx.QUERY_RESULT) / 1e6;
+        pending = false;
+      }
+      if (query && !pending) {
+        glCtx.beginQuery(timerExt.TIME_ELAPSED_EXT, query);
+        draw();
+        glCtx.endQuery(timerExt.TIME_ELAPSED_EXT);
+        pending = true;
+        nextQuery = start + 100;
+      } else draw();
+    } else draw();
+
+    const dt = start - previous;
+    const first = !previous;
+    previous = start;
+    if (first || dt <= 0) return;
+    intervals[cursor++ % intervals.length] = dt;
+    elapsed += dt;
+    frames++;
+    simTicks += ticks;
+    cpu += performance.now() - start;
+    if (elapsed < 500) return;
+
+    let span = 0;
+    let count = 0;
+    let stalls = 0;
+    while (count < Math.min(cursor, intervals.length) && span < 2000) {
+      const ms = intervals[(cursor - count - 1) % intervals.length];
+      recent[count++] = ms;
+      span += ms;
+      if (ms > 33) stalls++;
+    }
+    const sorted = recent.subarray(0, count).sort();
+    const p99 = sorted[Math.ceil(count * 0.99) - 1];
+    const canvas = stage.renderer.domElement;
+    const avgCpu = cpu / frames;
+    const budgetMs = 1000 / 60;
+    const free =
+      gpuMs == null ? '—' : Math.max(0, (1 - Math.max(avgCpu, gpuMs) / budgetMs) * 100).toFixed(0) + '%';
     perfEl.textContent =
-      `FPS  ${fps.toFixed(0)}\n` +
-      `SIM  ${tps.toFixed(0)} tps\n` +
-      `CPU  ${cpuMs.toFixed(2)} ms\n` +
-      `GPU  ${timerExt ? gpuMs.toFixed(2) + ' ms' : 'n/a'}\n` +
-      `FREE ${headroom.toFixed(0)}% of ${budget.toFixed(1)} ms\n` +
-      `PAD  ${input.padId ? input.padId.slice(0, 24) : '—'}`;
+      `FPS  ${Math.round((frames * 1000) / elapsed)}    SIM  ${Math.round((simTicks * 1000) / elapsed)} Hz\n` +
+      `CPU  ${avgCpu.toFixed(1)} ms    GPU  ${gpuMs == null ? '—' : gpuMs.toFixed(1) + ' ms'}\n` +
+      `P99  ${p99.toFixed(1)} ms    MAX  ${sorted[count - 1].toFixed(1)} ms\n` +
+      `>33 ms  ${stalls} / 2 s    FREE@60  ${free}\n` +
+      `${canvas.width} × ${canvas.height}    F3` +
+      (input.padId ? '\nPAD  ' + input.padId.slice(0, 24) : '');
+    elapsed = frames = simTicks = cpu = 0;
   }
 
   // -------------------------------------------------- GTAO tuning panel (F4)
@@ -61,7 +100,12 @@ export function diagnostics(stage: Stage, input: Input) {
     thickness: number;
     scale: number;
   }
-  const GTAO_DEFAULT: GtaoParams = { intensity: 0.9, radius: 0.25, thickness: 1, scale: 1 };
+  const GTAO_DEFAULT: GtaoParams = {
+    intensity: 0.9,
+    radius: 0.25,
+    thickness: 1,
+    scale: 1,
+  };
   const gtaoPanel = document.getElementById('gtao-panel')!;
   const gtaoParams: GtaoParams = (() => {
     try {
@@ -113,35 +157,20 @@ export function diagnostics(stage: Stage, input: Input) {
   }
   return {
     get enabled() {
-      return !perfEl.classList.contains('hidden');
+      return enabled;
     },
     toggle(code: string) {
-      (code === 'F3' ? perfEl : gtaoPanel).classList.toggle('hidden');
-      perfWindowT = performance.now();
-      simTicks = fpsFrames = 0;
-    },
-    render(frameStart: number, ticks: number, draw: () => void) {
-      if (perfEl.classList.contains('hidden')) {
-        if (gpuQueries.length) pollGpuQueries();
-        draw();
+      if (code === 'F4') {
+        gtaoPanel.classList.toggle('hidden');
         return;
       }
-      simTicks += ticks;
-      let gpuQ: WebGLQuery | null = null;
-      if (timerExt) {
-        gpuQ = glCtx.createQuery();
-        if (gpuQ) glCtx.beginQuery(timerExt.TIME_ELAPSED_EXT, gpuQ);
-      }
-      draw();
-      if (timerExt && gpuQ) {
-        glCtx.endQuery(timerExt.TIME_ELAPSED_EXT);
-        gpuQueries.push(gpuQ);
-      }
-
-      cpuMs = cpuMs * 0.85 + (performance.now() - frameStart) * 0.15;
-      fpsFrames++;
-      pollGpuQueries();
-      updatePerfText();
+      enabled = !enabled;
+      reset();
+      document.getElementById('perf-btn')?.setAttribute('aria-pressed', String(enabled));
+      perfEl.textContent = 'FPS  —    F3';
+      perfEl.classList.toggle('hidden', !enabled);
     },
+    reset,
+    render: measure,
   };
 }

@@ -5,7 +5,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
-import { CopyShader } from 'three/examples/jsm/shaders/CopyShader.js';
+import { DECAL_LAYER } from './instances';
 
 /**
  * Effect sprites (particles, fog, rings, zaps) live on this layer. They are
@@ -15,11 +15,19 @@ import { CopyShader } from 'three/examples/jsm/shaders/CopyShader.js';
  */
 export const FX_LAYER = 1;
 
-/** GTAO with its internal targets at half resolution. EffectComposer forces
- * pass.setSize(fullW, fullH) on add and on every resize, so the scale must
- * live in the override — constructor args alone do not survive. */
+// The depth and normal prepass only needs solids. In particular, treating
+// transparent splats as opaque rectangles adds false shadows on every hit.
+// The levels use meshes, with billboards and decals on dedicated layers.
 class HalfResGTAOPass extends GTAOPass {
+  private mask = 0;
   resolutionScale = 0.5;
+  overrideVisibility() {
+    this.mask = this.camera.layers.mask;
+    this.camera.layers.disable(DECAL_LAYER);
+  }
+  restoreVisibility() {
+    this.camera.layers.mask = this.mask;
+  }
   setSize(width: number, height: number) {
     super.setSize(
       Math.max(1, Math.round(width * this.resolutionScale)),
@@ -35,30 +43,50 @@ class HalfResBloomPass extends UnrealBloomPass {
   }
 }
 
-/**
- * Copies the AO-composited image into writeBuffer (whose depth attachment
- * still holds the world depth from RenderPass — GTAO never touches it), then
- * renders the FX layer on top with that depth. Effects stay occluded by
- * walls/props but are untouched by AO, and they draw over floor decals.
- */
+// Resolve the multisampled world once. Combine the denoised AO with scene
+// color and transfer depth to the single-sample target in the same draw.
+// FX can then depth-test against the world without a second MSAA buffer.
 class FxOverlayPass extends Pass {
-  private copyQuad: FullScreenQuad;
+  private quad: FullScreenQuad;
+  private uniforms = {
+    world: { value: null as THREE.Texture | null },
+    depth: { value: null as THREE.Texture | null },
+    ao: { value: null as THREE.Texture | null },
+    intensity: { value: 1 },
+  };
 
   constructor(
     private sceneRef: THREE.Scene,
     private cameraRef: THREE.Camera,
-    private backdrop: THREE.IUniform<THREE.Texture | null>,
+    private gtao: GTAOPass,
+    private backdrop?: THREE.IUniform<THREE.Texture | null>,
   ) {
     super();
-    this.needsSwap = true;
-    this.copyQuad = new FullScreenQuad(
+    cameraRef.layers.enable(DECAL_LAYER);
+    // Keep the GTAO computation and skip its separate copy and blend passes.
+    gtao.output = GTAOPass.OUTPUT.Off;
+    gtao.needsSwap = false;
+    this.quad = new FullScreenQuad(
       new THREE.ShaderMaterial({
-        uniforms: THREE.UniformsUtils.clone(CopyShader.uniforms),
-        vertexShader: CopyShader.vertexShader,
-        fragmentShader: CopyShader.fragmentShader,
+        uniforms: this.uniforms,
+        vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0., 1.);
+        }`,
+        fragmentShader: `
+        varying vec2 vUv;
+        uniform sampler2D world, depth, ao;
+        uniform float intensity;
+        void main() {
+          vec4 scene = texture2D(world, vUv);
+          scene.rgb *= mix(vec3(1.), texture2D(ao, vUv).rgb, intensity);
+          gl_FragColor = scene;
+          gl_FragDepth = texture2D(depth, vUv).x;
+        }`,
         blending: THREE.NoBlending,
-        depthTest: false,
-        depthWrite: false,
+        depthFunc: THREE.AlwaysDepth,
       }),
     );
   }
@@ -71,17 +99,16 @@ class FxOverlayPass extends Pass {
     const oldAutoClear = renderer.autoClear;
     const oldMask = this.cameraRef.layers.mask;
     const oldBackground = this.sceneRef.background;
-    // BEFORE the copy: any renderer.render() clears the bound target while
-    // autoClear is on, which would wipe the world depth we depend on
     renderer.autoClear = false;
-    // a Color background force-clears even with autoClear off
     this.sceneRef.background = null;
-
-    (this.copyQuad.material as THREE.ShaderMaterial).uniforms.tDiffuse.value = readBuffer.texture;
+    this.uniforms.world.value = readBuffer.texture;
+    this.uniforms.depth.value = readBuffer.depthTexture;
+    this.uniforms.ao.value = this.gtao.gtaoMap;
+    this.uniforms.intensity.value = this.gtao.blendIntensity;
     renderer.setRenderTarget(writeBuffer);
-    this.copyQuad.render(renderer);
+    this.quad.render(renderer);
 
-    this.backdrop.value = readBuffer.texture;
+    if (this.backdrop) this.backdrop.value = readBuffer.texture;
     this.cameraRef.layers.set(FX_LAYER);
     renderer.render(this.sceneRef, this.cameraRef);
 
@@ -91,8 +118,8 @@ class FxOverlayPass extends Pass {
   }
 
   dispose() {
-    (this.copyQuad.material as THREE.ShaderMaterial).dispose();
-    this.copyQuad.dispose();
+    (this.quad.material as THREE.ShaderMaterial).dispose();
+    this.quad.dispose();
   }
 }
 
@@ -109,12 +136,16 @@ export class Pipeline {
     backdrop: THREE.IUniform<THREE.Texture | null>,
   ) {
     const { x: w, y: h } = renderer.getSize(new THREE.Vector2());
-    const rt = new THREE.WebGLRenderTarget(w, h, { samples: 4, type: THREE.HalfFloatType });
+    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType });
     const composer = (this.composer = new EffectComposer(renderer, rt));
+    // FX and the final screen pass each swap once, so the next world
+    // always starts in this buffer. Bloom stays on the single-sample side.
+    composer.readBuffer.samples = 4;
+    composer.readBuffer.depthTexture = new THREE.DepthTexture(w, h);
     composer.addPass(new RenderPass(scene, camera));
     this.gtao = new HalfResGTAOPass(scene, camera, w, h);
     composer.addPass(this.gtao);
-    composer.addPass(new FxOverlayPass(scene, camera, backdrop));
+    composer.addPass(new FxOverlayPass(scene, camera, this.gtao, backdrop));
     composer.addPass(new HalfResBloomPass(new THREE.Vector2(w, h), 0.285, 0.49, 1.08));
     const film = new OutputPass();
     film.material.uniforms.impact = this.impact;

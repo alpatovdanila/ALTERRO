@@ -44,6 +44,7 @@ document.getElementById('gtao-panel')!.addEventListener('input', invalidate);
 // Only this state transition owns pause and screen lifetimes. Inputs that
 // picked an option must not also activate a charged relic on the same tick.
 function enter(next: Mode) {
+  if (monitor.enabled) monitor.reset();
   mode = next;
   invalidate();
   motion.reset();
@@ -176,6 +177,7 @@ function togglePause() {
     },
     resume,
     showMenu,
+    monitor,
   );
 }
 
@@ -259,7 +261,7 @@ function render() {
 const loop = new Loop(tick, poll, (start, steps, alpha) => {
   // CSS handles cards, fades and pause screens. Leave the last composited
   // world frame in place until the scene changes or its viewport is resized.
-  if (!needsDraw && mode !== 'active' && !(mode === 'menu' && steps > 0) && !monitor.enabled) return;
+  if (!needsDraw && mode !== 'active' && !(mode === 'menu' && steps > 0)) return;
   if (run && mode === 'active' && !run.over && (steps || needsDraw)) hud.update(run);
   needsDraw = false;
   // Sample the continuous shader fields at the same instant as the camera.
