@@ -1,3 +1,4 @@
+import framesPerAnimation from './atlas.json';
 import { changed, preparePool } from './instances';
 import * as THREE from 'three';
 import { FX_LAYER } from './scene';
@@ -53,74 +54,27 @@ function makeP(): P {
   };
 }
 
-// ---------------------------------------------------------------- atlas
-// All particle art comes from the sprite pack in public/particles — frame
-// sequences packed into ONE 256×256 atlas (8×8 grid of 32px cells) at boot.
-// Each particle carries a frame range and flips through it over its life.
-
-const CELL = 32;
+// The offline atlas layout and animation ranges share one frame manifest.
 const GRID = 8;
-const ATLAS = CELL * GRID;
-
 interface Anim {
   start: number;
   count: number;
 }
-
-/** cell ranges, filled in load order below */
 export const ANIMS: Record<string, Anim> = {};
-
-const atlasCanvas = document.createElement('canvas');
-atlasCanvas.width = ATLAS;
-atlasCanvas.height = ATLAS;
-const atlasTex = new THREE.CanvasTexture(atlasCanvas);
-atlasTex.colorSpace = THREE.SRGBColorSpace;
-atlasTex.magFilter = THREE.NearestFilter; // crisp pixel-art sprites
-atlasTex.minFilter = THREE.NearestFilter;
-atlasTex.generateMipmaps = false;
-
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = reject;
-    img.src = url;
-  });
+let frameStart = 0;
+for (const [family, count] of Object.entries(framesPerAnimation)) {
+  ANIMS[family] = { start: frameStart, count };
+  frameStart += count;
 }
 
-/** resolves when the sprite atlas is assembled (boot awaits this) */
-export const particlesReady = (async () => {
-  const ctx = atlasCanvas.getContext('2d')!;
-  const seq = (base: string, n: number) =>
-    Array.from({ length: n }, (_, i) => `particles/${base}_${i}.png`);
-  const families: [string, string[]][] = [
-    ['explosion', seq('explosion', 16)],
-    ['smoke', seq('big_smoke', 12)],
-    ['effect', seq('effect', 8)],
-    ['generic', seq('generic', 8)],
-    ['splash', seq('splash', 4)],
-    ['firefly', ['particles/firefly.png']],
-    ['crit', ['particles/critical_hit.png']],
-  ];
-  let cell = 0;
-  const put = (img: CanvasImageSource, i: number) => {
-    ctx.drawImage(img, (i % GRID) * CELL, Math.floor(i / GRID) * CELL, CELL, CELL);
-  };
-  for (const [name, urls] of families) {
-    const imgs = await Promise.all(urls.map(loadImage));
-    ANIMS[name] = { start: cell, count: imgs.length };
-    for (const img of imgs) put(img, cell++);
-  }
-  // flame.png is a 32×192 vertical strip — slice its 6 frames
-  const flame = await loadImage('particles/flame.png');
-  const flameFrames = Math.floor(flame.height / 32);
-  ANIMS.flame = { start: cell, count: flameFrames };
-  for (let i = 0; i < flameFrames; i++) {
-    ctx.drawImage(flame, 0, i * 32, 32, 32, (cell % GRID) * CELL, Math.floor(cell / GRID) * CELL, CELL, CELL);
-    cell++;
-  }
+const atlasTex = new THREE.Texture();
+atlasTex.colorSpace = THREE.SRGBColorSpace;
+atlasTex.magFilter = atlasTex.minFilter = THREE.NearestFilter;
+atlasTex.generateMipmaps = false;
+export const particlesReady = new THREE.ImageLoader().loadAsync('particles/atlas.png').then((image) => {
+  atlasTex.image = image;
   atlasTex.needsUpdate = true;
-})();
+});
 
 /** uvRect (x, y, w, h) for an atlas cell — canvas rows top-down, uv bottom-up */
 function cellRect(index: number): [number, number, number, number] {

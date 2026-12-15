@@ -1052,13 +1052,15 @@ export class Game {
     const dir = new THREE.Vector3().subVectors(target.pos, this.playerPos).setY(0).normalize();
     this.facing = Math.atan2(dir.x, dir.z);
     const n = this.stats.multishot;
-    const spread = 0.14;
+    // Keep even volleys close to the aim line. Extra splits fill the same
+    // cone so the outer pair can still hit a crawler six metres away.
+    const spread = Math.min(0.048, 0.096 / Math.max(1, n - 1));
     for (let i = 0; i < n; i++) {
       const off = (i - (n - 1) / 2) * spread;
       const d = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), off);
       // Twin Barrel doctrine: every bolt is a parallel PAIR (side by side,
       // same heading — not a spread), and every future volley upgrade keeps it
-      const lateral = this.trait === 'twinbarrel' ? [-0.17, 0.17] : [0];
+      const lateral = this.trait === 'twinbarrel' ? [-0.11, 0.11] : [0];
       const right = new THREE.Vector3(d.z, 0, -d.x);
       const overload = this.overloadT > 0;
       for (const lat of lateral) {

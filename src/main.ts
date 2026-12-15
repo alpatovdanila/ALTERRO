@@ -157,9 +157,7 @@ async function boot() {
   const loader = document.getElementById('loader')!;
   const loaderText = document.getElementById('loader-text')!;
   loaderText.textContent = 'ЗАГРУЗКА ТЕКСТУР…';
-  await Promise.all([texturesReady, particlesReady]);
-  loaderText.textContent = 'ДЕКОДИРОВАНИЕ ЗВУКА…';
-  await sfx.preload();
+  await Promise.all([texturesReady, particlesReady, sfx.preload()]);
   loaderText.textContent = 'КОМПИЛЯЦИЯ ШЕЙДЕРОВ…';
   // task-boundary yield so the label paints — a MessageChannel hop is NOT
   // throttled in hidden/embedded tabs the way setTimeout is

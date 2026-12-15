@@ -1,5 +1,7 @@
-// Sample-based audio engine. Every sound comes from the licensed pack in
-// public/audio (no synthesis). ALL buffers are fetched and decoded up front —
+import { preloadAudio } from './audio-bank';
+
+// Sample-based audio engine. Clip IDs retain their source names inside the packed bank.
+// All buffers are fetched and decoded up front —
 // nothing loads mid-fight, so nothing hitches. The master chain keeps the
 // lowpass "muffle" bus for the nuke deafness effect; music and ambience run
 // through it too.
@@ -58,7 +60,7 @@ const LIB: Record<string, SoundDef> = {
   stepStone: { files: nums('stepdirt', 0, 4, '.wav'), vol: 0.7, rate: 0.75, rateVar: 0.1, throttle: 180 },
 };
 
-const STREAMS = ['theme.mp3', 'menu.mp3', 'ambience.wav'];
+const STREAMS = ['theme.ogg', 'menu.ogg', 'ambience.ogg'];
 
 class SfxEngine {
   private ctx: AudioContext | null = null;
@@ -109,20 +111,7 @@ class SfxEngine {
     this.loading = true;
     const ctx = this.ensure();
     if (!ctx) return;
-    const names = new Set<string>();
-    for (const def of Object.values(LIB)) for (const f of def.files) names.add(f);
-    for (const f of STREAMS) names.add(f);
-    await Promise.all(
-      [...names].map(async (f) => {
-        try {
-          const res = await fetch(`audio/${f}`);
-          const buf = await res.arrayBuffer();
-          this.buffers.set(f, await ctx.decodeAudioData(buf));
-        } catch {
-          // a missing variant shouldn't kill the whole mix
-        }
-      }),
-    );
+    await preloadAudio(ctx, this.buffers, STREAMS);
     this.loaded = true;
   }
 
@@ -174,16 +163,16 @@ class SfxEngine {
     return src;
   }
 
-  /** menu plays Ashen Tides; the descent itself runs Iron Pulse.
+  /** Switch from the menu loop to the gameplay loop.
    * Sweeps ALL music loops, not just the remembered one — a stop issued while
    * the context is still resuming from the first gesture can be dropped by
    * the browser, and no path may leak a second track. */
   startMusic(track: 'menu' | 'game') {
     if (!this.loaded || !this.ctx) return;
-    const file = track === 'menu' ? 'menu.mp3' : 'theme.mp3';
+    const file = track === 'menu' ? 'menu.ogg' : 'theme.ogg';
     let alreadyPlaying = false;
     for (const [src, f] of [...this.activeLoops.entries()]) {
-      if (f !== 'menu.mp3' && f !== 'theme.mp3') continue;
+      if (f !== 'menu.ogg' && f !== 'theme.ogg') continue;
       if (f === file) {
         alreadyPlaying = true;
         continue;
@@ -198,7 +187,7 @@ class SfxEngine {
       const ambGain = this.ctx.createGain();
       ambGain.gain.value = 0.14;
       ambGain.connect(this.lowpass);
-      this.loop('ambience.wav', ambGain);
+      this.loop('ambience.ogg', ambGain);
     }
   }
 
@@ -368,7 +357,7 @@ class SfxEngine {
     // catches stops the browser lost during a suspended-context transition
     if (this.currentTrack) {
       for (const [src, f] of this.activeLoops) {
-        if ((f === 'menu.mp3' || f === 'theme.mp3') && f !== this.currentTrack) {
+        if ((f === 'menu.ogg' || f === 'theme.ogg') && f !== this.currentTrack) {
           this.activeLoops.delete(src);
           try { src.stop(); } catch { /* already ended */ }
         }

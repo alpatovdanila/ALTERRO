@@ -1,0 +1,10 @@
+{
+  "explosion": 16,
+  "smoke": 12,
+  "effect": 8,
+  "generic": 8,
+  "splash": 4,
+  "firefly": 1,
+  "crit": 1,
+  "flame": 6
+}

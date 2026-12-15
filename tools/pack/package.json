@@ -1,0 +1,12 @@
+{
+  "name": "alterro-offline-pack",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "pack": "node pack.mjs"
+  },
+  "dependencies": {
+    "@ffmpeg-installer/ffmpeg": "1.1.0",
+    "sharp": "0.34.5"
+  }
+}
