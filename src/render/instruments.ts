@@ -15,7 +15,7 @@ const materials = new Map<string, T.ShaderMaterial>();
 
 // Additive fringes around the molten crust and failing displays feed the
 // same HDR bloom pass as the practical lighting.
-export function instrument(color: number, type: 'monitor' | 'slag') {
+export function instrument(color: number, type: 'monitor' | 'slag' | 'core' | 'plasma') {
   const key = type + color;
   let m = materials.get(key);
   if (m) return m;
@@ -24,10 +24,16 @@ export function instrument(color: number, type: 'monitor' | 'slag') {
     vertexShader: `
       varying vec2 coord;
       varying vec3 pos;
+      varying vec3 flowNormal;
       void main(){
         coord=uv;
-        vec4 world=modelMatrix*vec4(position,1.);
+        vec4 local=vec4(position,1.);
+        #ifdef USE_INSTANCING
+          local=instanceMatrix*local;
+        #endif
+        vec4 world=modelMatrix*local;
         pos=world.xyz;
+        flowNormal=normalMatrix*normal;
         gl_Position=projectionMatrix*viewMatrix*world;
       }`,
     fragmentShader: `
@@ -36,18 +42,47 @@ export function instrument(color: number, type: 'monitor' | 'slag') {
       uniform sampler2D field;
       varying vec2 coord;
       varying vec3 pos;
+      varying vec3 flowNormal;
       void main(){
         ${
-          type === 'slag'
+          type === 'plasma'
             ? `
+          // Filaments and a hotter centre give incoming shots depth while
+          // preserving a continuous rim at their actual gameplay radius.
+          vec3 n=normalize(flowNormal);
+          float t=clock*1.72;
+          vec2 uv=n.xy*.39;
+          float eddy=texture2D(field,uv*.86+vec2(.13,-.28)*t).r;
+          vec2 spin=vec2(-n.y,n.x)*(.13+.4*eddy);
+          float f=texture2D(field,uv+spin+vec2(t*.31,-.27*t)).r;
+          float veins=1.-smoothstep(.0,.092,abs(f+.31*eddy-.68));
+          float edge=pow(1.-clamp(n.z,0.,1.),2.);
+          float heart=smoothstep(.72,.99,n.z+.21*(f-.5));
+          float body=.28+f*.79+veins*.97+edge*1.24;
+          gl_FragColor=vec4(ink*body+vec3(3.21,2.77,1.64)*heart,1.);
+          `
+            : type === 'core'
+              ? `
+          vec2 uv=vec2(atan(pos.z+7.,pos.x)*.4774648,pos.y*.44-clock*.21);
+          float boil=texture2D(field,uv*.6666667).r;
+          vec2 flow=uv+vec2(.55*boil+clock*.18,boil*.44);
+          float current=texture2D(field,flow).r;
+          float foam=texture2D(field,flow*2.+vec2(0.,-.23)*clock).r;
+          float streak=smoothstep(.29,.83,foam*.34+current*.73);
+          float arc=exp(-19.*abs(boil-current));
+          vec3 fuel=ink*(.18+streak*1.24+arc*.46)+vec3(.29,.51,.48)*pow(streak,4.);
+          gl_FragColor=vec4(fuel*(.84+.23*sin(clock*1.1+pos.y)),1.);
+          `
+              : type === 'slag'
+                ? `
           vec2 uv=pos.xz*.19;
           float n=texture2D(field,uv+vec2(.01,-.11)*clock).r;
           float b=texture2D(field,uv*2.7+vec2(-.04,-.15)*clock+n*.18).r;
           float seam=1.-smoothstep(.0,.075,abs(n-.41));
-          float crust=smoothstep(.22,.6,b*.63+n*.52);
-          gl_FragColor=vec4((ink+vec3(.21,.02,.004))*(.36+crust*2.6)+seam*vec3(1.7,.89,.24),1.);
+          float crust=smoothstep(.38,.77,b*.63+n*.52);
+          gl_FragColor=vec4((ink+vec3(.21,.02,.004))*(.046+crust*1.29)+seam*vec3(1.19,.44,.11),1.);
         `
-            : `
+                : `
           vec2 p=coord*2.-1.;
           float pulse=fract(clock*.36+p.x*.47);
           float burst=step(.93,sin(floor(clock*9.+pos.x*.03)*73.15));

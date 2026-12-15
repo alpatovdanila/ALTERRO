@@ -4,6 +4,7 @@ import { fallenCrew } from './grafted';
 import type { Collider } from './zones';
 import { model } from './forge';
 import { group } from './kit';
+import { getTexLib } from './textures';
 
 // Reserve the floor taken up by loose scenery separately from combat cover.
 // A collapsed suit should deflect neither projectiles nor movement.
@@ -36,21 +37,24 @@ function blot(color: number) {
     ctx.fillStyle = fade;
     ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
   };
-  drop(128, 128, 59);
+  drop(128, 128, 44);
+  for (let i = 0; i < 31; i++) drop(rng.range(54, 201), rng.range(92, 162), rng.range(11, 28));
   for (let i = 0; i < 136; i++) {
     const a = rng.next() * Math.PI * 2;
     const d = rng.range(28, 114);
-    const r = d < 63 ? rng.range(7, 29) : rng.range(1, 6);
+    const r = d < 63 ? rng.range(5, 23) : rng.range(0.77, 5);
     drop(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, r);
   }
   mat = new T.MeshStandardMaterial({
     map: new T.CanvasTexture(cv),
-    color,
+    color: color === 0x5b0d0e ? 0x40090c : color === 0x5686a3 ? 0x324952 : color,
     transparent: true,
     depthWrite: false,
-    roughness: 0.42,
+    normalMap: getTexLib().grit.normalMap,
+    normalScale: new T.Vector2(0.29, 0.29),
+    roughness: color === 0x5686a3 ? 0.17 : 0.31,
     metalness: 0.12,
-    opacity: color === 0x5b0d0e ? 0.72 : color === 0x5686a3 ? 0.29 : 0.46,
+    opacity: color === 0x5b0d0e ? 0.86 : color === 0x5686a3 ? 0.22 : 0.46,
   });
   stains.set(color, mat);
   return mat;

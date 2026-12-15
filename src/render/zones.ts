@@ -223,6 +223,7 @@ function chair(g: THREE.Group, x: number, z: number, ry: number) {
   panelPart(0.44, 0.06, 0.44, m, x, 0.42, z, g, ry);
   panelPart(0.44, 0.5, 0.06, m, x - Math.sin(ry) * 0.22, 0.7, z - Math.cos(ry) * 0.22, g, ry);
   columnPart(0.05, 0.05, 0.4, m, x, 0.2, z, g, 8);
+  columnPart(0.128, 0.201, 0.058, m, x, 0.03, z, g);
 }
 
 // ------------------------------------------------------------- zones
@@ -280,6 +281,12 @@ const crashSite = (heavy: boolean): ZoneDef => ({
         const engine = salvage(g, 'Nacelle', x, lift, z, yaw - 1.5);
         engine.rotation.x = -0.24 - Math.abs(tilt);
         engine.rotation.z = tilt;
+        if (heavy && i === 0) {
+          engine.position.y *= 0.67;
+          engine.rotation.z += 0.74;
+          engine.rotation.x -= 0.33;
+          spill(g, x - 0.6, z + 1.23, 1.96, 5.6, -0.41, 0x151617);
+        }
       } else {
         const shard = salvage(g, 'Fracture', x, -0.21, z, yaw);
         shard.scale.set(width * 0.5, height * 0.53, 1);
@@ -438,6 +445,15 @@ const hullBreach: ZoneDef = {
           : salvage(g, 'Fracture', x, 0, z, rng.range(0, 3));
       plate.rotation.x = i === 1 || i === 3 ? -1.03 : rng.range(-0.6, -0.2);
       if (i === 1) plate.position.y = height * 0.29;
+      // Pulled stringers and sheared feet still attached to the hull sheets.
+      const flange = group(g, x, 0, z);
+      flange.rotation.y = plate.rotation.y;
+      for (const side of [-1, 1]) {
+        const u = side * 0.38;
+        panelPart(0.18, 0.122, 0.941, hull, u, 0.072, 0.113, flange, side * 0.11);
+        rod(flange, 0x65554a, 0.045, [u, 0.116, 0.519], [u, 0.385, 0.079]);
+        columnPart(0.073, 0.073, 0.06, std(0xa58b68, 0.46, 0.74), u, 0.143, -0.203, flange);
+      }
       spill(g, x, z, 2.5, 3.54, 0.56, 0x101419);
       colliders.push({ x, z, r: 1.0 });
       if (rng.chance(0.6)) vents.push({ pos: new THREE.Vector3(x, 0.9, z), kind: 'spark', rate: 2.5 });
@@ -673,7 +689,17 @@ const quarters: ZoneDef = {
           rng.range(-0.16, 0.16),
         );
         if (i % 3 !== 1)
-          panelPart(0.88, 0.054, 0.966, std(i % 2 ? 0x45535d : 0x5e493a), 0.56, y + 0.21, 0, bunk, -0.094);
+          panelPart(
+            0.88,
+            0.054,
+            0.966,
+            std(i % 2 ? 0x45535d : 0x5e493a, 0.87, 0.03),
+            0.48 + 0.134 * Math.cos(i),
+            y + 0.21,
+            0,
+            bunk,
+            0.131 * Math.sin(i + 3),
+          );
       }
       for (const px of [-1.12, 1.12])
         for (const pz of [-0.47, 0.47]) panelPart(0.09, 1.69, 0.09, frame, px, 0.845, pz, bunk);
@@ -731,8 +757,8 @@ const quarters: ZoneDef = {
     corpse(g, rng, 9.44, -11.01, false, 0.41);
     corpse(g, rng, -6.33, 7.77, false, -0.28);
     for (let i = 0; i < 12; i++) {
-      const x = -1.71 + i * 0.32,
-        z = -3.11 + Math.sin(i) * 1.13;
+      const x = i < 5 ? -3.12 + i * 0.274 : -2.39 + (i - 4) * 0.502,
+        z = i < 5 ? -3.34 + Math.sin(i * 3.86) * 0.362 : -2.91 + Math.sin(i * 2.83) * 1.13;
       panelPart(0.2, 0.009, 0.28, std(0xc6bca2, 0.97, 0), x, 0.02, z, g, rng.next() * 3);
     }
     const lampMat = new THREE.MeshBasicMaterial({ color: 0xffe8be });
@@ -747,8 +773,8 @@ const quarters: ZoneDef = {
       [4, -1],
       [0, 7],
     ] as [number, number][]) {
-      const ceil = pointLight(0xffeed0, 17, 12, wx, 2.55, wz, g);
-      fx.pulseLight(ceil, 17, 1.5, 0.3, wx);
+      const ceil = pointLight(0xffeed0, 13, 11, wx, 2.55, wz, g);
+      fx.pulseLight(ceil, 13, 1.5, 0.3, wx);
     }
     // mess tables the crew ate at — books, cups, a terminal still logged in
     const woodM = std(0x5c4a32, 0.8, 0.25);
@@ -839,8 +865,15 @@ const messHall: ZoneDef = {
         for (let i = 0; i < 8; i++) {
           const cup = prop(hall, 'Cup', i * 0.476 - 1.6, 0.088, -1.24 - rng.range(0, 1.35), i * 0.94);
           cup.rotateX(Math.PI / 2);
+          const p = cup.position;
+          reservations(g).push({
+            x: x + p.x * Math.cos(yaw) + p.z * Math.sin(yaw),
+            z: z + p.z * Math.cos(yaw) - p.x * Math.sin(yaw),
+            r: 0.14,
+          });
         }
         spill(hall, -0.12, -1.38, 4, 1.2, 0.25, 0x70472e);
+        spill(hall, -0.72, 0.54, 4.77, 0.57, -0.39, 0x261d1a);
         continue;
       }
       for (let i = -2; i <= 2; i++) {
@@ -896,8 +929,8 @@ const hydroponics: ZoneDef = {
   wallTex: 'panel',
   floorTint: 0x6f7a6c,
   wallTint: 0x5e6a5c,
-  accent: 0x6adc4a,
-  lamp: 0x9fff6a,
+  accent: 0x62bda5,
+  lamp: 0xafde98,
   fog: 0x060a05,
   fogDensity: 0.014,
   floorGloss: 0.42, // condensation-slick tile
@@ -928,14 +961,19 @@ const hydroponics: ZoneDef = {
       if (vz > 0) {
         spill(g, vx + 0.98, vz + 0.37, 5.42, 2.49, -0.27, 0x638d35);
         for (let i = 0; i < 5; i++) {
-          const leaf = salvage(g, 'Orchid', vx + 0.87 + i * 0.54, 0.036, vz + rng.range(0.1, 0.83), i);
-          leaf.scale.set(0.62, 0.28, 0.59);
+          const x = vx + 1.27 + i * 0.612;
+          const z = vz + rng.range(0.1, 0.83);
+          const r = 0.31;
+          if (!fits([...reservations(g), ...colliders, { x: vx, z: vz, r: 1.05 }], x, z, r)) continue;
+          const leaf = salvage(g, 'Orchid', x, 0.036, z, i);
+          leaf.scale.set(0.55, 0.21 + i * 0.043, 0.53);
+          reservations(g).push({ x, z, r });
         }
         vents.push({ pos: new THREE.Vector3(vx + 0.47, 0.53, vz + 0.11), kind: 'steam', rate: 7 });
       }
       fluid.castShadow = false;
       fx.blink(fluidMat as unknown as THREE.MeshBasicMaterial, 0x4a9a2c, 0x2c6a1a, 0.8, vx);
-      const gl = pointLight(0x5adc3a, 11, 7, vx, 1.3, vz, g);
+      const gl = pointLight(0x7fbb62, 11, 7, vx, 1.3, vz, g);
       fx.pulseLight(gl, 11, 3, 0.8, vx);
       colliders.push({ x: vx, z: vz, r: 1.05 });
       if (rng.chance(0.5)) vents.push({ pos: new THREE.Vector3(vx, 2.1, vz), kind: 'steam', rate: 2 });
@@ -956,14 +994,21 @@ const hydroponics: ZoneDef = {
       for (let i = 0; i < count; i++) {
         const u = ((i + 0.5) * len) / count - len / 2;
         const pot = columnPart(0.298, 0.219, 0.246, frame, u, 0.656, 0, tray);
-        if (tz > 8 && i === 1) {
-          pot.rotateZ(0.64);
+        if ((tz > 8 && i === (x < 0 ? 1 : 2)) || (x > 0 && tz < 1 && i === 4)) {
+          pot.rotateZ(x < 0 ? 0.64 : -0.53);
+          pot.position.y += 0.083;
           spill(tray, u, 0.8, 1.78, 1.55, -0.41, 0x583524);
           continue;
         }
         const plant = salvage(tray, 'Orchid', u, 0.768, rng.range(-0.07, 0.07), rng.next() * 6.28);
         const size = rng.range(0.59, 0.972);
         plant.scale.set(size, rng.range(0.46, 1.52), size);
+        if ((i === 3 && x < 0) || (i === 2 && tz < 1)) {
+          plant.scale.y *= 0.49;
+          plant.traverse((o) => {
+            if (o instanceof THREE.Mesh) o.material = std(0x887044, 0.83, 0.07);
+          });
+        }
       }
       barrier(colliders, x, tz, angle, len, 0.667);
       for (const s of [-1, 1])
@@ -983,7 +1028,7 @@ const hydroponics: ZoneDef = {
         for (let i = 0; i < 4; i++) {
           const vz = bz - 1.04 + i * 0.289;
           if (rng.chance(0.5)) {
-            const vialM = new THREE.MeshBasicMaterial({ color: rng.pick([0x6adc4a, 0x4a9adc, 0xdcb04a]) });
+            const vialM = new THREE.MeshBasicMaterial({ color: rng.pick([0x62bda5, 0x4a9adc, 0xdcb04a]) });
             columnPart(
               0.045,
               0.045,
@@ -1057,7 +1102,12 @@ const machinery = (deep: boolean): ZoneDef => ({
         }
         spill(g, ex + 0.67, bz + 0.56, 4.36, 2.93, ex, 0x11151c);
         barrier(colliders, ex, bz, 0, 2.78, 0.91);
-        vents.push({ pos: new THREE.Vector3(ex + 1.1, 1.2, bz + 0.2), kind: 'steam', rate: 4 });
+        const inlet = (bz < -5 && ex > 0) || bz > 6 ? -1 : 1;
+        vents.push({
+          pos: new THREE.Vector3(ex + inlet * 1.1, 1.2, bz + (ex > 0 ? -0.29 : 0.24)),
+          kind: 'steam',
+          rate: jam ? 0.74 : ex > 0 ? 4.7 : 2.48,
+        });
       }
     }
     // flywheel housing between the banks
@@ -1065,6 +1115,11 @@ const machinery = (deep: boolean): ZoneDef => ({
     const housing = group(g, fwx, 0, -3);
     housing.rotation.y = deep ? -1.07 : -0.49;
     panelPart(0.6, 1.9, 1.9, block, 0, 0.95, 0, housing);
+    for (const z of [-0.69, 0.69]) {
+      panelPart(1.34, 0.168, 0.27, steel, 0, 0.085, z, housing);
+      rod(housing, 0x756047, 0.068, [-0.62, 0.175, z], [-0.272, 0.796, z]);
+      for (const x of [-0.543, 0.543]) columnPart(0.059, 0.068, 0.071, steel, x, 0.201, z, housing);
+    }
     const wheel = columnPart(0.85, 0.85, 0.2, steel, 0.42, 0.95, 0, housing, 18);
     wheel.rotation.z = Math.PI / 2;
     for (let i = 0; i < 7; i++) {
@@ -1164,7 +1219,21 @@ const coolantDucts: ZoneDef = {
         const clamps = Math.max(2, Math.ceil(len / 2.5));
         for (let j = 0; j < clamps; j++) {
           const x = seg[0] + 0.28 + ((len - 0.56) * j) / (clamps - 1);
-          columnPart(0.516, 0.516, 0.17, std(0x8c979d, 0.31, 0.89), x, 0.5, pz, g).rotation.z = Math.PI / 2;
+          const collar = columnPart(0.516, 0.516, 0.17, std(0x8c979d, 0.31, 0.89), x, 0.5, pz, g);
+          collar.rotation.z = Math.PI / 2 + (pz === -1 && j === 0 && cx > 0 ? 0.104 : 0);
+          if (j === 0 || j === clamps - 1) {
+            const lip = columnPart(
+              0.474,
+              0.474,
+              0.067,
+              std(0x986842, 0.39, 0.69),
+              x + (j === 0 ? 0.139 : -0.139),
+              0.484,
+              pz,
+              g,
+            );
+            lip.rotation.z = collar.rotation.z;
+          }
           panelPart(0.34, 0.204, 1.11, pipeMat, x, 0.102, pz, g);
         }
         const end = seg[0] === -12 ? seg[1] - 0.34 : seg[0] + 0.34;
@@ -1231,8 +1300,8 @@ const reactor: ZoneDef = {
   wallTex: 'panel',
   floorTint: 0x565a52,
   wallTint: 0x4c524a,
-  accent: 0x8aff5a,
-  lamp: 0xc0ff8a,
+  accent: 0x68dbc6,
+  lamp: 0x9de8d4,
   fog: 0x050a04,
   fogDensity: 0.013,
   decorate(g, rng, fx) {
@@ -1242,11 +1311,12 @@ const reactor: ZoneDef = {
     const cx = 0;
     const cz = -7;
     columnPart(1.5, 1.7, 0.5, std(0x3a4038, 0.5, 0.8), cx, 0.25, cz, g, 20);
-    const coreMat = new THREE.MeshBasicMaterial({ color: 0xc4ffa0 });
+    salvage(g, 'Condenser', cx, 0, cz);
+    const coreMat = instrument(0x74f4da, 'core');
     const core = columnPart(0.55, 0.55, 3.4, coreMat, cx, 2.2, cz, g, 16);
     core.castShadow = false;
-    fx.blink(coreMat, 0xc4ffa0, 0x6ac04a, 1.1, 0);
-    const cage = std(0x2e3430, 0.45, 0.85);
+
+    const cage = std(0x445458, 0.45, 0.76);
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
       panelPart(0.18, 3.6, 0.18, cage, cx + Math.cos(a) * 1.15, 2.1, cz + Math.sin(a) * 1.15, g);
@@ -1258,11 +1328,11 @@ const reactor: ZoneDef = {
       ring.castShadow = true;
       g.add(ring);
     }
-    // the core OWNS this room: a green sun in a cage
-    const coreLight = pointLight(0x8aff5a, 160, 30, cx, 2.4, cz, g);
-    fx.pulseLight(coreLight, 160, 50, 1.1);
-    const coreWash = pointLight(0x6ada3a, 24, 22, 0, 3, 3, g); // green wash reaches the entry
-    fx.pulseLight(coreWash, 24, 6, 1.1, 2);
+    // Corroded copper cage and a cold spill across the deck.
+    const coreLight = pointLight(0x68dbc6, 77, 18, cx, 2.4, cz, g);
+    fx.pulseLight(coreLight, 77, 17, 1.1);
+    const coreWash = pointLight(0x6593a3, 16, 13, 0, 3, 3, g);
+    fx.pulseLight(coreWash, 16, 4, 1.1, 2);
     colliders.push({ x: cx, z: cz, r: 1.85 });
 
     // Each bus meets a pylon. The severed feed stops short of the fallen mast.
@@ -1281,19 +1351,27 @@ const reactor: ZoneDef = {
         mz = cz + Math.sin(a) * (1.55 + len / 2);
       panelPart(len, 0.076, 0.412, cage, mx, 0.038, mz, g, -a);
       barrier(reservations(g), mx, mz, -a, len, 0.24);
-      const glowMat = new THREE.MeshBasicMaterial({ color: 0x6adc4a });
-      panelPart(len - 0.09, 0.019, 0.106, glowMat, mx, 0.087, mz, g, -a);
-      fx.blink(glowMat, broken ? 0xb75c22 : 0x6adc4a, 0x243315, broken ? 9 : 1.1, px);
+      const glowMat = new THREE.MeshBasicMaterial({ color: 0x62bda5 });
+      panelPart(len - 0.09, 0.019, 0.053, glowMat, mx, 0.087, mz, g, -a);
+      fx.blink(glowMat, broken ? 0xb75c22 : 0x62bda5, 0x192f35, broken ? 9 : 1.1, px);
       if (broken) {
-        panelPart(2.81, 0.87, 0.88, cage, px + 0.58, 0.441, pz, g, -a);
+        const mast = salvage(g, 'Isolator', px + 0.58 + 1.4 * Math.cos(a), 0.542, pz + 1.4 * Math.sin(a), -a);
+        mast.rotation.z = Math.PI / 2;
         barrier(colliders, px + 0.58, pz, -a, 2.84, 0.62);
         vents.push({ pos: new THREE.Vector3(px - 1.11, 0.41, pz - 0.48), kind: 'spark', rate: 9 });
         spill(g, px, pz, 4.72, 2.7, 0.69, 0x191913);
+        const strand = group(g, mx + (Math.cos(a) * len) / 2, 0.056, mz + (Math.sin(a) * len) / 2);
+        strand.rotation.y = -a;
+        for (let i = -2; i <= 2; i++) {
+          const elbow: THREE.Vector3Tuple = [0.19, 0.13 - 0.036 * i, 0.082 * i];
+          rod(strand, i % 2 ? 0x844326 : 0x303135, 0.028, [-0.04, 0, i * 0.049], elbow);
+          rod(strand, 0xbb7448, 0.017, elbow, [0.38 + 0.071 * i, 0.04 + 0.037 * Math.abs(i), 0.18 * i]);
+        }
         continue;
       }
-      panelPart(0.89, 2.8, 0.89, cage, px, 1.4, pz, g);
+      salvage(g, 'Isolator', px, 0, pz, a);
       const warnMat = new THREE.MeshBasicMaterial({ color: 0xffc23c });
-      panelPart(0.94, 0.12, 0.94, warnMat, px, 2.5, pz, g);
+      columnPart(0.401, 0.401, 0.056, warnMat, px, 2.38, pz, g);
       fx.blink(warnMat, 0xffc23c, 0x4a3a10, 3, px + pz);
       colliders.push({ x: px, z: pz, r: 0.76 });
     }
@@ -1302,7 +1380,7 @@ const reactor: ZoneDef = {
       panelPart(1.8, 1.2, 1.0, std(0x3a4038, 0.5, 0.8), sx, 0.6, 10, g, rng.range(-0.2, 0.2));
       colliders.push({ x: sx, z: 10, r: 1.2 });
     }
-    vents.push({ pos: new THREE.Vector3(cx, 4, cz), kind: 'steam', rate: 3 });
+    vents.push({ pos: new THREE.Vector3(cx, 4.26, cz), kind: 'steam', rate: 3 });
     return { colliders, vents };
   },
 };
@@ -1354,7 +1432,10 @@ const controlDeck: ZoneDef = {
       for (let i = 0; i < nScreens; i++) {
         const color = rng.pick(screenColors),
           u = (i - (nScreens - 1) / 2) * 0.79;
-        const sm = instrument(color, 'monitor');
+        const sm =
+          (bx < 0 && bz > 0) || (bx > 5 && i === 1)
+            ? std(0x151d21, 0.31, 0.52)
+            : instrument(color, 'monitor');
         panelPart(0.614, 0.37, 0.036, sm, u, 0, 0.082, bezel);
         for (let j = 0; j < 4; j++)
           panelPart(
@@ -1376,10 +1457,10 @@ const controlDeck: ZoneDef = {
     const hull = salvage(holo, 'Rover', 0, 0, 0);
     hull.scale.setScalar(0.54);
     const wire = new THREE.MeshBasicMaterial({
-      color: 0x55ffe5,
+      color: 0x38cebd,
       wireframe: true,
       transparent: true,
-      opacity: 0.068,
+      opacity: 0.032,
       blending: THREE.NormalBlending,
       depthWrite: false,
     });
@@ -1492,6 +1573,12 @@ const fireControl: ZoneDef = {
       for (let i = -1; i <= 1; i++)
         for (let row = 0; row < (rx < 0 && !live ? 1 : 2); row++) {
           if (live && i === 0 && row > 0 && rx < 0) continue;
+          if (!live && rx < 0 && i === 1) {
+            spill(rackG, 0, 0.91, 3.8, 2.37, 0.1, 0x241811);
+            rod(rackG, 0x915b37, 0.048, [-1.02, 1.27, 0.79], [-0.12, 0.256, 0.61]);
+            rod(rackG, 0x726557, 0.037, [0.14, 0.24, 0.68], [1.02, 0.91, 0.89]);
+            continue;
+          }
           const cell = columnPart(
             0.215,
             0.215,

@@ -2,7 +2,10 @@ import { play } from './harness.mjs';
 
 // Real rAF intervals including first use, room loads, maximum overhead and
 // forced bursts. Dev server and headless Chrome, no audio or GPU timer stalls.
-await play({ width: 1600, height: 900 }, false, async (p) => {
+const width = Number(process.env.BENCH_WIDTH ?? 1600);
+const height = Number(process.env.BENCH_HEIGHT ?? 900);
+console.log('Viewport', width, height);
+await play({ width, height }, false, async (p) => {
   const report = await p.evaluate(
     async ({ duration, relic }) => {
       const a = window.__alterro,
@@ -15,6 +18,11 @@ await play({ width: 1600, height: 900 }, false, async (p) => {
       const boot = Math.round(performance.now());
       for (let i = 0; i < 20; i++) await next();
       const compiled = window.compiles;
+      const resources = () =>
+        performance
+          .getEntriesByType('resource')
+          .filter(({ name }) => /\.(glb|svg|png|jpe?g|webp|ktx2|woff2?)(?:\?|$)/i.test(name)).length;
+      const loaded = resources();
       const slow = [];
       const hitches = [];
       const observer = new PerformanceObserver((entries) => {
@@ -94,7 +102,7 @@ await play({ width: 1600, height: 900 }, false, async (p) => {
           loadMs: +load.toFixed(2),
           frames: times.length,
           active: +active.toFixed(2),
-          ultimates:g.stats2.ultUses-initialUses,
+          ultimates: g.stats2.ultUses - initialUses,
           cards,
           p50: pct(0.5),
           p99: pct(0.99),
@@ -117,7 +125,17 @@ await play({ width: 1600, height: 900 }, false, async (p) => {
         max: all.at(-1).toFixed(2),
         over33: all.filter((d) => d > 33.4).length,
       };
-      return { renderer, boot, compiled, overall, hitches, slow, extra: window.compiles - compiled, records };
+      return {
+        renderer,
+        boot,
+        compiled,
+        lateLoads: resources() - loaded,
+        overall,
+        hitches,
+        slow,
+        extra: window.compiles - compiled,
+        records,
+      };
     },
     {
       duration: +(process.env.MS_PER_ROOM || 3400),
@@ -130,12 +148,15 @@ await play({ width: 1600, height: 900 }, false, async (p) => {
     report.boot,
     'ms, shaders at boot',
     report.compiled,
+    'late asset requests',
+    report.lateLoads,
     'extra shaders',
     report.extra,
   );
   console.table(report.records);
   console.log('Frame intervals in ms', report.overall, 'Slow frames', report.slow.slice(0, 20));
   if (report.hitches.length) console.table(report.hitches.slice(0, 20));
-  if(!report.records.some(r=>r.ultimates>0))throw Error('Relic activation was not measured');
+  if (!report.records.some((r) => r.ultimates > 0)) throw Error('Relic activation was not measured');
+  if (report.lateLoads) throw Error('New visual asset requests during gameplay');
   if (report.extra) throw Error('Shader compilation after startup');
 });

@@ -111,6 +111,15 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     require(data.ULTIMATES.length === 9 && cardData.CARDS.length === 14, 'Roster changed');
     require(arena.sweep(0, 0, 9, 0, 4, 0, 1) === 1 / 3, 'Swept collision');
     const before = window.compiles;
+    for (const [mode, amount] of [['normal', 15], ['hard', 10], ['nightmare', 6]]) {
+      a.beginRun('overload', 'runandgun', 617, mode);
+      const test = a.game;
+      test.playerHp = 40;
+      for (let n = 0; n < 128 && !test.rewards.orbs.length; n++)
+        test.rewards.drop({ def: { xp: 0 }, pos: test.playerPos });
+      test.rewards.update(1 / 60);
+      require(test.playerHp === 40 + amount, 'Unexpected medical pickup value in ' + mode);
+    }
     for (const u of data.ULTIMATES) {
       a.beginRun(u.id, 'runandgun', 617);
       const g = a.game;
@@ -152,6 +161,15 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
       for (let n = 1; n < 15; n++) {
         current.loadRoom(n);
         const obstacles = current.obstacles;
+        if (n === 8) {
+          const looseLeaves = current.stage.roomGroup.children.filter((o) => o.name === 'Orchid');
+          require(looseLeaves.length > 1, 'Missing the spill around the ruptured vat');
+          for (const { position: p } of looseLeaves) {
+            require(current.reservations.some((o) =>
+              Math.hypot(o.x - p.x, o.z - p.z) < 0.001 && o.r >= 0.3,
+            ), 'Loose plant footprint unprotected in hydroponics');
+          }
+        }
         for (const e of current.enemies) {
           const free = (o, r) => Math.hypot(o.x - e.pos.x, o.z - e.pos.z) >= r + e.radius + 0.25;
           require(current.destructibles.every((d) =>

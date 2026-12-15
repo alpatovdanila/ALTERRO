@@ -39,10 +39,8 @@
   width: 97vw;
   height: 95vh;
   transform: translate(-50%, -50%);
+  /* A shadow covering the viewport stalls the GPU on the first lock fade. */
   border: 2px solid var(--ember);
-  box-shadow:
-    0 0 18px rgba(255, 123, 28, 0.5),
-    inset 0 0 18px rgba(255, 123, 28, 0.2);
   animation: acquire-targets 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
   transition: opacity 0.3s linear;
 }
@@ -64,35 +62,12 @@
   will-change: translate;
   z-index: 36;
   pointer-events: none;
-  width: 65px;
-  height: 73px;
-  margin: -36px 0 0 -32px;
-  border: 5px solid var(--ember);
-  box-shadow:
-    0 0 16px rgba(255, 123, 28, 0.9),
-    inset 0 0 14px rgba(255, 123, 28, 0.45);
+  width: 88px;
+  height: 96px;
+  margin: -48px 0 0 -44px;
+  /* Reuse one preloaded reticle across the whole volley. */
+  background: url('./strike-mark.svg') center / contain no-repeat;
   animation: mark-pop 0.16s ease-out;
-}
-/* diagonal reticle lines crossing the locked target — a hard "acquired" X */
-.strike-mark::before,
-.strike-mark::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 150%;
-  height: 3px;
-  margin: -1.5px 0 0 -75%;
-  background: var(--ember);
-  transform-origin: center;
-  box-shadow: 0 0 7px rgba(255, 123, 28, 0.85);
-  opacity: 0.75;
-}
-.strike-mark::before {
-  transform: rotate(45deg);
-}
-.strike-mark::after {
-  transform: rotate(-45deg);
 }
 @keyframes mark-pop {
   0% {

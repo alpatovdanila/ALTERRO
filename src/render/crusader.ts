@@ -1,3 +1,5 @@
+import { projectSkylight } from './skylight';
+import { getTexLib } from './textures';
 import * as T from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -63,9 +65,12 @@ function finishArmor(accent: number, energy: number) {
   if (cached) return cached;
   const m = base.clone();
   m.onBeforeCompile = (s) => {
+    projectSkylight(s);
     s.uniforms.enamel = { value: new T.Color(accent) };
     s.uniforms.relay = { value: new T.Color(energy) };
     s.uniforms.wear = { value: wear };
+    s.uniforms.scratch = { value: getTexLib().rust };
+    s.uniforms.pitting = { value: getTexLib().oxideNormal };
     const varyings = 'varying vec3 plating, localPoint;\n';
     s.vertexShader =
       varyings +
@@ -80,7 +85,7 @@ function finishArmor(accent: number, energy: number) {
       );
     s.fragmentShader =
       varyings +
-      'uniform sampler2D wear; uniform vec3 enamel, relay;\n' +
+      'uniform sampler2D wear,scratch,pitting; uniform vec3 enamel, relay;\n' +
       s.fragmentShader
         .replace(
           '#include <color_fragment>',
@@ -90,10 +95,14 @@ function finishArmor(accent: number, energy: number) {
         float g=texture2D(wear,st*3.).r;
         float noise=texture2D(wear,st*.83).r;
         float lines=texture2D(wear,vec2(st.x*.68,st.y*19.+st.x*5.)).r;
-        float nick=smoothstep(.57,.74,.57*g+.43*lines);
+        vec2 patchUv=st*1.14;
+        vec3 rust=texture2D(scratch,patchUv).rgb;
+        float flake=smoothstep(.042,.32,rust.g);
+        float nick=smoothstep(.53,.71,.46*g+.36*lines+.18*flake);
+        nick+=smoothstep(.38,.57,rust.g)*.55;
         vec3 coat=abs(plating.z-1.)<.1?enamel:diffuseColor.rgb;
         float dirt=smoothstep(.07,.53,noise+.12*g);
-        diffuseColor.rgb=mix(coat*mix(.49,1.1,dirt)*(.78+.36*g),vec3(.39,.376,.355),nick*.72);
+        diffuseColor.rgb=mix(coat*mix(.36,1.12,dirt)*(.64+.32*g+.32*flake),vec3(.39,.376,.355),nick*.72);
         if(abs(plating.z-2.)<.1) totalEmissiveRadiance+=vec3(4.,.55,.055);
         if(abs(plating.z-3.)<.1) totalEmissiveRadiance+=relay*3.;
       `,
@@ -102,16 +111,32 @@ function finishArmor(accent: number, energy: number) {
           '#include <roughnessmap_fragment>',
           `
         #include <roughnessmap_fragment>
-        roughnessFactor=clamp(plating.x+(g-.49)*.31+.1*(1.-dirt),.26,.84);
+        roughnessFactor=clamp(plating.x+(g-.49)*.33+.14*(1.-dirt)-.12*flake,.225,.84);
       `,
         )
         .replace(
           '#include <metalnessmap_fragment>',
           `
         #include <metalnessmap_fragment>
-        metalnessFactor=mix(plating.y,.85,nick);
+        metalnessFactor=mix(plating.y,.85,min(1.,nick));
       `,
         );
+    s.fragmentShader = s.fragmentShader.replace(
+      '#include <normal_fragment_maps>',
+      `
+        #include <normal_fragment_maps>
+        vec2 roughEdge=texture2D(pitting,patchUv).rg*2.-1.;
+        normal=normalize(normal+vec3(roughEdge,.0)*.24);
+    `,
+    );
+    s.fragmentShader = s.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `
+        float fresnel=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
+        outgoingLight+=vec3(.118,.192,.237)*fresnel*(.46+.56*normal.y);
+        #include <opaque_fragment>
+    `,
+    );
   };
   coatings.set(key, m);
   return m;

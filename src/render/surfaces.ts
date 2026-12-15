@@ -1,3 +1,4 @@
+import { projectSkylight } from './skylight';
 import * as T from 'three';
 import { Rng } from '../core/rng';
 import type { RoomBuild, ZoneDef } from './zones';
@@ -8,9 +9,8 @@ import { getTexLib } from './textures';
 export class Surfaces {
   private canvas = document.createElement('canvas');
   private paint = new T.CanvasTexture(this.canvas);
+  private tile = { value: 0 };
   private outside = { value: 0 };
-  private accent = { value: new T.Color() };
-  private clock = { value: 0 };
   constructor() {
     this.canvas.width = 1152;
     this.canvas.height = 1440;
@@ -21,13 +21,18 @@ export class Surfaces {
   bind(material: T.MeshStandardMaterial) {
     const lib = getTexLib();
     material.onBeforeCompile = (shader) => {
+      projectSkylight(shader);
       Object.assign(shader.uniforms, {
         paint: { value: this.paint },
-        grit: { value: lib.grit },
-        ash: { value: lib.ash },
+        grit: { value: lib.grit.map },
+        gritNormal: { value: lib.grit.normalMap },
+        gritFinish: { value: lib.grit.roughnessMap },
+        oxide: { value: lib.rust },
+        wornSteel: { value: lib.steel.map },
+        steelFinish: { value: lib.steel.roughnessMap },
+        steelNormal: { value: lib.steel.normalMap },
         outside: this.outside,
-        accent: this.accent,
-        surfaceTime: this.clock,
+        tile: this.tile,
       });
       shader.vertexShader =
         'varying vec2 worldXZ;\n' +
@@ -38,9 +43,8 @@ export class Surfaces {
       shader.fragmentShader =
         `
         varying vec2 worldXZ;
-        uniform sampler2D paint, grit, ash;
-        uniform float outside, surfaceTime;
-        uniform vec3 accent;
+        uniform sampler2D paint, grit, gritNormal, gritFinish, oxide, wornSteel, steelFinish, steelNormal;
+        uniform float outside,tile;
       ` +
         shader.fragmentShader
           .replace(
@@ -50,41 +54,81 @@ export class Surfaces {
           vec2 coords = worldXZ*vec2(1./24.,-1./30.)+.5;
           vec4 ink=texture2D(paint,coords);
           ink.a*=1.-step(.5,max(abs(coords.x-.5),abs(coords.y-.5)));
-          vec3 grain=texture2D(grit,worldXZ*.195).rgb;
-          float wear=smoothstep(.02,.23,grain.r);
-          vec3 crust=texture2D(ash,worldXZ*.079).rgb;
-          float shade = smoothstep(.02,.25,texture2D(grit,worldXZ*.037).r);
+
+          // Project wear independently of the plate layout. Avoid phase
+          // locking the dirt to either the deck seams or the soil outside.
+          vec2 gritUV=mat2(.84,-.54,.54,.84)*worldXZ*.193;
+          vec2 plateUV=worldXZ*vec2(.107,-.107)+vec2(.31,.14);
+          vec3 gritColor=texture2D(grit,gritUV).rgb;
+          vec2 relief=texture2D(gritNormal,gritUV).rg*2.-1.;
+          vec3 pitting=texture2D(oxide,worldXZ*.087+relief*.019).rgb;
+          float cloud=texture2D(grit,worldXZ*.037+relief*.017).r;
+          float wet=1.-smoothstep(.085,.146,cloud+gritColor.g*.16);
+          float scour=smoothstep(.063,.31,gritColor.r);
+          float chips=smoothstep(.12,.33,pitting.g);
+          float sediment=smoothstep(.21,.36,cloud+scour*.062);
+          // Feet and trolley wheels polish the traffic lane. Dirt pockets in
+          // the cabins survive along the walls and in isolated damp patches.
+          float traffic=1.-smoothstep(.85,5.2,abs(worldXZ.x+.78*sin(.49*worldXZ.y)));
+          float deposit=texture2D(grit,worldXZ.yx*.018+vec2(.416,.2)).g;
+          float clean=tile*clamp(.24+.27*traffic+.48*smoothstep(.058,.225,deposit),.18,.89);
+          wet*=1.-.77*clean;
+          chips=mix(chips,.42,clean);
+          sediment*=1.-clean;
+          scour=mix(scour,.42,clean*.73);
+          float shadow=1.-.56*smoothstep(.64,1.08,max(abs(worldXZ.x)/12.,abs(worldXZ.y)/15.));
+          vec2 slope;
+          float polish;
           if(outside>.5){
-            vec3 soil = mix(diffuseColor.rgb * vec3(.7,.82,.98), grain*vec3(.43,.39,.33),.17+.54*shade);
-            float luma = dot(soil,vec3(.25,.65,.1));
-            float hot = crust.r-1.42*crust.b;
-            float heat = smoothstep(.25,.68,hot)*(1.-smoothstep(.59,.83,hot));
-            heat *= smoothstep(.24,.62,grain.r);
-            diffuseColor.rgb=mix(vec3(luma)*vec3(.63,.78,1.12),soil,.24) * (.49+.85*shade);
-            totalEmissiveRadiance += vec3(1.,.165,.019)*heat*(.22+shade*.94)*(.74+.22*sin(surfaceTime*2.+worldXZ.x));
-          } else {
-            diffuseColor.rgb*=vec3(.85,1.,1.15)*(.67+.34*shade);
-            float strip=exp(-abs(abs(worldXZ.x)-9.65)*1.3);
-            totalEmissiveRadiance += strip*accent*.037*(.4+wear);
+            vec3 soil=diffuseColor.rgb;
+            float ash=dot(soil,vec3(.29,.62,.09));
+            vec2 gritAR=texture2D(gritFinish,gritUV).rg;
+            diffuseColor.rgb=mix(vec3(ash)*vec3(.89,1.,1.09),soil,.41);
+            diffuseColor.rgb*=mix(.51,1.49,scour)*(.68+.74*sediment+.19*chips)*gritAR.r;
+            polish=gritAR.g;
+            slope=relief*.44;
+          }else{
+            vec3 scab=texture2D(wornSteel,plateUV).rgb;
+            float steel=dot(scab,vec3(.36,.58,.06));
+            vec2 steelAR=texture2D(steelFinish,plateUV).rg;
+            vec3 base=diffuseColor.rgb*vec3(.91,.995,1.06);
+            base=mix(base,vec3(dot(base,vec3(.25,.65,.1)))*vec3(.87,.935,.96),clean*.81);
+            base*=clamp((.36+6.9*steel)*(.53+.81*scour)*steelAR.r,.19,2.4);
+            vec3 rust=base*vec3(1.38,.83,.57);
+            base=mix(base,rust,sediment*(1.-chips)*.91);
+            diffuseColor.rgb=base*(.81+.24*chips+.21*scour);
+            slope=(1.-.51*clean)*(texture2D(steelNormal,plateUV).rg*2.-1.)*1.86+relief*(.35+.76*sediment);
+            polish=steelAR.g;
           }
-          diffuseColor.rgb=mix(diffuseColor.rgb,ink.rgb,ink.a*(.42+.58*wear));
+          // Painted lines wear away along broken metal and aggregate.
+          float paintValue=dot(ink.rgb,vec3(.33));
+          float legibility=mix(.96,.43+.57*scour,smoothstep(.01,.13,paintValue));
+          diffuseColor.rgb=mix(diffuseColor.rgb,ink.rgb*(.34+.57*scour),ink.a*legibility);
+          diffuseColor.rgb*=shadow*(1.-.36*wet);
         `,
           )
           .replace(
             '#include <roughnessmap_fragment>',
             `
           #include <roughnessmap_fragment>
-          roughnessFactor = clamp(roughnessFactor+.18*shade-.11*wear, .36, 1.);
+          roughnessFactor = clamp(roughnessFactor*.55+polish*.35+.089+outside*.086+.127*clean+.12*sediment-.095*chips,.31,.93);
+          roughnessFactor=mix(roughnessFactor,.206+.092*scour,(.88-.23*outside)*wet);
+        `,
+          )
+          .replace(
+            '#include <normal_fragment_maps>',
+            `
+          #include <normal_fragment_maps>
+          vec3 up=mat3(viewMatrix)*vec3(0.,1.,0.);
+          vec3 grainNormal=mat3(viewMatrix)*vec3(slope.x,0.,-slope.y);
+          normal=normalize(mix(normal+grainNormal,up,wet*.77));
         `,
           );
     };
   }
-  update(dt: number) {
-    this.clock.value += dt;
-  }
   stamp(room: number, zone: ZoneDef, build: RoomBuild) {
     this.outside.value = zone.outdoor ? 1 : 0;
-    this.accent.value.setHex(zone.accent);
+    this.tile.value = zone.floorTex === 'tile' ? 1 : 0;
     const c = this.canvas.getContext('2d')!;
     c.setTransform(48, 0, 0, 48, 576, 720);
     c.clearRect(-12, -15, 24, 30);
@@ -110,7 +154,7 @@ export class Surfaces {
         c.restore();
       }
     } else {
-      const color = '#' + new T.Color(zone.lamp).getHexString() + '8c';
+      const color = '#' + new T.Color(zone.lamp).lerp(new T.Color(0xaf9671), 0.72).getHexString() + '8c';
       c.lineWidth = 0.055;
       c.strokeStyle = color;
       c.fillStyle = color;
@@ -170,7 +214,29 @@ export class Surfaces {
         c.restore();
       }
     }
-    for (const o of build.colliders) stain(o.x, o.z, o.r * 1.87, 0.94);
+    // The impact tore fixtures along the ship's axis. The leading edge cuts
+    // through the paint, leaving a scuff with bright exposed-metal catches.
+    for (const o of build.colliders) {
+      stain(o.x, o.z, o.r * 1.87, 0.94);
+      if (o.r < 0.52 || rng.next() < 0.31) continue;
+      c.save();
+      c.translate(o.x, o.z);
+      c.rotate(rng.range(-0.39, 0.42));
+      const length = rng.range(0.45, 2.4) + o.r;
+      for (let j = 0; j < 20; j++) {
+        const dx = rng.pick([-1, 1]) * rng.range(0.32, 0.75) * o.r;
+        c.fillStyle = j % 4 ? '#13101374' : '#93836e42';
+        c.fillRect(dx, rng.range(-0.2, 0.23), rng.range(0.011, 0.063), rng.range(0.36, length));
+      }
+      c.restore();
+    }
+    if (!zone.outdoor) {
+      for (const sign of [-1, 1]) {
+        for (let i = 0; i < 34; i++)
+          stain(sign * rng.range(10.43, 12), rng.range(-15, 15), rng.range(0.8, 2.17), rng.range(0.27, 0.75));
+        for (let i = 0; i < 18; i++) stain(rng.range(-12, 12), sign * 14.77, rng.range(0.6, 2.35), 0.63);
+      }
+    }
     for (const fire of build.vents) if (fire.kind === 'fire') stain(fire.pos.x, fire.pos.z, 1.87, 0.96);
     for (let i = 0; i < 38; i++)
       stain(rng.range(-12, 12), rng.range(-15, 15), rng.range(0.5, 2.65), rng.range(0.08, 0.36));

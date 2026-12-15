@@ -133,7 +133,7 @@ export class Pipeline {
     this.gtao = new HalfResGTAOPass(scene, camera, w, h);
     composer.addPass(this.gtao);
     composer.addPass(new FxOverlayPass(scene, camera));
-    composer.addPass(new HalfResBloomPass(new THREE.Vector2(w, h), 0.36, 0.63, 0.94));
+    composer.addPass(new HalfResBloomPass(new THREE.Vector2(w, h), 0.285, 0.49, 1.08));
     const film = new OutputPass();
     Object.assign(film.material.uniforms, {
       impact: this.impact,
@@ -165,22 +165,22 @@ export class Pipeline {
           gl_FragColor.rgb=texture2D(tDiffuse,vUv+vec2(w+v,v*.51)*convection*convection*1.72/resolution).rgb;
         }
         if(impact>.05){
-          vec2 offset=delta*radius*impact*.019;
+          vec2 offset=delta*radius*impact*.008;
           gl_FragColor.r=texture2D(tDiffuse,vUv+offset).r;
           gl_FragColor.b=texture2D(tDiffuse,vUv-offset).b;
         }
         vec3 c=gl_FragColor.rgb;
         float l=dot(c,vec3(.2126,.7152,.0722));
-        c=mix(vec3(l),c,1.08);
-        c+=vec3(.001,.002,.0035)*(1.-smoothstep(.0,.3,l));
-        gl_FragColor.rgb=c*(1.-.53*smoothstep(.082,.52,radius));
+        c=mix(vec3(l),c,.81+.12*smoothstep(.21,1.2,l));
+        c+=vec3(.0014,.0029,.0038)*(1.-smoothstep(.0,.3,l));
+        gl_FragColor.rgb=c*(1.-.38*smoothstep(.106,.48,radius));
       `,
       )
       .replace(
         '// color space',
         `
         float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
-        gl_FragColor.rgb=max(vec3(0.),gl_FragColor.rgb*1.038-.006+grain*.006);
+        gl_FragColor.rgb=max(vec3(0.),gl_FragColor.rgb*1.008+.0018+grain*.0047);
       `,
       );
     composer.addPass(film);

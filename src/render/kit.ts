@@ -1,3 +1,4 @@
+import { weather } from './patina';
 import * as T from 'three';
 import { casting } from './forge';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -9,7 +10,7 @@ export function metal(color: number, roughness = 0.56, metalness = 0.62) {
   const key = [color, roughness, metalness].join('/');
   let m = surfaces.get(key);
   if (!m) {
-    m = new T.MeshStandardMaterial({ color, roughness, metalness });
+    m = weather(new T.MeshStandardMaterial({ color, roughness, metalness }));
     surfaces.set(key, m);
   }
   return m;

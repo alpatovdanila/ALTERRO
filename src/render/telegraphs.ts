@@ -1,29 +1,36 @@
 import * as T from 'three';
+import { getTexLib } from './textures';
 import type { Game } from '../game/game';
 import { sweep } from '../game/arena';
 
 const plane = new T.PlaneGeometry(2, 2);
 const vertexShader = `
-varying vec2 p;
+varying vec2 p,deck;
 void main(){
   p=position.xy;
+  deck=(modelMatrix*vec4(position,1.)).xz;
   gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
 }`;
 const fragmentShader = `
-varying vec2 p;
+varying vec2 p,deck;
+uniform sampler2D grain;
 uniform float charge;
 uniform bool lane;
 uniform vec3 ink;
 void main(){
   float r=lane?max(abs(p.x),abs(p.y)):length(p);
   float aa=max(fwidth(r),.001);
-  float rim=1.-smoothstep(.007,.016+aa,abs(r-.977));
+  float rim=1.-smoothstep(.003,.009+aa,abs(r-.977));
   float fill=1.-smoothstep(.97,.98+aa,r);
   float marks=lane?p.y*24.:atan(p.y,p.x)*16.;
-  float stripes=smoothstep(.15,.43,cos(marks))*smoothstep(.83,.88,r);
+  float stripes=smoothstep(.36,.57,cos(marks))*smoothstep(.86,.91,r)*(1.-smoothstep(.943,.956,r));
+  float falloff=smoothstep(.29,.98,r);
+  float dashed=smoothstep(.61,.86,cos(marks*4.))*exp(-abs(r-.84)*156.);
   float sweep=lane?p.y*.5+.5:r;
   float wave=exp(-abs(sweep-charge)*42.);
-  float a=fill*(.059+.16*charge+.49*stripes+.56*wave)+rim*.97;
+  float mottling=clamp(.45+texture2D(grain,deck*.26).r*2.7,.58,1.);
+  float a=fill*((.022+.091*charge)*mix(.64,1.22,falloff)+.29*stripes+.26*wave+.33*dashed)*mottling;
+  a+=rim*.89;
   gl_FragColor=vec4((ink+vec3(rim*.24))*a,.96);
 }`;
 
@@ -43,7 +50,12 @@ export class Telegraphs {
         new T.Mesh(
           plane,
           new T.ShaderMaterial({
-            uniforms: { charge: { value: 0 }, ink: { value: new T.Color() }, lane: { value: false } },
+            uniforms: {
+              grain: { value: getTexLib().grit.map },
+              charge: { value: 0 },
+              ink: { value: new T.Color() },
+              lane: { value: false },
+            },
             vertexShader,
             fragmentShader,
             transparent: true,

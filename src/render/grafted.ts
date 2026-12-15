@@ -1,3 +1,4 @@
+import { weather } from './patina';
 import * as T from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { EnemyDef } from '../data/enemies';
@@ -23,7 +24,7 @@ export interface BuiltMesh {
 }
 
 const prototypes = new Map<string, T.Object3D>();
-const skin = new T.MeshStandardMaterial({ vertexColors: true, metalness: 0.27, roughness: 0.55 });
+const skin = weather(new T.MeshStandardMaterial({ vertexColors: true, metalness: 0.2, roughness: 0.54 }));
 const eye = new T.MeshBasicMaterial();
 const joints = new Set(['head', 'torso', 'legL', 'legR', 'legL2', 'legR2', 'armL', 'armR', 'extra']);
 
@@ -53,9 +54,9 @@ function assembleEnemy(def: EnemyDef) {
   root.add(body);
   contact(root, def.radius * 4.3);
   const rig: AnimRig = {};
-  const paint = skin.clone();
+  const paint = weather(skin.clone());
   const lens = eye.clone();
-  lens.color.setHex(def.eyeColor).multiplyScalar(3);
+  lens.color.setHex(def.eyeColor).multiplyScalar(1.95);
   body.traverse((o) => {
     const joint = o.name.split('_').pop()!;
     if (joint === 'sac') root.userData.sac = o;
@@ -65,7 +66,7 @@ function assembleEnemy(def: EnemyDef) {
       if (o.material === eye) o.material = lens;
     }
   });
-  if (rig.head) halo(rig.head, def.eyeColor, 0, 0.074, 0.34, 0.78, 0.42);
+  if (rig.head) halo(rig.head, def.eyeColor, 0, 0.074, 0.34, 0.59, 0.31);
   if (def.behavior === 'boss') {
     root.userData.stackL = new T.Vector3(-0.71, 3.06, -0.67);
     root.userData.stackR = new T.Vector3(0.71, 3.06, -0.67);
@@ -94,7 +95,7 @@ function assembleEnemy(def: EnemyDef) {
       root.scale.setScalar(1);
       root.visible = true;
       paint.emissive.set(0);
-      lens.color.setHex(def.eyeColor).multiplyScalar(3);
+      lens.color.setHex(def.eyeColor).multiplyScalar(1.95);
       for (const b of bind) {
         if (b.o.parent !== b.parent) b.parent.add(b.o);
         b.o.position.copy(b.position);

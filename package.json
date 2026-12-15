@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "node tools/playtest.mjs",
     "test:balance": "node tools/balance.mjs",
+    "review:art": "node tools/art-review.mjs",
     "test:performance": "node tools/performance.mjs"
   },
   "devDependencies": {

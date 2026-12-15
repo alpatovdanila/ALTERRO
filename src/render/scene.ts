@@ -1,3 +1,6 @@
+import { setAperture } from './skylight';
+import { assignPool, rigFor } from './lighting';
+import { weatherParts } from './patina';
 import { instrumentClock } from './instruments';
 import { reservations } from './aftermath';
 import { deck as floorGrid } from './forge';
@@ -125,6 +128,7 @@ export class Stage {
 
   /** fixed-size pool of transient point lights — constant scene light count */
   private lightPool: THREE.PointLight[] = [];
+  private rig = rigFor(1);
   private parked: THREE.PointLight[] = [];
   private lightingFor?: THREE.Object3D;
   private doorTravel = 0;
@@ -183,6 +187,7 @@ export class Stage {
     this.shellGroup?.traverse(count);
     this.parked.forEach((p, i) => {
       p.visible = i >= used;
+      assignPool(p, this.hangar.root.parent ? undefined : this.rig.pools[i - used]);
     });
   }
 
@@ -190,11 +195,9 @@ export class Stage {
   private mood: { color: THREE.Color; amb: number; t: number } | null = null;
 
   private baseAmbColor = new THREE.Color(0x3a3d46);
-  // brighter and PUNCHIER: the key climbs faster than the ambient, so the
-  // scene gains contrast, not just exposure (playtest rounds 14/16)
-  private readonly AMB_BASE = 0.56;
-  private readonly KEY_BASE = 3.2;
-  private camBase = new THREE.Vector3(0, 15.9, 10.9);
+  private readonly AMB_BASE = 0.41;
+  private keyStrength = 3.2;
+  private camBase = new THREE.Vector3(0, 15.18, 10.38);
   /** menu close-up: when set, the camera dollies in on the hero instead */
   readonly hangar = new Hangar();
   /** smoothed camera focus — follows the player down the long rooms */
@@ -236,7 +239,7 @@ export class Stage {
     // guard the aspect too: a hidden/embedded document can report 0×0 at
     // boot, and 0/0 = NaN poisons the projection matrix → black frame forever
     this.camera = new THREE.PerspectiveCamera(
-      38,
+      37,
       Math.max(window.innerWidth, 1) / Math.max(window.innerHeight, 1),
       1,
       80,
@@ -250,15 +253,15 @@ export class Stage {
     this.scene.add(this.hemi);
 
     // The main pass refreshes the shadow map once per rendered frame.
-    this.key = new THREE.DirectionalLight(0x9fb0cc, this.KEY_BASE);
+    this.key = new THREE.DirectionalLight(0x9fb0cc, this.keyStrength);
     this.key.position.set(-13, 16, -3);
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(2048, 2048);
-    this.key.shadow.camera.left = -ARENA_W / 2 - 2;
-    this.key.shadow.camera.right = ARENA_W / 2 + 2;
+    this.key.shadow.camera.left = -19.5;
+    this.key.shadow.camera.right = 19.5;
     this.key.shadow.camera.top = ARENA_D / 2 + 4;
     this.key.shadow.camera.bottom = -ARENA_D / 2 - 4;
-    this.key.shadow.camera.far = 40;
+    this.key.shadow.camera.far = 46;
     this.key.shadow.bias = -0.0004;
     this.key.shadow.normalBias = 0.025;
     this.key.shadow.autoUpdate = false;
@@ -318,8 +321,8 @@ export class Stage {
       roughnessMap: deck.roughnessMap,
       normalMap: deck.normalMap,
       aoMap: deck.aoMap,
-      normalScale: new THREE.Vector2(0.4, 0.4),
-      color: 0x777a80, // darken the albedo — worn steel, not clean tile
+      normalScale: new THREE.Vector2(0.84, 0.84),
+      color: 0x777a80,
       roughness: 1,
       metalness: 0.45,
     });
@@ -388,7 +391,8 @@ export class Stage {
     if (zone.outdoor) {
       // -------- open world: no artificial walls --------
       // out-of-bounds terrain matches the room exactly — no artificial darkening
-      this.skirtMat.color.setHex(zone.floorTint);
+      this.skirtMat.normalScale.setScalar(0.61);
+      this.skirtMat.color.setHex(zone.floorTint).multiplyScalar(1.32);
       const skirt = new THREE.Mesh(Stage.skirtGeo, this.skirtMat);
       skirt.rotation.x = -Math.PI / 2;
       skirt.position.y = -0.02;
@@ -820,6 +824,7 @@ export class Stage {
 
     // surfaces
     const fset = this.floorSets[zone.floorTex];
+    this.floorMat.normalScale.setScalar(zone.outdoor ? 0.61 : 0.84);
     this.floorMat.map = fset.map;
     this.floorMat.roughnessMap = fset.roughnessMap;
     this.floorMat.normalMap = fset.normalMap;
@@ -828,27 +833,18 @@ export class Stage {
     // fields tile seamlessly now, so the repetition doesn't show).
     const repX = zone.floorTex === 'ground' ? 3.2 : 2.8;
     const repY = zone.floorTex === 'ground' ? 4.0 : 3.5;
-    for (const t of [fset.map, fset.roughnessMap, fset.normalMap, fset.aoMap, fset.emissiveMap]) {
+    for (const t of [fset.map, fset.roughnessMap, fset.normalMap, fset.aoMap]) {
       if (t) t.repeat.set(repX, repY);
     }
     this.floorMat.aoMap = fset.aoMap ?? null;
-    this.floorMat.color.setHex(zone.floorTint).multiplyScalar(zone.outdoor ? 1 : 1.14);
+    this.floorMat.color
+      .setHex(zone.floorTint)
+      .multiplyScalar(zone.outdoor ? 1.32 : zone.floorTex === 'tile' ? 1.07 : 1.55);
     this.floorMat.metalness = zone.floorTex === 'ground' ? 0.05 : 0.45;
     // per-zone floor finish: 1 = dead matte, lower = worn metal / waxed tile
     // (the roughness map still varies it per-texel — scratches shine first)
     this.floorMat.roughness = zone.floorGloss ?? 1;
     this.floorMat.envMapIntensity = (zone.floorGloss ?? 1) < 1 ? 1.7 : 1;
-    // scorched ground glows through its cracks — the mask is distilled from
-    // the pack's own color map, so plain white lets its hues through
-    if (fset.emissiveMap) {
-      this.floorMat.emissiveMap = fset.emissiveMap;
-      this.floorMat.emissive.setHex(0xffffff);
-      this.floorMat.emissiveIntensity = 1.04; // +15%
-    } else {
-      this.floorMat.emissiveMap = null;
-      this.floorMat.emissive.setHex(0x000000);
-      this.floorMat.emissiveIntensity = 0;
-    }
     this.floorMat.needsUpdate = true;
     this.zoneFloorTint = this.floorMat.color.getHex();
 
@@ -864,15 +860,20 @@ export class Stage {
     this.wallMat.needsUpdate = true;
 
     // perimeter + themed door (open horizon outdoors, bulkheads indoors)
-    this.skirtMat.color.setHex(zone.floorTint);
+    this.skirtMat.color.setHex(zone.floorTint).multiplyScalar(1.32);
 
-    this.key.color.setHex(zone.outdoor ? 0xe0d5c9 : 0xb6d5f7);
-    this.scene.environmentIntensity = zone.outdoor ? 0.39 : 0.48;
-    // palette
+    this.rig = rigFor(opts.room);
+    const { color, strength, fill, x, z } = this.rig;
+    this.key.color.setHex(color);
+    this.key.intensity = this.keyStrength = strength;
+    this.key.position.set(x, 14, z);
+    setAperture(opts.room, x, z);
+    this.hemi.intensity = fill * 1.65;
+    this.scene.environmentIntensity = fill;
 
     const fog = this.scene.fog as THREE.FogExp2;
     fog.color.setHex(zone.outdoor ? 0x263244 : 0x172636);
-    fog.density = zone.fogDensity * 1.12;
+    fog.density = zone.fogDensity * 0.93;
 
     const cached = this.layouts.get(key);
     if (cached) {
@@ -932,6 +933,7 @@ export class Stage {
    */
   private freezeStaticMatrices() {
     const freeze = (o: THREE.Object3D) => {
+      weatherParts(o);
       o.matrixAutoUpdate = false;
       o.updateMatrix();
     };
@@ -1079,7 +1081,7 @@ export class Stage {
     this.mood = null;
     this.ambient.color.copy(this.baseAmbColor);
     this.ambient.intensity = this.AMB_BASE;
-    this.key.intensity = this.KEY_BASE;
+    this.key.intensity = this.keyStrength;
     this.releaseAllLights();
   }
 
@@ -1090,11 +1092,10 @@ export class Stage {
       this.doorSlab.position.y = this.doorY - 4.1 * t * t * (3 - 2 * t);
       this.doorSlab.visible = t < 1;
     }
-    this.surface.update(dt);
     this.details?.update(dt);
     const now = (this.elapsed += dt);
     instrumentClock.value += dt;
-    this.effects.update(dt, this.camera);
+    this.effects.update(dt);
     for (const l of this.lightPool) {
       if (l.userData.life > 0 && (l.userData.life -= dt) <= 0) this.releaseLight(l);
     }
@@ -1157,12 +1158,12 @@ export class Stage {
       this.mood.t -= dt;
       this.ambient.color.copy(this.mood.color);
       this.ambient.intensity = this.mood.amb;
-      this.key.intensity += (this.KEY_BASE * 0.3 - this.key.intensity) * Math.min(1, dt * 6);
+      this.key.intensity += (this.keyStrength * 0.3 - this.key.intensity) * Math.min(1, dt * 6);
       if (this.mood.t <= 0) this.mood = null;
     } else {
       this.ambient.color.lerp(this.baseAmbColor, Math.min(1, dt * 3));
       this.ambient.intensity += (this.AMB_BASE - this.ambient.intensity) * Math.min(1, dt * 3);
-      this.key.intensity += (this.KEY_BASE - this.key.intensity) * Math.min(1, dt * 3);
+      this.key.intensity += (this.keyStrength - this.key.intensity) * Math.min(1, dt * 3);
     }
 
     // menu close-up: dolly in on the crusader, ignore the arena rig
@@ -1201,7 +1202,11 @@ export class Stage {
     this.pipeline.setHeat([]);
     this.resetEffects();
     this.fogMesh.count = 0;
+    setAperture(0);
     this.scene.environmentIntensity = 0.27;
+    this.key.intensity = this.keyStrength = 3.2;
+    this.key.position.set(-13, 16, -3);
+    this.hemi.intensity = 0.82;
     this.key.color.setHex(0xb6d5f7);
     if (this.roomGroup) {
       this.scene.remove(this.roomGroup);

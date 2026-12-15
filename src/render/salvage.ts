@@ -1,13 +1,24 @@
+import { weatherParts } from './patina';
 import * as T from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-const assets = ['Nacelle', 'Fracture', 'Rover', 'Crucible', 'Orchid'] as const;
+const assets = [
+  'Nacelle',
+  'Fracture',
+  'Rover',
+  'Crucible',
+  'Orchid',
+  'Isolator',
+  'Condenser',
+  'ServiceBreach',
+] as const;
 type Salvage = (typeof assets)[number];
 const models = new Map<Salvage, T.Object3D>();
 
 export const salvageReady = new GLTFLoader()
   .loadAsync(import.meta.env.BASE_URL + 'models/salvage.glb')
   .then(({ scene }) => {
+    scene.traverse(weatherParts);
     for (const name of assets) {
       const original = scene.getObjectByName(name);
       if (!original) throw new Error('Missing salvage model ' + name);

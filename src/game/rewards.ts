@@ -165,7 +165,10 @@ export class Rewards {
       }
       o.mesh.position.set(o.pos.x, 0.35 + Math.sin(o.t * 4) * 0.1, o.pos.z);
       if (d < 0.6) {
-        this.g.playerHp = Math.min(this.g.stats.maxHp, this.g.playerHp + 15);
+        this.g.playerHp = Math.min(
+          this.g.stats.maxHp,
+          this.g.playerHp + Math.round(15 * this.g.rules.healing),
+        );
         sfx.pickup();
         o.mesh.removeFromParent();
         heals.push(o);

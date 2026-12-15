@@ -1,3 +1,4 @@
+import { instrument } from './instruments';
 import * as T from 'three';
 import { casting, model } from './forge';
 import { fieldGeo, raceGeo } from './geocache';
@@ -25,10 +26,9 @@ export function buildBolt(color = 0xffdf8a) {
 
 function plasma(color: number, r: number) {
   const root = new T.Group();
-  part(root, fieldGeo(r), light(color, 2.6), 0, 0, 0);
-  part(root, casting('Flux'), light(0xfffee6, 3), 0, r * 0.5, r * 0.51, r * 0.53, r * 0.53, r * 0.53);
-  halo(root, color, 0, 0, 0, 6 * r, 0.82);
-  halo(root, color, 0, 0, 0, 9 * r, 0.5, 0.21);
+  part(root, fieldGeo(r), instrument(color, 'plasma'), 0, 0, 0);
+  halo(root, color, 0, 0, 0, 6.42 * r, 0.64);
+  halo(root, color, 0, 0, 0, 8.48 * r, 0.36, 0.15);
   return root;
 }
 

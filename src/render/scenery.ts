@@ -1,3 +1,6 @@
+import { instrument } from './instruments';
+import { turntable } from './turntable';
+import { damage } from './damage';
 import { casting } from './forge';
 import { salvage } from './salvage';
 import * as T from 'three';
@@ -114,6 +117,12 @@ function dressCover(scene: T.Group, kit: T.Group, zone: ZoneDef, rng: Rng, room:
       }
     }
     const cargo = room === 4 || room === 5;
+    if (cargo && mesh.position.y > 1.3 && rng.chance(0.62)) {
+      const strap = rng.pick([-1, 1]);
+      panelPiece(plate, 0xa37943, w * 0.274 * strap, h * 0.5 + 0.026, 0, 0.077, 0.022, d * 0.97);
+      for (const side of [-1, 1])
+        panelPiece(plate, 0xa37943, w * 0.274 * strap, 0.016, d * 0.506 * side, 0.073, h * 0.974, 0.021);
+    }
     for (let i = -2; i <= 2; i++) {
       panelPiece(plate, frame, w * i * 0.12, h * 0.5, 0, 0.063, 0.045, d * 0.68);
       if (cargo) panelPiece(plate, frame, w * i * 0.12, 0, d * 0.5, 0.044, h * 0.81, 0.05);
@@ -195,22 +204,34 @@ function wreckage(root: T.Group, kit: T.Group, rng: Rng, vents: RoomBuild['vents
     for (const side of [-1, 1]) {
       const x = side * 12.06;
       panelPiece(kit, frame, x, 0.26, i, 0.13, 0.69, 0.14);
-      panelPiece(kit, warning, x, 0.62, i, 0.129, 0.15, 0.138);
-      halo(root, 0xff752b, x, 0.66, i, 1.3, 0.32);
+      const live = Math.cos(i * 2.39 + side * 2.76 + (kit.userData.heavy ? 1 : 0)) > -0.36;
+      panelPiece(kit, live ? warning : dark, x, 0.62, i, 0.129, 0.15, 0.138);
+      if (live) halo(root, 0xff752b, x, 0.66, i, 1.27, 0.27);
     }
 }
 
 function ship(root: T.Group, kit: T.Group, zone: ZoneDef, room: number) {
   const panel = texturedStd('panel', 0x5b6878, 0.51, 0.51, 1.65);
-  const strip = light(zone.lamp, 2.3);
+  const strip = light(zone.lamp, 1.36);
   const foundry = room === 15;
   for (const s of [-1, 1]) {
     // Layered maintenance tunnels beyond the collision walls. A recessed
     // trough keeps the playable edge distinct, even with a wide camera.
     panelPiece(kit, dark, s * 17, -1, 0, 8.5, 0.4, 42);
     if (foundry)
-      for (const z of s < 0 ? [-10.5, 1.5, 7.5] : [-7.5, -1.5, 10.5])
-        salvage(root, 'Crucible', s * 14.64, 0.12, z).scale.setScalar(1.015);
+      for (const z of s < 0 ? [-10.5, 1.5, 7.5] : [-7.5, -1.5, 10.5]) {
+        const crucible = salvage(root, 'Crucible', s * 14.64, 0.12, z);
+        crucible.scale.setScalar(1.015);
+        spindle(
+          kit,
+          instrument(s > 0 ? 0xff8a43 : 0xff9f4f, 'slag'),
+          s * 14.64,
+          1.732,
+          z,
+          0.928,
+          0.041,
+        ).castShadow = false;
+      }
     for (let i = foundry ? 4 : 0; i < 5; i++) {
       const pipe = spindle(kit, i % 2 ? steel : frame, s * (13.46 + i * 0.62), 0.65 - i * 0.24, 0, 0.29, 39);
       pipe.rotation.x = Math.PI / 2;
@@ -222,13 +243,13 @@ function ship(root: T.Group, kit: T.Group, zone: ZoneDef, room: number) {
       panelPiece(kit, frame, s * 12.76, 1.3, z - 1.42, 1.77, 2.8, 0.33);
       panelPiece(kit, dark, s * 12.65, 2.32, z, 0.91, 0.11, 1.97);
       for (let j = -4; j <= 4; j++) panelPiece(kit, steel, s * 12.65, 2.4, z + j * 0.205, 0.65, 0.064, 0.043);
-      panelPiece(kit, strip, s * 12.13, 2.37, z, 0.073, 0.065, 1.92);
-      panelPiece(kit, strip, s * 11.88, 1.43, z - 1.42, 0.09, 1.16, 0.11);
+      const live = (i * 17 + room * 13 + s * 3) % 7 > 1;
+      panelPiece(kit, live ? strip : dark, s * 12.13, 2.37, z, 0.073, 0.065, 1.92);
+      panelPiece(kit, live ? strip : dark, s * 11.88, 1.43, z - 1.42, 0.09, 1.16, 0.11);
       panelPiece(kit, frame, s * 15.3, 1.12, z - 1.42, 4.36, 0.3, 0.34);
       panelPiece(kit, strip, s * 14.6, 0.19, z, 0.075, 0.15, 2.67);
-      halo(root, zone.accent, s * 11.94, 1.55, z - 1.4, 2.65, 0.21);
+      if (live) halo(root, zone.accent, s * 11.94, 1.55, z - 1.4, 2.65, 0.21);
       if (foundry) {
-        panelPiece(kit, warning, s * 11.1, 0.16, z, 0.74, 0.055, 2.89);
         for (let j = -3; j <= 3; j++)
           panelPiece(kit, frame, s * 11.1, 0.21, z + j * 0.43, 0.97, 0.081, 0.072);
       }
@@ -259,6 +280,8 @@ export function detailRoom(scene: T.Group, zone: ZoneDef, room: number, build: R
     halo(root, 0xff6119, x, y + 0.55, z, 3.75, 0.39);
     halo(root, 0xff9d3c, x, y + 0.45, z, 1.45, 0.82);
   }
+  if (room === 15) turntable(root, kit);
+  damage(scene, root, kit, build, room);
   instanceFittings(kit);
   // One draw for all airborne dust, independent of the combat particle pool.
   const scatter = new T.BufferGeometry();

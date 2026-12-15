@@ -161,7 +161,12 @@ async function installBots() {
     const { x, z } = g.playerPos;
     const expert = bot === 'expert';
     const target = g.nearestVisibleEnemy(g.playerPos);
-    const hunt = g.nearestEnemy(g.playerPos);
+    // When two emplacements are behind different bulkheads, taking a detour
+    // towards one makes the other appear nearer. Commit to one route until
+    // contact instead of turning back at the midpoint on every decision.
+    if (idle < 5 || !g.enemies.includes(field.pursuit)) field.pursuit = null;
+    const hunt = field.pursuit ?? g.nearestEnemy(g.playerPos);
+    if (hunt && !target && idle >= 5) field.pursuit = hunt;
     const orbs = g.rewards.orbs.map((o) => o.pos).sort((a, b) => distance(x, z, a) - distance(x, z, b));
     const seekHealth = expert && g.playerHp < g.stats.maxHp - 10 && orbs[0] && distance(x, z, orbs[0]) < 6;
     if (g.roomCleared) {
@@ -271,6 +276,7 @@ async function installBots() {
       let outcome = 'timeout';
       const room = g.room;
       navigation.lastGoal = null;
+      navigation.pursuit = null;
       const before = { ...g.stats2 };
       const entry = g.playerHp;
       let frame = 0,

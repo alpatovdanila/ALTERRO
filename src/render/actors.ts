@@ -188,7 +188,7 @@ export class Actors {
         if (e.frenzied) m.color.setHex(0xff1010);
         else if (winding) m.color.setHex(0xffffff);
         else m.color.setHex(e.def.eyeColor);
-        m.color.multiplyScalar(winding ? 6 : 3);
+        m.color.multiplyScalar(winding ? 6 : 1.95);
       }
       const sac = r.userData.sac as THREE.Mesh | undefined;
       if (sac) {

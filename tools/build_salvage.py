@@ -80,7 +80,20 @@ for s in (-1, 1):
     block(heat, (-1.254, s*.395, .178), (.059, .173, .124))
 for i in range(4):
     block(ochre, (.4, i*.25-.375, .602), (1.26, .2, .21))
-finish('Rover', .017)
+# The driver-side hatch has jammed open. The opposite window lost its seal.
+panel(ink,(-.866,-.134,.792),(.737,.749,.064),(0,-.12,0))
+panel(iron,(-.866,-.29,.932),(.652,.518,.088),(.66,-.12,0))
+for i in range(4):
+    panel(alum,(-1.122+i*.157,-.366,.943),(.042,.387,.173),(.66,-.12,0))
+for s in (-1,1):
+    hose(iron,[(-1.269,s*.557,.284),(-1.281,s*.59,.708),(-1.164,s*.596,.782),(-.447,s*.607,.87),
+         (-.35,s*.57,.774),(-.313,s*.552,.26)],.044)
+    panel(iron,(-.68,s*.593,.596),(.091,.081,.361),(0,-.17,0))
+    panel(iron,(-1.282,s*.211,.472),(.098,.061,.477),(0,-.144,0))
+for j in range(4):
+    hose(ink if j%2 else ochre,[(.871,.59,.78),(.681,.269,.953),(.46,.196+j*.093,.947),
+         (.125,-.041+j*.114,1.02),(-.151,-.158+j*.11,.909),(-.214,-.283,.731)],.032)
+finish('Rover', .012)
 
 # Vented crucible with radial fins, flanges and an open glowing throat.
 for z, r, material in [(0, .98, ink), (.21, .94, iron), (.93, .95, ink), (1.32, 1.05, iron), (1.44, .925, heat)]:
@@ -115,6 +128,73 @@ for i in range(5):
     a=tau*i/5
     pipe(wine,(.03,.02,.49),(.13*cos(a),.13*sin(a),.66),.044,.026,7)
 finish('Orchid', .001)
+
+# Staggered insulators. Leave the jacket slotted to expose the winding.
+enamel=surface('Verdigris',0x39726C,.43,.48)
+copper=surface('Winding',0xB57445,.35,.72)
+for z,r,h,mat in [(0,.53,.28,iron),(.27,.445,.13,ink),(.38,.414,.153,copper),
+                   (.51,.327,1.58,ink),(2.05,.441,.23,iron),(2.26,.396,.21,ink),
+                   (2.47,.454,.187,enamel),(2.654,.366,.12,iron),(2.771,.241,.046,copper)]:
+    pipe(mat,(0,0,z),(0,0,z+h),r,n=12)
+for i in range(11):
+    z=.56+i*.133
+    pipe(copper,(0,0,z),(0,0,z+.061),.354,n=16)
+for i in range(6):
+    a=tau*i/6
+    x,y=cos(a),sin(a)
+    panel(enamel if i%2 else iron,(.394*x,.394*y,1.29),(.141,.195,1.741),(0,.068,a))
+    panel(alum,(.439*x,.439*y,.768),(.051,.123,.36),(0,.091,a))
+    panel(ink,(.458*x,.458*y,2.38),(.126,.217,.59),(0,-.17,a))
+    panel(iron,(.482*x,.482*y,.283),(.189,.163,.54),(0,-.232,a))
+    pipe(alum,(.32*x,.32*y,2.731),(.32*x,.32*y,2.794),.046,n=6)
+finish('Isolator',.007)
+
+# Reactor crown, independent thermal shutters and bus connections. Open centre.
+for i in range(12):
+    a=tau*i/12
+    x,y=cos(a),sin(a)
+    for z,rad,w,h,m in [(.42,1.52,.343,.412,iron),(.641,1.407,.198,.194,copper),
+                        (3.77,1.027,.417,.312,enamel),(4.025,.912,.392,.263,iron)]:
+        panel(m,(rad*x,rad*y,z),(w,2*rad*.238,h),(0,.097,a))
+    pipe(alum,(.934*x,.934*y,4.089),(.934*x,.934*y,4.198),.05,n=6)
+    if i%2:
+        hose(copper,[(1.61*x,1.61*y,.641),(1.692*x,1.692*y,1.097),
+             (1.533*x,1.533*y,1.282),(1.219*x,1.219*y,1.303)],.061)
+        panel(ink,(.769*x,.769*y,2.118),(.17,.133,3.151),(0,0,a))
+        for j in range(6):
+            panel(alum if j%2 else copper,(.877*x,.877*y,1.092+j*.402),(.184,.164,.099),(0,-.227,a))
+    else:
+        panel(iron,(1.242*x,1.242*y,2.263),(.261,.353,3.39),(0,-.034,a),.49)
+        panel(ink,(1.372*x,1.372*y,1.791),(.143,.199,1.924),(0,-.034,a))
+        for j in range(5):
+            panel(alum,(1.414*x,1.414*y,3.411-j*.112),(.079,.302,.038),(0,-.132,a))
+        for k in (-1,1):
+            pipe(copper,(1.278*x-k*.19*y,1.278*y+k*.19*x,.528),
+                 (1.129*x-k*.19*y,1.129*y+k*.19*x,3.792),.047)
+        panel(enamel,(1.427*x,1.427*y,.847),(.34,.317,.815),(0,-.282,a))
+for z,r,mat in [(3.823,.78,ink),(3.896,.757,iron),(3.981,.727,copper),(4.063,.577,ink)]:
+    pipe(mat,(0,0,z),(0,0,z+.091),r,n=32)
+for i in range(16):
+    a=tau*i/16
+    panel(alum,(.354*cos(a),.354*sin(a),4.161),(.446,.069,.061),(.314,0,a+.39))
+pipe(iron,(0,0,4.122),(0,0,4.274),.196,.128,n=16)
+finish('Condenser',.007)
+
+# Torn conduit liner. Pulled cabling hangs inside a buckled bracket.
+for s in (-1,1):
+    panel(iron,(s*.665,0,0),(.103,.211,1.54),(0,s*.044,0))
+for i in range(5):
+    x=i*.215-.43
+    z=.523-.071*i
+    panel(iron if i%2 else copper,(x,.03,z+.011),(.161,.237,.349),(0,.09,0))
+    pipe(ink,(x,0,z-.161),(x,0,z-.276),.063)
+    hose(copper if i==1 else ink,[(x,0,z-.167),(x-.008,-.064,z-.343),
+        (x+.09,-.136,-.478+i*.053),(x+.226,-.093,-.655+i*.077),
+        (.681,-.014,-.647+i*.081)],.038)
+for i in range(6):
+    h=.709-i*.119
+    panel(iron if i%3 else enamel,(-.119,-.171,h),(1.05,.126,.073),(.144,-.027*i,-.039*i))
+finish('ServiceBreach',.006)
 
 bpy.ops.export_scene.gltf(filepath=str(out / 'salvage.glb'), export_format='GLB', export_apply=True,
                           export_animations=False, export_texcoords=False, export_yup=True)

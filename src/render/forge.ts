@@ -1,3 +1,4 @@
+import { weatherParts } from './patina';
 import * as T from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
@@ -7,6 +8,7 @@ const castings = new Map<string, T.BufferGeometry>();
 export const forgeReady = new GLTFLoader()
   .loadAsync(import.meta.env.BASE_URL + 'models/forge.glb')
   .then(({ scene }) => {
+    scene.traverse(weatherParts);
     for (const node of scene.children) {
       node.traverse((o) => {
         if (o instanceof T.Mesh) o.castShadow = o.receiveShadow = true;
