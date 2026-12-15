@@ -213,7 +213,6 @@ export class Game {
   private playerVel = new THREE.Vector3();
   private recoil = 0;
   private bobT = 0;
-  private hitStopT = 0;
   obstacles: Collider[] = [];
   /** obstacles minus destructibles — used for TARGETING (you may shoot a barrel) */
   private solidObstacles: Collider[] = [];
@@ -450,6 +449,7 @@ export class Game {
     for (const m of this.xpMotes) this.grantXp(m.xp); // bank stragglers — no XP lost
     this.clearRoomEntities();
     this.gore.clear();
+    this.particles.clear();
     this.stage.setScorched(false);
     this.stage.setDoorOpen(false);
     this.room = n;
@@ -792,7 +792,6 @@ export class Game {
         );
         if (arms.length > 0) {
           this.dismember(e, this.rng.pick(arms), opts.dir, 0.8);
-          this.hitStopT = Math.max(this.hitStopT, 0.03);
         }
       }
     }
@@ -807,7 +806,6 @@ export class Game {
     }
     if (e.hp <= 0) {
       const overkill = opts.execute || amount >= before * 2;
-      if (overkill) this.hitStopT = Math.max(this.hitStopT, 0.07); // impact frames
       this.killEnemy(e, { overkill, ...opts });
     } else {
       sfx.hit();
@@ -940,7 +938,6 @@ export class Game {
     this.stage.scene.remove(e.mesh.root);
 
     if (e.def.behavior === 'boss') {
-      this.hitStopT = Math.max(this.hitStopT, 0.3);
       this.stage.addShake(1);
       this.gore.burst(p, rand, 60, 2.6, 'meat');
       this.gore.burst(p, rand, 16, 2.2, 'bone');
@@ -1232,11 +1229,6 @@ export class Game {
   // ----------------------------------------------------------------- update
   update(dt: number) {
     if (this.paused || this.over) return;
-    if (this.hitStopT > 0) {
-      // frozen impact frames — the world holds its breath
-      this.hitStopT -= dt;
-      return;
-    }
     this.stats2.timeSec += dt;
     this.invulnT = Math.max(0, this.invulnT - dt);
     this.hurtCdT = Math.max(0, this.hurtCdT - dt);

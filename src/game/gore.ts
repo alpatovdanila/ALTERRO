@@ -1,3 +1,4 @@
+import { changed, DECAL_LAYER, preparePool } from '../render/instances';
 import * as THREE from 'three';
 import { spriteTex } from '../render/textures';
 
@@ -87,9 +88,8 @@ export class Gore {
   private decals: Decal[] = [];
   private debris: Debris[] = [];
   private decalCursor = 0;
+  private decalLimit = 0;
   private gibCursor = 0;
-  private gibsDirty = true;
-  private decalsDirty = true;
   private scene: THREE.Scene;
   private rand: () => number;
 
@@ -100,7 +100,7 @@ export class Gore {
     const gibGeo = new THREE.BoxGeometry(0.085, 0.065, 0.075);
     const gibMat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.05 });
     this.gibMesh = new THREE.InstancedMesh(gibGeo, gibMat, MAX_GIBS);
-    this.gibMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    preparePool(this.gibMesh);
     this.gibMesh.castShadow = true;
     this.gibMesh.frustumCulled = false;
     scene.add(this.gibMesh);
@@ -133,7 +133,9 @@ export class Gore {
     this.decalMesh.renderOrder = 1;
     this.oilMesh.renderOrder = 2;
     for (const m of [this.decalMesh, this.oilMesh]) {
-      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      preparePool(m);
+      m.instanceMatrix.array.fill(0);
+      m.layers.set(DECAL_LAYER);
       m.receiveShadow = true;
       m.frustumCulled = false;
       scene.add(m);
@@ -153,11 +155,9 @@ export class Gore {
         meat: false,
         bounced: false,
       });
-      this.writeGib(i);
     }
     for (let i = 0; i < MAX_DECALS; i++) {
       this.decals.push({ active: false, x: 0, z: 0, y: 0, rotY: 0, scale: 0, targetScale: 0, aspect: 1, wall: 0, nAng: 0, oil: false });
-      this.writeDecal(i);
     }
   }
 
@@ -167,6 +167,24 @@ export class Gore {
     tmpQuat.setFromEuler(g.rot);
     tmpMat.compose(g.pos, tmpQuat, tmpScale.set(s, s, s));
     this.gibMesh.setMatrixAt(i, tmpMat);
+    changed(this.gibMesh.instanceMatrix, i);
+  }
+
+  private paint(i: number) {
+    const oil = this.decals[i].oil;
+    const target = oil ? this.oilMesh : this.decalMesh;
+    const other = oil ? this.decalMesh : this.oilMesh;
+    target.count = Math.max(target.count, i + 1);
+    target.setColorAt(i, tmpColor);
+    changed(target.instanceColor!, i);
+    // A slot can change pools on ignition or reuse. Only erase a matrix
+    // that actually existed. Fresh blood never uploads the whole oil pool.
+    const a = other.instanceMatrix.array;
+    if (a[i * 16 + 15]) {
+      a.fill(0, i * 16, (i + 1) * 16);
+      changed(other.instanceMatrix, i);
+    }
+    this.writeDecal(i);
   }
 
   private writeDecal(i: number) {
@@ -198,10 +216,9 @@ export class Gore {
       tmpQuat,
       tmpScale.set(s * d.aspect, 1, s),
     );
-    // a slot lives in exactly one pool; the other renders it at zero scale
-    (d.oil ? this.oilMesh : this.decalMesh).setMatrixAt(i, tmpMat);
-    tmpMat.makeScale(0, 0, 0);
-    (d.oil ? this.decalMesh : this.oilMesh).setMatrixAt(i, tmpMat);
+    const target = d.oil ? this.oilMesh : this.decalMesh;
+    target.setMatrixAt(i, tmpMat);
+    changed(target.instanceMatrix, i);
   }
 
   /** blood/oil plastered onto a wall face (1=west 2=east 3=north 4=south) */
@@ -209,6 +226,7 @@ export class Gore {
     for (let n = 0; n < count; n++) {
       const i = this.decalCursor;
       this.decalCursor = (this.decalCursor + 1) % MAX_DECALS;
+      this.decalLimit = Math.max(this.decalLimit, i + 1);
       const d = this.decals[i];
       d.active = true;
       d.oil = oil;
@@ -224,11 +242,8 @@ export class Gore {
       d.aspect = 1;
       if (oil) tmpColor.setHSL(0.6, 0.12, 0.03 + rand() * 0.02);
       else tmpColor.setHSL(0.99, 0.9, 0.14 + rand() * 0.07); // RED, not black-red
-      (d.oil ? this.oilMesh : this.decalMesh).setColorAt(i, tmpColor);
+      this.paint(i);
     }
-    if (this.decalMesh.instanceColor) this.decalMesh.instanceColor.needsUpdate = true;
-    if (this.oilMesh.instanceColor) this.oilMesh.instanceColor.needsUpdate = true;
-    this.decalsDirty = true;
   }
 
   /** blood (or oil) splash on the floor — pools and spreads over ~2s */
@@ -236,6 +251,7 @@ export class Gore {
     for (let n = 0; n < count; n++) {
       const i = this.decalCursor;
       this.decalCursor = (this.decalCursor + 1) % MAX_DECALS;
+      this.decalLimit = Math.max(this.decalLimit, i + 1);
       const d = this.decals[i];
       d.active = true;
       d.oil = oil;
@@ -249,17 +265,15 @@ export class Gore {
       d.aspect = 1;
       if (oil) tmpColor.setHSL(0.6, 0.12, 0.03 + rand() * 0.02); // near-black machine oil
       else tmpColor.setHSL(0.99, 0.9, 0.14 + rand() * 0.07); // RED, not black-red // dark arterial reds
-      (d.oil ? this.oilMesh : this.decalMesh).setColorAt(i, tmpColor);
+      this.paint(i);
     }
-    if (this.decalMesh.instanceColor) this.decalMesh.instanceColor.needsUpdate = true;
-    if (this.oilMesh.instanceColor) this.oilMesh.instanceColor.needsUpdate = true;
-    this.decalsDirty = true;
   }
 
   /** one big pool that keeps widening — what's left where something died */
   pool(x: number, z: number, sizeMult = 1, oil = false) {
     const i = this.decalCursor;
     this.decalCursor = (this.decalCursor + 1) % MAX_DECALS;
+    this.decalLimit = Math.max(this.decalLimit, i + 1);
     const d = this.decals[i];
     d.active = true;
     d.oil = oil;
@@ -273,10 +287,7 @@ export class Gore {
     d.aspect = 1;
     if (oil) tmpColor.setHSL(0.6, 0.15, 0.025 + this.rand() * 0.015);
     else tmpColor.setHSL(0.99, 0.9, 0.12 + this.rand() * 0.05); // deep but unmistakably red
-    (d.oil ? this.oilMesh : this.decalMesh).setColorAt(i, tmpColor);
-    if (this.decalMesh.instanceColor) this.decalMesh.instanceColor.needsUpdate = true;
-    if (this.oilMesh.instanceColor) this.oilMesh.instanceColor.needsUpdate = true;
-    this.decalsDirty = true;
+    this.paint(i);
   }
 
   /** directional spray — a fan of elongated streaks along the kill vector */
@@ -285,6 +296,7 @@ export class Gore {
     for (let n = 0; n < count; n++) {
       const i = this.decalCursor;
       this.decalCursor = (this.decalCursor + 1) % MAX_DECALS;
+      this.decalLimit = Math.max(this.decalLimit, i + 1);
       const d = this.decals[i];
       const dist = (0.5 + n * 0.45 + this.rand() * 0.4) * sizeMult;
       const ang = baseAng + (this.rand() - 0.5) * 0.7;
@@ -300,11 +312,8 @@ export class Gore {
       d.aspect = 1.9;
       if (oil) tmpColor.setHSL(0.6, 0.12, 0.025 + this.rand() * 0.015);
       else tmpColor.setHSL(0.99, 0.9, 0.13 + this.rand() * 0.06);
-      (d.oil ? this.oilMesh : this.decalMesh).setColorAt(i, tmpColor);
+      this.paint(i);
     }
-    if (this.decalMesh.instanceColor) this.decalMesh.instanceColor.needsUpdate = true;
-    if (this.oilMesh.instanceColor) this.oilMesh.instanceColor.needsUpdate = true;
-    this.decalsDirty = true;
   }
 
   /**
@@ -318,23 +327,18 @@ export class Gore {
     const frontier: { x: number; z: number; r: number }[] = [{ x, z, r }];
     while (frontier.length > 0) {
       const f = frontier.pop()!;
-      for (let i = 0; i < MAX_DECALS; i++) {
+      for (let i = 0; i < this.decalLimit; i++) {
         const d = this.decals[i];
         if (!d.active || !d.oil || d.wall !== 0) continue;
         const dr = d.targetScale * 0.7;
         if (Math.hypot(d.x - f.x, d.z - f.z) > f.r + dr) continue;
         d.oil = false; // burnt oil is spent: charred and matte
         tmpColor.setHSL(0.07, 0.25, 0.03);
-        this.decalMesh.setColorAt(i, tmpColor);
-        this.writeDecal(i);
+        this.paint(i);
         const hit = { x: d.x, z: d.z, r: dr };
         out.push(hit);
         frontier.push(hit);
       }
-    }
-    if (out.length > 0) {
-      if (this.decalMesh.instanceColor) this.decalMesh.instanceColor.needsUpdate = true;
-      this.decalsDirty = true;
     }
     return out;
   }
@@ -343,6 +347,7 @@ export class Gore {
   scorch(x: number, z: number, rand: () => number, sizeMult = 1) {
     const i = this.decalCursor;
     this.decalCursor = (this.decalCursor + 1) % MAX_DECALS;
+    this.decalLimit = Math.max(this.decalLimit, i + 1);
     const d = this.decals[i];
     d.active = true;
     d.oil = false; // char is bone-dry
@@ -355,10 +360,7 @@ export class Gore {
     d.scale = 0.3;
     d.targetScale = (0.9 + rand() * 0.8) * sizeMult;
     tmpColor.setHSL(0.08, 0.2, 0.02 + rand() * 0.02);
-    (d.oil ? this.oilMesh : this.decalMesh).setColorAt(i, tmpColor);
-    if (this.decalMesh.instanceColor) this.decalMesh.instanceColor.needsUpdate = true;
-    if (this.oilMesh.instanceColor) this.oilMesh.instanceColor.needsUpdate = true;
-    this.decalsDirty = true;
+    this.paint(i);
   }
 
   /**
@@ -374,8 +376,9 @@ export class Gore {
     dir?: { x: number; z: number },
   ) {
     for (let n = 0; n < count; n++) {
-      const i = this.gibCursor;
-      this.gibCursor = (this.gibCursor + 1) % MAX_GIBS;
+      const full = this.gibMesh.count === MAX_GIBS;
+      const i = full ? this.gibCursor : this.gibMesh.count++;
+      if (full) this.gibCursor = (i + 1) % MAX_GIBS;
       const g = this.gibs[i];
       g.active = true;
       g.settled = false;
@@ -401,9 +404,8 @@ export class Gore {
       else if (kind === 'metal') tmpColor.setHSL(0.58, 0.06, 0.22 + rand() * 0.18);
       else tmpColor.setHSL(0.1, 0.15, 0.65 + rand() * 0.15);
       this.gibMesh.setColorAt(i, tmpColor);
+      changed(this.gibMesh.instanceColor!, i);
     }
-    if (this.gibMesh.instanceColor) this.gibMesh.instanceColor.needsUpdate = true;
-    this.gibsDirty = true;
   }
 
   /**
@@ -425,29 +427,32 @@ export class Gore {
 
   /** room transition: the next arena is clean (until it isn't) */
   clear() {
-    for (let i = 0; i < MAX_GIBS; i++) {
-      this.gibs[i].active = false;
-      this.writeGib(i);
-    }
-    for (let i = 0; i < MAX_DECALS; i++) {
-      this.decals[i].active = false;
-      this.writeDecal(i);
-    }
+    for (let i = 0; i < this.gibMesh.count; i++) this.gibs[i].active = false;
+    for (let i = 0; i < this.decalLimit; i++) this.decals[i].active = false;
+    this.decalLimit = this.decalCursor = this.gibCursor = 0;
+    this.oilMesh.count = this.decalMesh.count = this.gibMesh.count = 0;
     for (const d of this.debris) this.disposeDebris(d);
     this.debris = [];
-    this.gibsDirty = true;
-    this.decalsDirty = true;
   }
 
   update(dt: number) {
-    for (let i = 0; i < MAX_GIBS; i++) {
+    for (let i = 0; i < this.gibMesh.count; i++) {
       const g = this.gibs[i];
       if (!g.active) continue;
       g.life -= dt;
       if (g.life <= 0) {
         g.active = false;
-        this.writeGib(i);
-        this.gibsDirty = true;
+        // Move the last live piece into this hole and tick it once.
+        const last = --this.gibMesh.count;
+        if (last !== i) {
+          this.gibs[i] = this.gibs[last];
+          this.gibs[last] = g;
+          this.gibMesh.getColorAt(last, tmpColor);
+          this.gibMesh.setColorAt(i, tmpColor);
+          changed(this.gibMesh.instanceColor!, i);
+          this.writeGib(i);
+          i--;
+        }
         continue;
       }
       if (!g.settled) {
@@ -473,21 +478,18 @@ export class Gore {
           }
         }
         this.writeGib(i);
-        this.gibsDirty = true;
       } else if (g.life < 0.6) {
         // sink away
         g.pos.y = 0.07 - (0.6 - g.life) * 0.15;
         this.writeGib(i);
-        this.gibsDirty = true;
       }
     }
 
-    for (let i = 0; i < MAX_DECALS; i++) {
+    for (let i = 0; i < this.decalLimit; i++) {
       const d = this.decals[i];
       if (!d.active || d.scale >= d.targetScale) continue;
       d.scale = Math.min(d.targetScale, d.scale + dt * d.targetScale * 0.55);
       this.writeDecal(i);
-      this.decalsDirty = true;
     }
 
     // severed parts: tumble, bounce, bleed where they land, linger
@@ -523,16 +525,6 @@ export class Gore {
           this.splat(d.obj.position.x, d.obj.position.z, this.rand, 1, 0.6);
         }
       }
-    }
-
-    if (this.gibsDirty) {
-      this.gibMesh.instanceMatrix.needsUpdate = true;
-      this.gibsDirty = false;
-    }
-    if (this.decalsDirty) {
-      this.decalMesh.instanceMatrix.needsUpdate = true;
-      this.oilMesh.instanceMatrix.needsUpdate = true;
-      this.decalsDirty = false;
     }
   }
 }

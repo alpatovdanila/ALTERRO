@@ -8,7 +8,7 @@ import {
 } from './render/meshes';
 import { ENEMIES } from './data/enemies';
 import { Gore } from './game/gore';
-import { Game } from './game/game';
+import { Game, FINAL_ROOM } from './game/game';
 import { Input } from './core/input';
 import { sfx } from './core/sfx';
 import { Rng } from './core/rng';
@@ -144,6 +144,8 @@ function showMenu() {
 function backToRelicSelect() {
   game?.destroy();
   game = null;
+  gore.clear();
+  particles.clear();
   hud.show(false);
   showMenu();
 }
@@ -166,9 +168,15 @@ async function boot() {
     ch.port1.onmessage = () => r(undefined);
     ch.port2.postMessage(0);
   });
-  warmup();
-  loader.classList.add('hidden');
+  await warmup((room) => {
+    loaderText.textContent = 'ПОДГОТОВКА ЗАЛОВ · ' + room + ' / ' + FINAL_ROOM;
+  });
   showMenu();
+  stage.update(DT, 0, 8);
+  stage.render();
+  loader.classList.add('hidden');
+  last = perfWindowT = performance.now();
+  requestAnimationFrame(frame);
 }
 void boot();
 // unlock audio on the first gesture anywhere
@@ -181,46 +189,61 @@ window.addEventListener('gamepadconnected', (e) => {
 window.addEventListener('gamepaddisconnected', () => hud.announce('ГЕЙМПАД ОТКЛЮЧЁН'));
 
 /**
- * Boot warmup: build one of everything at a hidden position, prime every
+ * Boot warmup: draw one of everything behind the loader, prime every
  * particle/gore pool, and force the renderer to compile every shader program
  * NOW — behind the start screen — instead of hitching mid-fight on first use.
  */
-function warmup() {
+async function warmup(progress: (room: number) => void) {
   const dummies: THREE.Object3D[] = [];
-  const hide = (o: THREE.Object3D) => {
-    o.position.set(0, -80, 0);
+  const prime = (o: THREE.Object3D) => {
+    o.position.set(0, 0, 0);
     stage.scene.add(o);
     dummies.push(o);
   };
-  for (const def of Object.values(ENEMIES)) hide(buildEnemy(def).root);
-  hide(buildPlayer(0x66ff88).root);
-  hide(buildCasket().root);
-  hide(buildGravelightOrb(1));
-  hide(buildSingularity(1));
-  hide(buildMortarOrb());
-  hide(buildGlob());
-  hide(buildBolt());
-  hide(buildOrb());
-  hide(buildXpMote());
-  hide(buildExplosiveBarrel());
-  hide(buildSmallProp('crate'));
-  const deep = new THREE.Vector3(0, -80, 0);
-  particles.sparks(deep, 2);
-  particles.puff(deep, 2);
-  particles.mist(deep, 2);
-  particles.fire(deep, 2);
-  particles.electric(deep, 2);
-  particles.ember(deep, 1);
+  for (const def of Object.values(ENEMIES)) prime(buildEnemy(def).root);
+  prime(buildPlayer(0x66ff88).root);
+  prime(buildCasket().root);
+  prime(buildGravelightOrb(1));
+  prime(buildSingularity(1));
+  prime(buildMortarOrb());
+  prime(buildGlob());
+  prime(buildBolt());
+  prime(buildOrb());
+  prime(buildXpMote());
+  prime(buildExplosiveBarrel());
+  prime(buildSmallProp('crate'));
+  prime(buildSmallProp('canister'));
+  prime(buildSmallProp('cup'));
+  const sample = new THREE.Vector3(2, 1, 2);
+  particles.sparks(sample, 2);
+  particles.puff(sample, 2);
+  particles.mist(sample, 2);
+  particles.fire(sample, 2);
+  particles.electric(sample, 2);
+  particles.ember(sample, 1);
   for (const kind of ['meat', 'ash', 'bone', 'brass', 'metal'] as const) {
-    gore.burst(deep, () => 0.5, 1, 0.1, kind);
+    gore.burst(sample, () => 0.5, 1, 0.1, kind);
   }
-  stage.zap(deep, deep.clone().setX(1), 0xffffff);
+  // Exercise both decal shaders, including their instance colors, while
+  // the loader is still covering the canvas.
+  gore.splat(0, 0, () => 0.5, 1);
+  gore.splat(1, 0, () => 0.5, 1, 1, true);
+  stage.zap(sample, sample.clone().setX(1), 0xffffff);
+  stage.ring(sample, 2, 0xff5030, 0.2);
   particles.setCamera(stage.camera);
   particles.update(1 / 60);
   gore.update(1 / 60);
-  stage.renderer.compile(stage.scene, stage.camera);
   stage.render();
+  // Let textured scenery lead the room shadow pass as it will when the
+  // untextured actors are out of view. Both depth variants need warming.
+  for (const dummy of dummies) {
+    dummy.traverse((part) => {
+      part.castShadow = false;
+    });
+  }
+  await stage.warmRooms(new Rng(302), FINAL_ROOM, progress);
   for (const d of dummies) stage.scene.remove(d);
+  particles.clear();
   gore.clear();
 }
 
@@ -241,15 +264,8 @@ if (import.meta.env.DEV) {
       return !!u;
     },
     step(n = 1) {
-      for (let i = 0; i < n; i++) {
-        game?.update(1 / 60);
-        particles.update(1 / 60);
-        if (game) stage.update(1 / 60, game.playerPos.x, game.playerPos.z);
-        else stage.update(1 / 60, 0, 8);
-      }
+      for (let i = 0; i < n; i++) tick();
       if (game) hud.update(game);
-      gore.update((n * 1) / 60);
-      particles.setCamera(stage.camera);
       stage.render();
     },
     /** downscaled jpeg frame for headless visual checks */
@@ -275,28 +291,31 @@ const timerExt = glCtx.getExtension('EXT_disjoint_timer_query_webgl2') as {
   TIME_ELAPSED_EXT: number;
   GPU_DISJOINT_EXT: number;
 } | null;
-const gpuQueries: WebGLQuery[] = [];
+const gpuQuery = timerExt ? glCtx.createQuery() : null;
+let gpuPending = false;
+let nextSample = 0;
 let cpuMs = 0;
 let gpuMs = 0;
 let fpsFrames = 0;
 let simTicks = 0;
 let perfWindowT = performance.now();
 
-function pollGpuQueries() {
-  if (!timerExt) return;
-  if (glCtx.getParameter(timerExt.GPU_DISJOINT_EXT)) {
-    // timer state is garbage after a disjoint event — throw the batch away
-    for (const q of gpuQueries.splice(0)) glCtx.deleteQuery(q);
-    return;
+// A single timer can be reused once its result is ready. Don't stall
+// rendering to read it, and skip GPU timing when the overlay is hidden.
+function renderTimed(now: number) {
+  if (!timerExt || !gpuQuery || now < nextSample) return stage.render();
+  if (gpuPending) {
+    if (!glCtx.getQueryParameter(gpuQuery, glCtx.QUERY_RESULT_AVAILABLE)) return stage.render();
+    if (!glCtx.getParameter(timerExt.GPU_DISJOINT_EXT)) {
+      const ms = glCtx.getQueryParameter(gpuQuery, glCtx.QUERY_RESULT) / 1e6;
+      gpuMs = gpuMs ? gpuMs * 0.7 + ms * 0.3 : ms;
+    }
   }
-  while (gpuQueries.length > 0) {
-    const q = gpuQueries[0];
-    if (!glCtx.getQueryParameter(q, glCtx.QUERY_RESULT_AVAILABLE)) break;
-    const ns = glCtx.getQueryParameter(q, glCtx.QUERY_RESULT) as number;
-    gpuMs = gpuMs * 0.85 + (ns / 1e6) * 0.15;
-    glCtx.deleteQuery(q);
-    gpuQueries.shift();
-  }
+  glCtx.beginQuery(timerExt.TIME_ELAPSED_EXT, gpuQuery);
+  stage.render();
+  glCtx.endQuery(timerExt.TIME_ELAPSED_EXT);
+  gpuPending = true;
+  nextSample = now + 100;
 }
 
 function updatePerfText() {
@@ -413,7 +432,10 @@ function togglePauseMenu() {
 window.addEventListener('keydown', (e) => {
   if (e.code === 'F3') {
     e.preventDefault();
+    if (e.repeat) return;
     perfEl.classList.toggle('hidden');
+    perfWindowT = performance.now();
+    simTicks = fpsFrames = 0;
   } else if (e.code === 'F4') {
     e.preventDefault();
     gtaoPanel.classList.toggle('hidden');
@@ -458,10 +480,22 @@ function handleMenuGamepad() {
   }
 }
 
+// Use the simulation clock for all effects. A 160 Hz display can draw
+// between ticks, and a 30 Hz display can run two ticks before presenting.
+function tick() {
+  if (game?.paused) return;
+  game?.update(DT);
+  if (game) stage.update(DT, game.playerPos.x, game.playerPos.z);
+  else stage.update(DT, 0, 8);
+  particles.setCamera(stage.camera);
+  particles.update(DT);
+  gore.update(DT);
+}
+
 function frame(now: number) {
   requestAnimationFrame(frame);
   const frameStart = performance.now();
-  acc += Math.min(MAX_FRAME, (now - last) / 1000);
+  acc += Math.max(0, Math.min(MAX_FRAME, (now - last) / 1000));
   last = now;
 
   input.pollGamepad();
@@ -470,38 +504,19 @@ function frame(now: number) {
   if (input.consumeStart()) togglePauseMenu();
   handleMenuGamepad();
 
-  while (acc >= DT) {
+  while (acc + 1e-9 >= DT) {
     acc -= DT;
-    game?.update(DT);
+    tick();
     simTicks++;
   }
   // consume stray presses so a click during a menu doesn't fire the ultimate later
   if (!game || game.paused || game.over) input.consumeUltimate();
 
-  if (game) {
-    stage.update(DT, game.playerPos.x, game.playerPos.z);
-    hud.update(game);
-  } else {
-    stage.update(DT, 0, 8);
-  }
-  gore.update(DT);
-  particles.setCamera(stage.camera);
-  particles.update(DT);
+  if (game) hud.update(game);
 
-  let gpuQ: WebGLQuery | null = null;
-  if (timerExt) {
-    gpuQ = glCtx.createQuery();
-    if (gpuQ) glCtx.beginQuery(timerExt.TIME_ELAPSED_EXT, gpuQ);
-  }
-  stage.render();
-  if (timerExt && gpuQ) {
-    glCtx.endQuery(timerExt.TIME_ELAPSED_EXT);
-    gpuQueries.push(gpuQ);
-  }
-
+  if (perfEl.classList.contains('hidden')) return stage.render();
+  renderTimed(frameStart);
   cpuMs = cpuMs * 0.85 + (performance.now() - frameStart) * 0.15;
   fpsFrames++;
-  pollGpuQueries();
   updatePerfText();
 }
-requestAnimationFrame(frame);

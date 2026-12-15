@@ -6,7 +6,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
-import { CopyShader } from 'three/examples/jsm/shaders/CopyShader.js';
+import { DECAL_LAYER } from './instances';
 import { getTexLib, texturedStd, spriteTex, type TexSet } from './textures';
 import { zoneForRoom, type FxReg, type ZoneVent, type RoomBuild } from './zones';
 import { boxGeo, cylGeo, rockGeo, torusGeo } from './geocache';
@@ -31,11 +31,19 @@ export const WALL_H = 2.2;
  */
 export const FX_LAYER = 1;
 
-/** GTAO with its internal targets at half resolution. EffectComposer forces
- * pass.setSize(fullW, fullH) on add and on every resize, so the scale must
- * live in the override — constructor args alone do not survive. */
+// The depth and normal prepass only needs solids. In particular, treating
+// transparent splats as opaque rectangles adds false shadows on every hit.
+// Billboards, lightning and decals are on dedicated layers.
 class HalfResGTAOPass extends GTAOPass {
+  private mask = 0;
   resolutionScale = 0.5;
+  overrideVisibility() {
+    this.mask = this.camera.layers.mask;
+    this.camera.layers.disable(DECAL_LAYER);
+  }
+  restoreVisibility() {
+    this.camera.layers.mask = this.mask;
+  }
   setSize(width: number, height: number) {
     super.setSize(
       Math.max(1, Math.round(width * this.resolutionScale)),
@@ -51,46 +59,69 @@ class HalfResBloomPass extends UnrealBloomPass {
   }
 }
 
-/**
- * Copies the AO-composited image into writeBuffer (whose depth attachment
- * still holds the world depth from RenderPass — GTAO never touches it), then
- * renders the FX layer on top with that depth. Effects stay occluded by
- * walls/props but are untouched by AO, and they draw over floor decals.
- */
+// Resolve the multisampled world once. Combine the denoised AO with scene
+// color and transfer depth to the single-sample target in the same draw.
+// FX can then depth-test against the world without a second MSAA buffer.
 class FxOverlayPass extends Pass {
-  private copyQuad: FullScreenQuad;
+  private quad: FullScreenQuad;
+  private uniforms = {
+    world: { value: null as THREE.Texture | null },
+    depth: { value: null as THREE.Texture | null },
+    ao: { value: null as THREE.Texture | null },
+    intensity: { value: 1 },
+  };
 
   constructor(
     private sceneRef: THREE.Scene,
     private cameraRef: THREE.Camera,
+    private gtao: GTAOPass,
   ) {
     super();
-    this.needsSwap = true;
-    this.copyQuad = new FullScreenQuad(
+    cameraRef.layers.enable(DECAL_LAYER);
+    // Keep the GTAO computation and skip its separate copy and blend passes.
+    gtao.output = GTAOPass.OUTPUT.Off;
+    gtao.needsSwap = false;
+    this.quad = new FullScreenQuad(
       new THREE.ShaderMaterial({
-        uniforms: THREE.UniformsUtils.clone(CopyShader.uniforms),
-        vertexShader: CopyShader.vertexShader,
-        fragmentShader: CopyShader.fragmentShader,
+        uniforms: this.uniforms,
+        vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0., 1.);
+        }`,
+        fragmentShader: `
+        varying vec2 vUv;
+        uniform sampler2D world, depth, ao;
+        uniform float intensity;
+        void main() {
+          vec4 scene = texture2D(world, vUv);
+          scene.rgb *= mix(vec3(1.), texture2D(ao, vUv).rgb, intensity);
+          gl_FragColor = scene;
+          gl_FragDepth = texture2D(depth, vUv).x;
+        }`,
         blending: THREE.NoBlending,
-        depthTest: false,
-        depthWrite: false,
+        depthFunc: THREE.AlwaysDepth,
       }),
     );
   }
 
-  render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
+  render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+  ) {
     const oldAutoClear = renderer.autoClear;
     const oldMask = this.cameraRef.layers.mask;
     const oldBackground = this.sceneRef.background;
-    // BEFORE the copy: any renderer.render() clears the bound target while
-    // autoClear is on, which would wipe the world depth we depend on
     renderer.autoClear = false;
-    // a Color background force-clears even with autoClear off
     this.sceneRef.background = null;
-
-    (this.copyQuad.material as THREE.ShaderMaterial).uniforms.tDiffuse.value = readBuffer.texture;
+    this.uniforms.world.value = readBuffer.texture;
+    this.uniforms.depth.value = readBuffer.depthTexture;
+    this.uniforms.ao.value = this.gtao.gtaoMap;
+    this.uniforms.intensity.value = this.gtao.blendIntensity;
     renderer.setRenderTarget(writeBuffer);
-    this.copyQuad.render(renderer);
+    this.quad.render(renderer);
 
     this.cameraRef.layers.set(FX_LAYER);
     renderer.render(this.sceneRef, this.cameraRef);
@@ -101,8 +132,8 @@ class FxOverlayPass extends Pass {
   }
 
   dispose() {
-    (this.copyQuad.material as THREE.ShaderMaterial).dispose();
-    this.copyQuad.dispose();
+    (this.quad.material as THREE.ShaderMaterial).dispose();
+    this.quad.dispose();
   }
 }
 
@@ -185,6 +216,8 @@ export class Stage {
 
   /** fixed-size pool of transient point lights — constant scene light count */
   private lightPool: THREE.PointLight[] = [];
+  private parked: THREE.PointLight[] = [];
+  private lightingFor?: THREE.Group | THREE.Vector3 | null;
 
   private zaps: Zap[] = [];
   private rings: Ring[] = [];
@@ -210,7 +243,7 @@ export class Stage {
   }
 
   constructor(host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     // hidden/embedded documents can report 0×0 at boot — never size to zero
     this.renderer.setSize(Math.max(window.innerWidth, 640), Math.max(window.innerHeight, 360));
@@ -282,6 +315,14 @@ export class Stage {
     this.muzzle.position.set(0, 1.2, 0);
     this.scene.add(this.muzzle);
 
+    // The busiest room has eleven fixtures in addition to the flash and
+    // transient light pool. Keep that shader layout through every transition.
+    for (let i = 0; i < 11; i++) {
+      const light = new THREE.PointLight(0x000000, 0, 1);
+      light.position.set(0, -100, 0);
+      this.parked.push(light);
+      this.scene.add(light);
+    }
     this.buildArena();
     this.initFog();
 
@@ -290,19 +331,21 @@ export class Stage {
     // AO composite, depth-tested against the world) → bloom → output.
     const w0 = Math.max(window.innerWidth, 640);
     const h0 = Math.max(window.innerHeight, 360);
-    // 2x MSAA: the composer ping-pongs this target through every pass, so 4x
-    // HalfFloat was pure bandwidth; 2x keeps edges acceptable at half the cost
-    const rt = new THREE.WebGLRenderTarget(w0, h0, { samples: 2, type: THREE.HalfFloatType });
+    const rt = new THREE.WebGLRenderTarget(w0, h0, { type: THREE.HalfFloatType });
     this.composer = new EffectComposer(this.renderer, rt);
+    // Only the world needs MSAA. The overlay and output each swap once.
+    this.composer.readBuffer.samples = 2;
+    this.composer.readBuffer.depthTexture = new THREE.DepthTexture(w0, h0);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.gtao = new HalfResGTAOPass(this.scene, this.camera, w0, h0);
     this.gtao.blendIntensity = 0.9;
     this.composer.addPass(this.gtao);
-    this.composer.addPass(new FxOverlayPass(this.scene, this.camera));
+    this.composer.addPass(new FxOverlayPass(this.scene, this.camera, this.gtao));
     const bloom = new HalfResBloomPass(new THREE.Vector2(w0, h0), 0.4, 0.55, 0.82);
     this.composer.addPass(bloom);
     this.composer.addPass(new OutputPass());
-    this.tagLightsForFx();
+    this.composer.setSize(w0, h0);
+    this.matchLights();
 
     window.addEventListener('resize', () => {
       const w = Math.max(window.innerWidth, 640);
@@ -739,6 +782,39 @@ export class Stage {
     }
   }
 
+  // A real draw is required for driver compilation of the lit floor, decal,
+  // shadow and particle variants. Use an independent layout seed and restore
+  // the menu deck, fog and camera after visiting the arenas.
+  async warmRooms(rng: Rng, rooms: number, progress: (room: number) => void) {
+    const floor = this.floorMat.clone();
+    const deck = this.floorSets.deck;
+    const maps = [deck.map, deck.roughnessMap, deck.normalMap, deck.aoMap, deck.emissiveMap];
+    const repeats = maps.map((t) => t?.repeat.clone());
+    const fog = this.scene.fog;
+    this.scene.fog = fog?.clone() ?? null;
+    const pos = this.camera.position.clone();
+    const rot = this.camera.quaternion.clone();
+    for (let room = 1; room <= rooms; room++) {
+      progress(room);
+      this.buildRoom(rng, { room, elite: room === 5 || room === 10, boss: room === rooms });
+      this.update(1 / 60, 0, 0);
+      this.camera.position.set(0, Math.min(70, Math.max(46, 42 / this.camera.aspect)), 4);
+      this.camera.lookAt(0, 0, 0);
+      this.render();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    this.clearRoom();
+    this.camera.position.copy(pos);
+    this.camera.quaternion.copy(rot);
+    this.scene.fog = fog;
+    maps.forEach((t, i) => {
+      if (t) t.repeat.copy(repeats[i]!);
+    });
+    this.floorMat.copy(floor);
+    this.floorMat.needsUpdate = true;
+    this.zoneFloorTint = floor.color.getHex();
+  }
+
   /**
    * Build the room for a given descent depth. The zone system (zones.ts) owns
    * what each room *is* — surfaces, palette, set dressing, animated lights,
@@ -833,7 +909,6 @@ export class Stage {
     this.vents.push(...build.vents); // shell may have contributed vents already
 
     this.releaseAllLights();
-    this.tagLightsForFx(); // new shell/zone lights must shine on the FX pass too
     // bake the static shadow map exactly once for this room's geometry
     this.key.shadow.needsUpdate = true;
 
@@ -891,6 +966,7 @@ export class Stage {
     });
     // 22 sheets, not 36 — the fog layer was the single worst overdraw source
     this.fogMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, 22);
+    this.fogMesh.count = 0;
     this.fogMesh.layers.set(FX_LAYER);
     this.fogMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.fogMesh.frustumCulled = false;
@@ -910,11 +986,8 @@ export class Stage {
         phase: rng.range(0, Math.PI * 2),
       });
     }
-    // park the unused instance slots below the floor ONCE — the per-frame loop
-    // no longer touches them
-    fogM.compose(fogPos.set(0, -10, 0), fogQ.identity(), fogScl.set(0, 0, 0));
-    for (let i = n; i < this.fogMesh.count; i++) this.fogMesh.setMatrixAt(i, fogM);
-    this.fogMesh.instanceMatrix.needsUpdate = true;
+    this.fogMesh.count = n;
+    this.fogFrame = 1;
   }
 
   setDoorOpen(open: boolean) {
@@ -944,9 +1017,21 @@ export class Stage {
     if (Object.keys(mat).length > 0) this.gtao.updateGtaoMaterial(mat);
   }
 
-  /** the FX overlay renders with the camera on FX_LAYER only — every light
-   * must be enabled there too, so the lit haze still catches the practicals */
-  private tagLightsForFx() {
+  // Three keys every lit program on light count, including the floor
+  // decals and fog. Only recount when a room or the menu hero changes.
+  private matchLights() {
+    const active = this.menuFocus ?? this.roomGroup;
+    if (active === this.lightingFor) return;
+    this.lightingFor = active;
+    let used = this.menuFocus ? 1 : 0;
+    const count = (o: THREE.Object3D) => {
+      if (o instanceof THREE.PointLight) used++;
+    };
+    this.roomGroup?.traverse(count);
+    this.shellGroup?.traverse(count);
+    this.parked.forEach((light, i) => {
+      light.visible = i >= used;
+    });
     this.scene.traverse((o) => {
       if ((o as THREE.Light).isLight) o.layers.enable(FX_LAYER);
     });
@@ -1057,9 +1142,7 @@ export class Stage {
       pi.o.position.y = pi.baseY + Math.abs(Math.sin(now * pi.speed + pi.phase)) * pi.amp;
     }
 
-    // ground mist: horizontal sheets drifting just above the floor. The drift
-    // is a slow sin — recompute every OTHER frame (imperceptible) and only the
-    // ACTIVE slots; inactive slots are parked once by seedFog, not per frame.
+    // Ground mist drifts slowly enough to refresh every other simulation tick.
     this.fogFrame ^= 1;
     if (this.fogData.length > 0 && this.fogFrame === 0) {
       for (let i = 0; i < this.fogData.length; i++) {
@@ -1169,6 +1252,7 @@ export class Stage {
     this.pistons = [];
     this.vents = [];
     this.fogData = [];
+    this.fogMesh.count = 0;
     this.cornerLights = [];
     this.releaseAllLights();
     this.key.shadow.needsUpdate = true;
@@ -1190,6 +1274,7 @@ export class Stage {
   }
 
   render() {
+    this.matchLights();
     this.composer.render();
   }
 }

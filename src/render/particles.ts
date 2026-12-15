@@ -1,3 +1,4 @@
+import { changed, preparePool } from './instances';
 import * as THREE from 'three';
 import { FX_LAYER } from './scene';
 
@@ -10,7 +11,6 @@ const ADD_MAX = 1024;
 const SMOKE_MAX = 320;
 
 interface P {
-  active: boolean;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   life: number;
@@ -34,7 +34,6 @@ interface P {
 
 function makeP(): P {
   return {
-    active: false,
     pos: new THREE.Vector3(),
     vel: new THREE.Vector3(),
     life: 0,
@@ -130,6 +129,7 @@ function cellRect(index: number): [number, number, number, number] {
   return [col / GRID, 1 - (row + 1) / GRID, 1 / GRID, 1 / GRID];
 }
 
+const frames = Array.from({ length: GRID * GRID }, (_, i) => cellRect(i));
 const tmpMat = new THREE.Matrix4();
 const tmpQ = new THREE.Quaternion();
 const tmpQ2 = new THREE.Quaternion();
@@ -172,14 +172,11 @@ class Pool {
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
     // FX layer: drawn after the AO composite so GTAO can't darken sprite edges
     this.mesh.layers.set(FX_LAYER);
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    preparePool(this.mesh);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 10;
     scene.add(this.mesh);
-    for (let i = 0; i < max; i++) {
-      this.ps.push(makeP());
-      this.write(i);
-    }
+    for (let i = 0; i < max; i++) this.ps.push(makeP());
   }
 
   setCamera(cam: THREE.Camera) {
@@ -190,15 +187,10 @@ class Pool {
 
   write(i: number) {
     const p = this.ps[i];
-    if (!p.active) {
-      tmpMat.compose(p.pos, this.camQuat, tmpS.set(0, 0, 0));
-      this.mesh.setMatrixAt(i, tmpMat);
-      return;
-    }
     const k = 1 - p.life / p.maxLife;
     // flipbook: advance through the frame range over the lifetime
     const frame = p.frame0 + Math.min(p.frameCount - 1, Math.floor(k * p.frameCount));
-    const rect = cellRect(frame);
+    const rect = frames[frame];
     this.uvAttr.setXYZW(i, rect[0], rect[1], rect[2], rect[3]);
     const size = p.size0 + (p.size1 - p.size0) * k;
     let sx = size;
@@ -226,9 +218,9 @@ class Pool {
   }
 
   spawn(anim: string): P {
-    const p = this.ps[this.cursor];
-    this.cursor = (this.cursor + 1) % this.ps.length;
-    p.active = true;
+    const full = this.mesh.count === this.ps.length;
+    const p = this.ps[full ? this.cursor : this.mesh.count++];
+    if (full) this.cursor = (this.cursor + 1) % this.ps.length;
     p.jitter = 0;
     p.stretch = false;
     p.spin = 0;
@@ -241,18 +233,14 @@ class Pool {
     return p;
   }
 
-  private hadActive = false;
-
   update(dt: number, rand: () => number) {
-    let dirty = false;
-    for (let i = 0; i < this.ps.length; i++) {
+    for (let i = 0; i < this.mesh.count; i++) {
       const p = this.ps[i];
-      if (!p.active) continue;
-      dirty = true; // an active particle means the buffer changed this frame
       p.life -= dt;
       if (p.life <= 0) {
-        p.active = false;
-        this.write(i);
+        this.ps[i] = this.ps[--this.mesh.count];
+        this.ps[this.mesh.count] = p;
+        i--;
         continue;
       }
       if (p.jitter > 0) {
@@ -273,14 +261,10 @@ class Pool {
       p.rot += p.spin * dt;
       this.write(i);
     }
-    // only re-upload when something actually moved — idle pools (menu, lulls)
-    // no longer push 1024+320 dead instances to the GPU every frame
-    if (dirty || this.hadActive) {
-      this.mesh.instanceMatrix.needsUpdate = true;
-      this.uvAttr.needsUpdate = true;
-      if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
-    }
-    this.hadActive = dirty;
+    const count = this.mesh.count;
+    changed(this.mesh.instanceMatrix, 0, count);
+    changed(this.uvAttr, 0, count);
+    changed(this.mesh.instanceColor!, 0, count);
   }
 }
 
@@ -294,6 +278,13 @@ export class Particles {
     // both pools draw from the shared sprite atlas — pack art only
     this.add = new Pool(scene, ADD_MAX, THREE.AdditiveBlending, 1);
     this.smoke = new Pool(scene, SMOKE_MAX, THREE.NormalBlending, 0.34);
+  }
+
+  clear() {
+    for (const pool of [this.add, this.smoke]) {
+      pool.mesh.count = 0;
+      pool.cursor = 0;
+    }
   }
 
   setCamera(cam: THREE.Camera) {
