@@ -12,6 +12,12 @@ Move with WASD, arrows or the left stick. Twin Barrel needs a stationary stance.
 
 Run `npm run review:art` to capture a seeded Hard run. Open `shots/v3-review/index.html` to switch between the combat camera and an overhead view at the same tick. The arrow keys change rooms. Space switches the camera. The gallery skips between rooms and protects the marine from damage to inspect each set. It uses the live renderer and waits for the warmup to finish.
 
+Run `npm run review:compare` with the local history available to capture 40 pairs. The script exports `main` at `3c43ab4` as v1 in a temporary directory, then captures the current v3 checkout. It never switches branches. It uses Normal difficulty and matches the seed, simulation tick and player position where the layout permits.
+
+- `shots/comparison/` contains the 80 original PNGs, including `menu_v1.png`, `menu_v3.png`, `lvl1_v1.png` and `lvl1_v3.png`.
+- `shots/comparison/side_by_side/` places v1 on the left of each pair. The files are 3840 × 1080 for gameplay and 2160 × 1080 for overhead plans.
+- `shots/v1-v3/index.html` offers a split view and a slider. It also opens offline.
+
 ## What changed in each room
 
 Two reviewers inspected the initial layouts and their revisions. Both then reviewed a fresh pair of captures from each of the 15 rooms after the lighting and material changes. They independently flagged the overlap between a barrel and loose plants in hydroponics. The plants now reserve their footprints, and the automated room sweep checks those footprints. Other revisions concentrated rust around traffic lanes and spills, varied the pressure of steam leaks, and made light from the reactor and foundry follow their moving surfaces.
@@ -49,21 +55,31 @@ Four sets of [CC0 surface scans from Poly Haven](https://polyhaven.com/license) 
 
 Each room has a key direction, reflected light intensity and local light placements. A single projected atlas carries the shadows of overhead structures onto moving actors and scenery. The final pass keeps the image in focus with subdued saturation, localized glow and distortion just above hot surfaces. Steam, flame and soot use animated noise, depth-tested against the environment. Danger markings retain their simulation-driven boundaries and timing.
 
+The follow camera keeps a short lead down the room and catches up quickly on reversals. It eases off near the hull. The field of view, camera angle and relic pullback are unchanged. The running marine keeps his movement heading through auto-fire. Drawing a fractional frame leaves the simulation pose intact.
+
+Three instanced draws handle persistent flame, vapor and heat refraction. The last samples the opaque scene already available before the effects pass. Its motion is attached to each outlet and uses the same interpolated clock as the flame. It cannot warp the HUD or an attack marker. Burning oil uses the flame batch. The Breach, Damaged Hold, Deep Engines and Bridge have less overhead light, with individual power dips on the work lights. The Orbital Strike scan uses a circular band with a soft falloff inside both edges.
+
+Detached joints switch to the underlying painted skin and dark lenses so a final hit flash or a charged attack cannot light the debris. A room reset restores the original materials and eye lights on each rig.
+
 ## Balance
 
-Normal retains the original pace. Medical pickups restore 15 HP on Normal, 10 on Hard and 6 on Nightmare. The same difficulty multiplier applies to life steal. Armor upgrades and the single resurrection still refill health. Hard adds crossfire, faster commitments and aimed hull discharges. Each discharge locks a predicted point, then shows the danger area before impact. Move clear or lure enemies into it. Nightmare reduces the warning to 0.96 seconds, shortens the interval to 3.85 seconds and makes two ordinary enemy hits lethal at starting health. The player can retry the failed room with the entry build, health, charge, random rolls and card sequence. A spent resurrection remains spent. These checkpoints live only in the current run.
+Normal retains the original pace. Medical pickups restore 15 HP on Normal, 10 on Hard and 6 on Nightmare. The same difficulty multiplier applies to life steal. Armor upgrades and the single resurrection still refill health.
 
-All 60 measured Overload campaigns used seeds 41–45 with both firing styles, the ordinary resurrection and no room retries. There were 462 room attempts and no timeouts. The expert policy reads internal positions and future movement to dodge. The slower reactive policy uses less information. These measurements compare difficulty curves. Human success rates remain unmeasured.
+On Hard an opening Bombardier can appear in rooms 2, 4, 5, 8, 10, 11, 12 and 14. Nightmare adds rooms 3, 7, 9 and 13. The nest takes one ranged slot. Its marker locks a predicted point and the dashed line leads back to the attacker. A hit over a quarter of its maximum health interrupts the windup. Killing the nest stops its current attack and all future strikes for that room. Reinforcements do not replace it. The player can also draw a strike onto nearby enemies.
+
+The warning lasts 1.38 seconds on Hard and 1.10 seconds on Nightmare. Attacks are at least 5.7 and 3.85 seconds apart respectively. Two ordinary hits are lethal at starting health on Nightmare. A checkpoint restores the entry build, health, charge, random rolls and card sequence. A spent resurrection remains spent. These checkpoints live only in the current run.
+
+All 60 measured Overload campaigns used seeds 41–45 with both firing styles, the ordinary resurrection and no room retries. There were 495 room attempts and no timeouts. The expert policy reads internal positions and future movement to dodge. The slower reactive policy uses less information. These measurements compare difficulty curves. Human success rates remain unmeasured.
 
 | Difficulty | Reactive mean room reached | Expert runs completed | Run and Gun wins | Twin Barrel wins |
 | --- | ---: | ---: | ---: | ---: |
-| Normal | 6.8 | 10/10 | 5/5 | 5/5 |
-| Hard | 2.6 | 9/10 | 5/5 | 4/5 |
-| Nightmare | 1.0 | 1/10 | 1/5 | 0/5 |
+| Normal | 6.9 | 10/10 | 5/5 | 5/5 |
+| Hard | 2.0 | 9/10 | 5/5 | 4/5 |
+| Nightmare | 1.0 | 5/10 | 1/5 | 4/5 |
 
 ## Rendering and physics
 
-The loader requests the four GLBs together. It builds 21 reusable room plans, submits real shadow, opaque, AO, effects, bloom and output passes, uploads the particle atlas, and exercises the physics solver before showing the menu. Rooms 1–5 and 11 have two fixed scenery arrangements each. A seeded run still chooses loose breakables, waves, drops and cards. Keeping the room plans resident trades startup time and memory for fewer allocations in combat.
+The loader requests the four GLBs together. It builds 21 reusable room plans, submits real shadow, opaque, AO, effects, bloom and output passes, uploads the particle atlas, and exercises the physics solver before showing the menu. Rooms 1–5 and 11 have two fixed scenery arrangements each. A seeded run still chooses loose breakables, waves, drops and cards. The 21 painted floor masks stay resident alongside their geometry. This uses about 169 MiB of additional GPU memory for RGBA8 and mipmaps compared with one mask and avoids a canvas repaint and texture upload on room entry.
 
 The renderer batches repeated fittings and reuses geometry, materials, lights, enemy rigs, projectiles, pickups, danger markers, discharges and particles. Detached limbs return to their original joints when the room clears. Loose parts use a separate rigid-body simulation capped at 68 bodies. Gameplay runs at 60 ticks per second and the renderer interpolates camera and object motion between ticks. Heavy hits keep the controls responsive throughout the animation.
 
@@ -73,12 +89,15 @@ Run the following from the repository root with Chrome installed. Set `CHROME_PA
 
 ```powershell
 npm test
+npm run test:effects
 npm run test:balance -- --bots reactive,expert --trait runandgun,twinbarrel --difficulty normal,hard,nightmare --seed 41 --runs 5 --limit 120
 npm run test:balance -- --bots expert --trait runandgun,twinbarrel --relic deadhand --difficulty normal,hard,nightmare --seed 41 --runs 2 --retries 2 --limit 120
 npm run test:performance
 ```
 
-The regression sweep also checks medical pickups at each difficulty and reserves spilled plants in hydroponics. The general test uses a scripted, assisted campaign to check the interaction flow, all nine relic implementations, cover destruction and reset, path clearance across 70 room and seed combinations, upgrades, both boss phases, victory and replay. The balance harness uses simulated input and earned upgrades. An additional 12 Orbital Strike campaigns with up to two retries per Nightmare room completed 188 attempts, including eight retries, without a timeout. Both traits cleared Nightmare with Orbital Strike and retries enabled. The only Nightmare clear in the no-retry Overload group took seven hits in 15 rooms.
+The scripted campaign checks camera framing at four aspect ratios, running and firing, Bombardier ownership and interrupts, detached materials, medical pickups, cover restoration, all nine relic implementations, 70 path checks, upgrades, both boss phases, victory and replay. The separate effects test compares the rendered fire, heat refraction and vapor at fixed time across an 80 × 48 pixel pan and measures the orbital glow at 32 angles.
+
+The balance harness uses simulated input and earned upgrades. It checks the victory state after the boss dies. An additional 12 Orbital Strike campaigns with up to two retries per Nightmare room completed 176 attempts, including eight retries, without a timeout. Both traits cleared Nightmare with Orbital Strike and retries enabled. The five successful no-retry Nightmare runs with Overload took 6, 6, 7, 10 and 22 hits across 15 rooms.
 
 ### Frame pacing
 
@@ -96,12 +115,12 @@ Measured on December 15, 2026 in headless Chrome with an NVIDIA GeForce RTX 5070
 
 | Viewport and relic | Startup | Frames | Median | 99th percentile | Longest | Frames over 33.4 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1600 × 900 · Overload | 6.765 s | 8,157 | 6.3 ms | 6.4 ms | 12.6 ms | 0 |
-| 2560 × 1440 · Orbital Strike | 6.605 s | 12,959 | 6.3 ms | 6.4 ms | 12.6 ms | 0 |
+| 1600 × 900 · Overload | 8.152 s | 8,167 | 6.3 ms | 6.4 ms | 12.5 ms | 0 |
+| 2560 × 1440 · Orbital Strike | 7.703 s | 12,965 | 6.3 ms | 6.4 ms | 12.5 ms | 0 |
 
-Both profiles recorded 134 WebGL shader compilation calls by the end of startup, zero further compilations and zero further model, texture or font requests. At the end of every room, Three.js reported 680 geometries and 75 textures in use. The test fails if the game stops simulating, skips all relic activations, compiles new shaders or loads more visual assets.
+Both profiles recorded 136 WebGL shader compilation calls by the end of startup, zero further compilations and zero further model, texture or font requests. At the end of every room, Three.js reported 686 geometries and 94 textures in use. The test fails if the game stops simulating, skips all relic activations, compiles new shaders or loads more visual assets.
 
-An earlier 1440p run caught a 43.8 ms interval in the cargo hold. The spike repeated during target acquisition. Chrome tracing placed it in the GPU process as the screen-wide targeting frame began to fade. Removing that frame's shadow resolved the spike in the isolated test. In the full rerun, the slowest interval in the cargo hold was 6.4 ms. The sweep remains, and all targets share one preloaded reticle.
+The earlier build repainted and uploaded a 1152 × 1440 floor canvas when entering a room. Both profiles now switch to a preloaded mask for the selected layout. Orbital Strike uses a shared scan band, corner brackets and preloaded target reticles. The slowest frame interval measured in the cargo hold during the 1440p profile was 6.6 ms.
 
 ### Rebuilding the models
 

@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ALTERRO · Сравнение v1 и v3</title>
+    <link rel="icon" href="data:," />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: dark;
+        --ink: #0b0d0f;
+        --txt: #f2f1e9;
+        --muted: #a1a7aa;
+        --edge: #303438;
+        --accent: #f6ab60;
+        --cut: 50%;
+      }
+      body {
+        margin: 0;
+        color: var(--txt);
+        background: var(--ink);
+        font:
+          14px/1.35 'Segoe UI',
+          Arial,
+          sans-serif;
+      }
+      main {
+        width: min(97%, 2000px);
+        padding: 0 12px;
+        margin: auto;
+      }
+      header,
+      footer,
+      .tools,
+      .actions,
+      .left,
+      .switcher,
+      .files {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      header,
+      footer,
+      .tools {
+        justify-content: space-between;
+      }
+      header {
+        height: 61px;
+        border-bottom: 1px solid var(--edge);
+      }
+      .brand {
+        font:
+          bold 23px/1 Impact,
+          'Arial Black',
+          sans-serif;
+        letter-spacing: 4px;
+        display: flex;
+        align-items: center;
+        gap: 13px;
+      }
+      .brand svg {
+        height: 28px;
+        fill: var(--accent);
+      }
+      .small {
+        color: var(--muted);
+        font:
+          12px/1.4 Consolas,
+          monospace;
+        text-transform: uppercase;
+        letter-spacing: 1.2px;
+      }
+      .accent,
+      a {
+        color: var(--accent);
+      }
+      button,
+      select {
+        cursor: pointer;
+        border: 1px solid var(--edge);
+        background: #16191c;
+        font: inherit;
+        color: inherit;
+        height: 38px;
+        border-radius: 4px;
+        padding: 0 14px;
+      }
+      button:hover,
+      select:hover {
+        border-color: var(--accent);
+      }
+      button:focus-visible,
+      select:focus-visible,
+      .compare:focus-within {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      button[aria-pressed='true'] {
+        background: #e6e3db;
+        color: #141413;
+        border-color: #e6e3db;
+      }
+      button:disabled {
+        opacity: 0.42;
+        cursor: default;
+        border-color: var(--edge);
+      }
+      .left {
+        min-width: 0;
+      }
+      select {
+        font-weight: 600;
+        min-width: 0;
+        width: clamp(210px, 28vw, 380px);
+      }
+      .tools {
+        margin: 16px 0;
+      }
+      .actions,
+      .switcher {
+        gap: 6px;
+      }
+      .actions {
+        gap: 20px;
+      }
+      .step {
+        font:
+          21px/1 Arial,
+          sans-serif;
+        width: 38px;
+        padding: 0;
+      }
+      .compare {
+        position: relative;
+        touch-action: pan-y;
+        background: #030405;
+        isolation: isolate;
+        border: 1px solid #393f43;
+        overflow: hidden;
+        --ratio: 1.777778;
+        aspect-ratio: var(--ratio);
+        margin: auto;
+        width: min(100%, calc(max(62vh, 100dvh - 220px) * var(--ratio)));
+      }
+      .compare.plan {
+        --ratio: 1;
+      }
+      figure {
+        margin: 0;
+        position: absolute;
+        inset: 0;
+      }
+      img {
+        display: block;
+        width: 100%;
+        height: auto;
+        user-select: none;
+        pointer-events: none;
+      }
+      #old {
+        z-index: 1;
+        clip-path: inset(0 calc(100% - var(--cut)) 0 0);
+      }
+      .tag {
+        position: absolute;
+        bottom: 12px;
+        font:
+          700 13px Consolas,
+          monospace;
+        background: #0b0d0feb;
+        padding: 6px 11px;
+        border: 1px solid #ffffff3d;
+        border-radius: 2px;
+        color: #ddd;
+      }
+      #old .tag {
+        left: 12px;
+      }
+      #modern .tag {
+        right: 12px;
+        color: var(--accent);
+      }
+      #slider {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        z-index: 3;
+        cursor: ew-resize;
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        touch-action: pan-y;
+      }
+      #divider {
+        z-index: 2;
+        position: absolute;
+        inset: 0 auto 0 var(--cut);
+        width: 2px;
+        transform: translateX(-1px);
+        background: #ffdfaf;
+        box-shadow: 0 0 10px #000b;
+      }
+      #divider:after {
+        content: '‹  ›';
+        font: 700 19px/36px Arial;
+        position: absolute;
+        left: 1px;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: 36px;
+        border-radius: 50%;
+        text-align: center;
+        background: #ffdfaf;
+        color: #161819;
+        box-shadow: 0 2px 9px #000b;
+      }
+      .compare.pair {
+        aspect-ratio: auto;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 2px;
+        width: min(100%, calc(max(62vh, 100dvh - 220px) * var(--ratio) * 2));
+        border: none;
+      }
+      .pair figure {
+        position: relative;
+        clip-path: none !important;
+      }
+      .pair #slider,
+      .pair #divider {
+        display: none;
+      }
+      footer {
+        padding: 14px 0;
+        color: var(--muted);
+        font-size: 13px;
+        flex-wrap: wrap;
+      }
+      a {
+        text-decoration: none;
+        border-bottom: 1px solid #825c39;
+      }
+      a:hover {
+        color: #ffdcbb;
+      }
+      details {
+        border-top: 1px solid var(--edge);
+        padding: 10px 0 16px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      summary {
+        cursor: pointer;
+        width: fit-content;
+      }
+      details p {
+        max-width: 90ch;
+      }
+      @media (max-width: 940px) {
+        .tools {
+          flex-wrap: wrap;
+          gap: 10px;
+          margin: 10px 0;
+        }
+        .left {
+          flex: 1 0 100%;
+        }
+        select {
+          width: auto;
+          flex: 1;
+        }
+        .actions {
+          width: 100%;
+          justify-content: space-between;
+          gap: 5px;
+        }
+        button {
+          padding: 0 10px;
+        }
+        .small {
+          font-size: 11px;
+        }
+        header {
+          height: 48px;
+        }
+        .brand {
+          font-size: 18px;
+        }
+        .count {
+          display: none;
+        }
+        main {
+          padding: 0 4px;
+        }
+      }
+      @media (max-width: 640px) {
+        .compare.pair {
+          grid-template-columns: 1fr;
+        }
+        button {
+          font-size: 12px;
+          padding: 0 8px;
+        }
+        .tag {
+          font-size: 11px;
+          padding: 3px 7px;
+          bottom: 5px;
+        }
+        .files {
+          gap: 8px;
+        }
+        .actions,
+        .switcher {
+          gap: 4px;
+        }
+        .small {
+          letter-spacing: 0.5px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <svg viewBox="0 0 32 30" aria-hidden="true">
+            <path d="M1 27 14 2h5L6 27zm9 0L21 6l10 21h-6l-4-10-5 10z" /></svg
+          >ALTERRO
+        </div>
+        <div class="small">
+          <span class="count">40 пар кадров　/　</span>v1　<span class="accent">×　v3</span>
+        </div>
+      </header>
+      <section class="tools" aria-label="Сравнение">
+        <div class="left">
+          <button class="step" id="prev" title="Предыдущая сцена (←)" aria-label="Предыдущая сцена">←</button>
+          <select id="scene" aria-label="Сцена"></select>
+          <button class="step" id="next" title="Следующая сцена (→)" aria-label="Следующая сцена">→</button>
+          <span id="number" class="small"></span>
+        </div>
+        <div class="actions">
+          <div class="switcher">
+            <button id="play" aria-pressed="true">Из игры</button>
+            <button id="plan" aria-pressed="false">Сверху</button>
+          </div>
+          <div class="switcher">
+            <button id="split" aria-pressed="true">Шторка</button>
+            <button id="pair" aria-pressed="false">Рядом</button>
+          </div>
+        </div>
+      </section>
+      <div class="compare" id="viewer">
+        <figure id="old"><img id="image1" alt="" /><span class="tag">v1</span></figure>
+        <figure id="modern"><img id="image3" alt="" /><span class="tag">v3</span></figure>
+        <div id="divider"></div>
+        <input type="range" min="0" max="100" step="0.1" value="50" id="slider" aria-label="Доля кадра v1" />
+      </div>
+      <footer>
+        <span id="tip">Перетащите разделитель. Клавиши ← и → переключают сцены.</span>
+        <div class="files">
+          <span class="small" id="resolution"></span
+          ><a id="open1" target="_blank" rel="noopener">v1 · PNG ↗</a
+          ><a id="open3" target="_blank" rel="noopener">v3 · PNG ↗</a>
+        </div>
+      </footer>
+      <details>
+        <summary>Как снимали кадры</summary>
+        <p>
+          За v1 взяли последнюю версию до ремастера из ветки main (3c43ab4). Кадры v3 сняты в ветке v3. Обе
+          версии запущены в Chrome с разрешением 1920 × 1080.
+        </p>
+        <p>
+          Для сравнения выбрали обычную сложность и одинаковое начальное значение генератора случайных чисел
+          (65318). Бои поставлены в самой игре. Для каждой пары заданы один момент симуляции и близкие позиции
+          героя с поправкой на препятствия. Состав противников, декорации и положение игровой камеры зависят
+          от версии.
+        </p>
+        <p>
+          Вид сверху показывает план зала без интерфейса. В нём камера поднята над ареной, а квадратный кадр
+          вырезан из центра изображения. Экраны выбора, поражения и победы вызваны отдельно.
+        </p>
+      </details>
+    </main>
+    <script>
+      const el = (id) => document.getElementById(id);
+      const rooms = [
+        'Место крушения',
+        'Поле обломков',
+        'Пробоина',
+        'Грузовой трюм',
+        'Аварийный трюм',
+        'Жилой отсек',
+        'Столовая',
+        'Гидропоника',
+        'Машинный ряд',
+        'Машинный ряд — Глубина',
+        'Контур охлаждения',
+        'Реакторный зал',
+        'Мостик',
+        'Пост огня',
+        'Литейный док',
+      ];
+      const pad = (n) => String(n).padStart(2, '0');
+      const select = el('scene'),
+        viewer = el('viewer'),
+        slider = el('slider');
+      function group(title, scenes) {
+        const g = document.createElement('optgroup');
+        g.label = title;
+        for (const [id, label] of scenes) g.append(new Option(label, id));
+        select.append(g);
+      }
+      group('Начало', [
+        ['menu', 'Главное меню'],
+        ['loadout', 'Выбор снаряжения'],
+      ]);
+      group(
+        'Залы',
+        rooms.map((name, i) => [pad(i + 1), pad(i + 1) + ' · ' + name]),
+      );
+      group('Бой', [
+        ['phase', 'Босс · вторая фаза'],
+        ['overload', 'Перегрузка'],
+        ['orbital_ring', 'Орбитальный удар · сканирование'],
+        ['deadhand', 'Орбитальный удар · захват целей'],
+      ]);
+      group('Интерфейс', [
+        ['pause', 'Пауза'],
+        ['upgrade', 'Выбор улучшения'],
+        ['death', 'Поражение'],
+        ['victory', 'Победа'],
+      ]);
+
+      let overhead = false;
+      function show() {
+        const id = select.value;
+        const arena = Number(id) > 0,
+          plan = arena && overhead;
+        el('number').textContent = pad(select.selectedIndex + 1) + ' / ' + select.length;
+        el('play').disabled = el('plan').disabled = !arena;
+        el('plan').setAttribute('aria-pressed', String(plan));
+        el('play').setAttribute('aria-pressed', String(!plan));
+        viewer.classList.toggle('plan', plan);
+        const file = id + (plan ? '-plan' : '');
+        const title = select.selectedOptions[0].textContent + (plan ? ' · вид сверху' : '');
+        for (const version of [1, 3]) {
+          const url = 'v' + version + '/' + file + '.png';
+          el('image' + version).alt = title + ', v' + version;
+          el('image' + version).src = el('open' + version).href = url;
+        }
+        document.title = title + ' — ALTERRO · v1 × v3';
+        el('resolution').textContent = plan ? '1080 × 1080' : '1920 × 1080';
+        if (location.hash !== '#' + file) history.replaceState(null, '', '#' + file);
+      }
+      function restore() {
+        const hash = location.hash.slice(1);
+        overhead = hash.endsWith('-plan');
+        select.value = hash.replace('-plan', '');
+        if (select.selectedIndex < 0) select.selectedIndex = 0;
+        show();
+      }
+      function move(step) {
+        select.selectedIndex = (select.selectedIndex + step + select.length) % select.length;
+        show();
+      }
+      function comparison(pair) {
+        viewer.classList.toggle('pair', pair);
+        el('split').setAttribute('aria-pressed', String(!pair));
+        el('pair').setAttribute('aria-pressed', String(pair));
+        el('tip').textContent =
+          (pair ? 'Откройте PNG для просмотра в полном разрешении. ' : 'Перетащите разделитель. ') +
+          'Клавиши ← и → переключают сцены.';
+      }
+      el('play').onclick = () => {
+        overhead = false;
+        show();
+      };
+      el('plan').onclick = () => {
+        overhead = true;
+        show();
+      };
+      el('prev').onclick = () => move(-1);
+      el('next').onclick = () => move(1);
+      el('pair').onclick = () => comparison(true);
+      el('split').onclick = () => comparison(false);
+      select.onchange = show;
+      slider.oninput = () => viewer.style.setProperty('--cut', slider.value + '%');
+      slider.onchange = () => slider.blur();
+      document.addEventListener('keydown', (e) => {
+        if (e.target === select || e.target === slider || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          move(e.key === 'ArrowRight' ? 1 : -1);
+        }
+      });
+      window.addEventListener('hashchange', restore);
+      restore();
+    </script>
+  </body>
+</html>

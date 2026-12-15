@@ -4,8 +4,9 @@ import { strict as assert } from 'node:assert';
 
 // Use the same game entry point as the player. A private Vite port prevents
 // a running editor session or hot reload from invalidating the measurements.
-export async function play(viewport, manual, inspect) {
+export async function play(viewport, manual, inspect, viteOptions = {}) {
   const vite = await createServer({
+    ...viteOptions,
     server: { host: '127.0.0.1', port: 0, strictPort: false, hmr: false },
     logLevel: 'error',
   });
