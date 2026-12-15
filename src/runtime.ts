@@ -263,8 +263,11 @@ const loop = new Loop(tick, poll, (start, steps, alpha) => {
   needsDraw = false;
   if (mode === 'active' && alpha < 1) {
     motion.blend(alpha);
-    monitor.render(start, steps, render);
-    motion.restore();
+    try {
+      monitor.render(start, steps, render);
+    } finally {
+      motion.restore();
+    }
   } else monitor.render(start, steps, render);
 });
 
@@ -285,8 +288,8 @@ function devTools() {
         if (def) begin(def, trait, difficulty, seed);
         return !!def;
       },
-      step(n = 1) {
-        loop.advance(n);
+      step(n = 1, alpha = 1) {
+        loop.advance(n, undefined, alpha);
       },
       shot(w = 960) {
         stage.render();

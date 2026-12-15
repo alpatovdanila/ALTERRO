@@ -93,11 +93,10 @@ export class Actors {
 
   update(dt: number) {
     this.warnings.update();
-    // player: bob while marching, kick backward on recoil, rig animation
+    // Keep the feet on the movement path. The spine and shoulder mounts
+    // already animate recoil independently of the running stride.
     const pm = this.playerMesh.root;
-    const backX = -Math.sin(this.g.facing) * this.g.recoil;
-    const backZ = -Math.cos(this.g.facing) * this.g.recoil;
-    pm.position.set(this.g.playerPos.x + backX, 0, this.g.playerPos.z + backZ);
+    pm.position.copy(this.g.playerPos);
     // resurrection: the new body falls out of the sky onto the grave
     if (this.g.resDropT > 0) {
       const k = this.g.resDropT / 0.85;

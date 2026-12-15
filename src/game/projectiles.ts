@@ -97,7 +97,8 @@ export class Projectiles {
 
   fireVolley(target: Enemy) {
     const dir = new THREE.Vector3().subVectors(target.pos, this.g.playerPos).setY(0).normalize();
-    this.g.facing = Math.atan2(dir.x, dir.z);
+    // A moving marine keeps his stride heading even on the exact tick of a shot.
+    if (!this.g.moving) this.g.facing = Math.atan2(dir.x, dir.z);
     const n = this.g.stats.multishot;
     const spread = 0.14;
     for (let i = 0; i < n; i++) {
@@ -136,12 +137,11 @@ export class Projectiles {
     // Overload rattles the whole screen — real mayhem, twice the rumble
     const shakeMul = this.g.overloadT > 0 ? 2.2 : 1;
     this.g.stage.addShake(Math.min(0.17, 0.05 + volleyBolts * 0.018) * shakeMul);
-    const fwd = new THREE.Vector3(Math.sin(this.g.facing), 0, Math.cos(this.g.facing));
-    const muzzle = this.g.playerPos.clone().addScaledVector(fwd, 0.75);
+    const muzzle = this.g.playerPos.clone().addScaledVector(dir, 0.75);
     muzzle.y = 1.05;
-    this.g.particles.sparks(muzzle, 3, fwd, 0.5);
+    this.g.particles.sparks(muzzle, 3, dir, 0.5);
     this.g.particles.puff(muzzle, 1, { size: 0.55, life: 0.8 });
-    const right = new THREE.Vector3(Math.cos(this.g.facing), 0, -Math.sin(this.g.facing));
+    const right = new THREE.Vector3(dir.z, 0, -dir.x);
     const eject = this.g.playerPos.clone().addScaledVector(right, 0.4);
     eject.y = 1;
     this.g.gore.burst(eject, () => this.g.rng.next(), 1, 0.45, 'brass');

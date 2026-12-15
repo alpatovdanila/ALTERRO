@@ -5,7 +5,7 @@ class Pose {
   position = new Vector3();
   rotation = new Quaternion();
   endPosition = new Vector3();
-  endRotation = new Quaternion();
+  rotated = false;
   moved = false;
 }
 
@@ -15,6 +15,7 @@ class Pose {
 export class Motion {
   private samples: Pose[] = [];
   private count = 0;
+  private drawRotation = new Quaternion();
 
   reset() {
     for (let i = 0; i < this.count; i++) this.samples[i].object = null;
@@ -41,12 +42,20 @@ export class Motion {
       const s = this.samples[i],
         o = s.object!;
       const d = s.position.distanceToSquared(o.position);
-      s.moved = (i === 0 || !!o.parent) && d < 4 && (d > 0 || !s.rotation.equals(o.quaternion));
+      s.rotated = !s.rotation.equals(o.quaternion);
+      s.moved = o.matrixAutoUpdate && (i === 0 || !!o.parent) && d < 4 && (d > 0 || s.rotated);
       if (!s.moved) continue;
       s.endPosition.copy(o.position);
-      s.endRotation.copy(o.quaternion);
       o.position.lerpVectors(s.position, s.endPosition, alpha);
-      o.quaternion.slerpQuaternions(s.rotation, s.endRotation, alpha);
+      if (s.rotated) {
+        // Writing a quaternion back into Object3D rewrites its Euler angles.
+        // In particular, yaw PI becomes (PI, 0, PI), breaking the next turn.
+        // Interpolate only the draw matrix and keep both simulation rotations intact.
+        this.drawRotation.slerpQuaternions(s.rotation, o.quaternion, alpha);
+        o.matrixAutoUpdate = false;
+        o.matrix.compose(o.position, this.drawRotation, o.scale);
+        o.matrixWorldNeedsUpdate = true;
+      }
     }
   }
 
@@ -54,8 +63,12 @@ export class Motion {
     for (let i = 0; i < this.count; i++) {
       const s = this.samples[i];
       if (!s.moved) continue;
-      s.object!.position.copy(s.endPosition);
-      s.object!.quaternion.copy(s.endRotation);
+      const o = s.object!;
+      o.position.copy(s.endPosition);
+      if (s.rotated) {
+        o.matrixAutoUpdate = true;
+        o.updateMatrix();
+      }
     }
   }
 }

@@ -111,6 +111,37 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     require(data.ULTIMATES.length === 9 && cardData.CARDS.length === 14, 'Roster changed');
     require(arena.sweep(0, 0, 9, 0, 4, 0, 1) === 1 / 3, 'Swept collision');
     const before = window.compiles;
+    // Fractional frames exercise the same interpolation as a high-refresh display.
+    // Check both the rendered direction and the transform left for the next tick.
+    const key = (code, down) => window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code }));
+    key('KeyW', true);
+    for (const trait of ['runandgun', 'twinbarrel']) {
+      a.beginRun('overload', trait, 542);
+      const { game } = a;
+      const root = game.actors.playerMesh.root;
+      const heading = () => Math.atan2(root.matrixWorld.elements[8], -root.matrixWorld.elements[10]);
+      game.encounter.entrance = 0.01;
+      game.invulnT = 10;
+      if (trait === 'twinbarrel') game.overloadT = 6;
+      let fired = false;
+      for (let tick = 0; tick < 85; tick++) {
+        a.step(1, 0.25);
+        a.step(0, 0.75);
+        fired ||= game.recoil > 0;
+        require(root.matrixAutoUpdate && Math.abs(heading()) < 1e-6, 'Heading jitter in ' + trait);
+        require(root.position.equals(game.playerPos), 'Recoil moved the running marine');
+      }
+      require(fired && game.playerPos.z < 8, 'Moving fire not exercised in ' + trait);
+      key('KeyD', true);
+      a.step(1, 0.25);
+      const early = heading();
+      a.step(0, 0.75);
+      require(early > 0 && heading() > early && heading() < Math.PI / 4, 'Turn interpolation');
+      key('KeyD', false);
+      for (let tick = 0; tick < 30; tick++) a.step(1, 0.5);
+      require(Math.abs(heading()) < 0.001, 'Marine did not settle facing forward');
+    }
+    key('KeyW', false);
     for (const [mode, amount] of [['normal', 15], ['hard', 10], ['nightmare', 6]]) {
       a.beginRun('overload', 'runandgun', 617, mode);
       const test = a.game;
