@@ -58,7 +58,8 @@ const LIB: Record<string, SoundDef> = {
   stepStone: { files: nums('stepdirt', 0, 4, '.wav'), vol: 0.7, rate: 0.75, rateVar: 0.1, throttle: 180 },
 };
 
-const STREAMS = ['theme.mp3', 'menu.mp3', 'ambience.wav'];
+const TRACKS = { menu: 'menu.mp3', game: 'decaying-machinery.mp3' };
+const STREAMS = [...Object.values(TRACKS), 'ambience.wav'];
 
 class SfxEngine {
   private ctx: AudioContext | null = null;
@@ -178,12 +179,12 @@ class SfxEngine {
    * Sweeps ALL music loops, not just the remembered one — a stop issued while
    * the context is still resuming from the first gesture can be dropped by
    * the browser, and no path may leak a second track. */
-  startMusic(track: 'menu' | 'game') {
+  startMusic(track: keyof typeof TRACKS) {
     if (!this.loaded || !this.ctx) return;
-    const file = track === 'menu' ? 'menu.mp3' : 'theme.mp3';
+    const file = TRACKS[track];
     let alreadyPlaying = false;
     for (const [src, f] of [...this.activeLoops.entries()]) {
-      if (f !== 'menu.mp3' && f !== 'theme.mp3') continue;
+      if (f !== TRACKS.menu && f !== TRACKS.game) continue;
       if (f === file) {
         alreadyPlaying = true;
         continue;
@@ -368,7 +369,7 @@ class SfxEngine {
     // catches stops the browser lost during a suspended-context transition
     if (this.currentTrack) {
       for (const [src, f] of this.activeLoops) {
-        if ((f === 'menu.mp3' || f === 'theme.mp3') && f !== this.currentTrack) {
+        if ((f === TRACKS.menu || f === TRACKS.game) && f !== this.currentTrack) {
           this.activeLoops.delete(src);
           try { src.stop(); } catch { /* already ended */ }
         }
