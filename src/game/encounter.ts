@@ -171,9 +171,9 @@ export class Encounter {
     // Authored bombardiers lob over the pipes, unlike flat-firing turrets.
     // Spend the opening budget only once and stagger their first locks.
     if (posts) {
-      for (const [i, { x, z, unlockZ }] of posts.entries()) {
+      for (const [i, { x, z }] of posts.entries()) {
         const e = this.g.spawnEnemy(ENEMIES.bombardier, x, z);
-        e.post = { unlockZ, shielded: true };
+        e.post = true;
         e.attackCd = (this.g.hazards.postInterval * (0.36 + i * 0.5)) / rules.cooldown;
         budget -= e.def.cost;
       }

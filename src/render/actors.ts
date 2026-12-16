@@ -62,12 +62,6 @@ const aura = new THREE.MeshBasicMaterial({
   depthWrite: false,
 });
 
-// Reuse the prewarmed energy weave. Each pooled bombardier carries at most
-// one shell, hidden when that rig is reused in an ordinary encounter.
-const postField = aura.clone();
-postField.color.setHex(0x66daff);
-postField.opacity = 0.48;
-
 export class Actors {
   private warnings: Telegraphs;
   private fx = new Rng(911);
@@ -79,7 +73,7 @@ export class Actors {
     this.warnings = new Telegraphs(g);
     this.playerMesh = buildPlayer(g.ultDef.color, g.trait, g.ultDef.accent);
     g.stage.scene.add(this.playerMesh.root);
-    // the resurrection ward — invisible until the one time it matters
+    // The dampener and resurrection share one shell.
     this.shieldMesh = new THREE.Mesh(fieldGeo(1.05), shield);
     this.shieldMesh.position.y = 0.9;
     this.shieldMesh.layers.set(FX_LAYER); // additive glow — AO must not touch it
@@ -109,10 +103,14 @@ export class Actors {
       const k = this.g.resDropT / 0.85;
       pm.position.y = 16 * k * k; // accelerating fall
     }
-    this.shieldMesh.visible = this.g.resDropT <= 0 && this.g.resShieldT > 0;
+    const revived = this.g.resShieldT > 0;
+    this.shieldMesh.visible = this.g.resDropT <= 0 && (revived || (this.g.guardReady && !this.g.overloadShield));
     if (this.shieldMesh.visible) {
       const sm = this.shieldMesh.material as THREE.MeshBasicMaterial;
-      sm.opacity = 0.5 + Math.sin(this.g.worldTime * 9) * 0.18;
+      sm.color.setHex(revived ? 0xf0d27a : 0x68d8ff);
+      sm.opacity = revived
+        ? 0.5 + Math.sin(this.g.worldTime * 9) * 0.18
+        : 0.23 + Math.sin(this.g.worldTime * 3) * 0.05;
       this.shieldMesh.scale.setScalar(1 + Math.sin(this.g.worldTime * 5) * 0.05);
       this.shieldMesh.rotation.y += dt * 0.5; // the weave drifts — never a static ball
     }
@@ -182,21 +180,6 @@ export class Actors {
       }
       r.position.set(e.pos.x + jx, y, e.pos.z + jz);
       r.rotation.y = e.facing;
-      if (e.def.behavior === 'artillery') {
-        let field = r.userData.postField as THREE.Mesh | undefined;
-        if (e.post?.shielded && !field) {
-          field = new THREE.Mesh(fieldGeo(1.05), postField);
-          field.position.y = 0.88;
-          field.scale.set(1.15, 1.22, 1.15);
-          field.layers.set(FX_LAYER);
-          r.userData.postField = field;
-          r.add(field);
-        }
-        if (field) {
-          field.visible = !!e.post?.shielded && e.state !== 'spawn';
-          field.rotation.y = time * 0.48 - e.facing;
-        }
-      }
       animateEnemy(e, time);
       // hit flash
       const flash = (e.hitFlashT / 0.09) ** 2;

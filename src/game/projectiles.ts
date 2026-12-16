@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Enemy, Game, Destructible } from './game';
 import { aimAtRider } from './conveyors';
-import { targetable, type Projectile } from './entities';
+import type { Projectile } from './entities';
 import { Bolt } from '../render/bolts';
 import { buildMortarOrb, buildGlob } from '../render/meshes';
 import { HALF_D, HALF_W, sweep } from './arena';
@@ -218,24 +218,12 @@ export class Projectiles {
     p.hit.add(e);
     const impactDir = p.vel.clone().setY(0).normalize();
     const isCrit = p.critical;
-    const stats = this.g.stats;
-    const bonus = !p.fromPlayer
-      ? 0
-      : e.hp > 0.7 * e.maxHp
-        ? stats.openingBonus
-        : e.hp < 0.3 * e.maxHp
-          ? stats.finisherBonus
-          : 0;
     if (isCrit) this.g.stage.addShake(0.08); // big hits rumble
-    this.g.damageEnemy(e, p.damage * (1 + bonus), p.fromPlayer ? 'player' : 'enemy', {
+    this.g.damageEnemy(e, p.damage, p.fromPlayer ? 'player' : 'enemy', {
       dir: impactDir,
       noCharge: p.duringUltimate,
       kbForce: isCrit ? 5.2 : 3.2, // crits shove HARD
     });
-    if (p.burnDps > 0 && e.hp > 0) {
-      e.burnT = 3;
-      e.burnDps = Math.max(e.burnDps, p.burnDps);
-    }
     const wound = e.pos.clone().setY(0.7 * e.def.scale);
     if (e.def.gore === 'machine') {
       // armor-piercing impact (sparks come from damageEnemy): parts, oil
@@ -250,6 +238,11 @@ export class Projectiles {
         this.g.gore.spray(e.pos.x, e.pos.z, impactDir.x, impactDir.z, 3, isCrit ? 1.12 : 0.85);
       }
     }
+    if (p.burnDps > 0) {
+      if (e.hp > 0) this.g.hazards.igniteEnemy(e, 3, p.burnDps, 'player', p.duringUltimate);
+      // Include oil spilled by this hit, even if the machine died.
+      this.g.hazards.igniteOil(e.pos.x, e.pos.z, e.radius, p);
+    }
   }
 
   // A piercing hit still sheds one independent ricochet. Prefer a target
@@ -261,7 +254,7 @@ export class Projectiles {
     let next: Enemy | undefined,
       nearest = 81;
     for (const e of this.g.enemies) {
-      if (!targetable(e) || p.hit.has(e)) continue;
+      if (e.state === 'spawn' || p.hit.has(e)) continue;
       const dx = e.pos.x - x,
         dz = e.pos.z - z,
         d = dx * dx + dz * dz;
@@ -317,7 +310,7 @@ export class Projectiles {
     }
     if (p.fromPlayer || p.targetEnemies) {
       for (const e of g.enemies) {
-        if (!targetable(e) || p.hit.has(e)) continue;
+        if (e.state === 'spawn' || p.hit.has(e)) continue;
         const t = sweep(x, z, dx, dz, e.pos.x, e.pos.z, e.radius + 0.18);
         if (t < first) {
           first = t;
@@ -335,6 +328,7 @@ export class Projectiles {
       }
     }
     p.pos.addScaledVector(p.vel, dt * Math.min(first, 1));
+    if (p.burnDps > 0) g.hazards.igniteOil(x, z, 0.12, p, p.pos.x - x, p.pos.z - z);
     if (prop) g.damageDestructible(prop, p.damage);
     if (player) {
       if (g.overloadShield) {

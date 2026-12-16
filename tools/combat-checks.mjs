@@ -33,7 +33,7 @@ export async function checkCombat() {
   reset('nightmare');
   const pick = (id) => CARDS.find((c) => c.id === id);
   const grant = (id) => pick(id).apply(g.cardCtx);
-  for (const id of ['burn', 'pierce', 'leech', 'rebirth']) {
+  for (const id of ['burn', 'pierce', 'leech', 'rebirth', 'guard']) {
     grant(id);
     const values = JSON.stringify(g.stats);
     grant(id);
@@ -166,37 +166,71 @@ export async function checkCombat() {
     a.step(36);
     expect(g.ultCharge > 0, 'Recycled projectile still blocked charge');
   }
-  reset('nightmare');
-  grant('guard');
-  grant('guard');
-  grant('adrenal');
-  g.damagePlayer(50);
-  expect(g.playerHp === 70, 'First guard');
-  g.hurtCdT = 0;
-  g.damagePlayer(50);
-  expect(g.playerHp === 52, 'Second guard + emergency heal');
-  g.hurtCdT = 0;
-  g.damagePlayer(11);
-  expect(g.playerHp === 41, 'Spent defenses reapplied');
-  g.loadRoom(3);
-  g.hurtCdT = 0;
-  g.damagePlayer(10);
-  expect(g.playerHp === 47, 'New room did not reset defenses');
-
+  for (const mode of ['normal', 'hard', 'nightmare']) {
+    reset(mode);
+    grant('leech');
+    const foe = spawn('bulwark', 0, 0);
+    foe.hp = foe.maxHp = 100;
+    g.playerHp = 40;
+    g.damageEnemy(foe, 10, 'enemy');
+    g.damageEnemy(foe, 10, 'ult');
+    expect(g.playerHp === 40, 'Non-weapon healing');
+    g.damageEnemy(foe, 1000, 'player');
+    expect(Math.abs(g.playerHp - 42.4) < 1e-6, 'Regenerator counted overkill or difficulty ' + mode);
+  }
   reset('hard');
+  grant('opening');
+  grant('finisher');
+  const armored = spawn('bulwark', 0, 0);
+  armored.maxHp = 100;
+  for (const [hp, damage] of [[71, 12.5], [70, 10], [30, 10], [29, 14]]) {
+    for (const source of ['player', 'ult', 'enemy']) {
+      armored.hp = hp;
+      g.damageEnemy(armored, 10, source);
+      expect(armored.hp === hp - (source === 'enemy' ? 10 : damage), 'Health band ' + hp + ' ' + source);
+    }
+  }
+  result.healthBands = true;
+
+  reset('nightmare');
   grant('guard');
   grant('adrenal');
   const cooldownTarget = spawn('bulwark', -8, -4);
   cooldownTarget.state = 'stun';
   cooldownTarget.stateT = 90;
-  g.damagePlayer(90);
-  expect(g.playerHp === 58, 'Initial protection');
-  a.step(14 * 60);
+  a.step(1);
+  expect(g.actors.shieldMesh.visible && g.guardReady, 'Missing dampener');
+  g.damagePlayer(999);
+  expect(g.playerHp === 100 && !g.guardReady && !g.ultCharge && !g.over, 'Guard failed on lethal hit');
+  a.step(13 * 60);
+  expect(!g.actors.shieldMesh.visible, 'Early shield');
+  g.damagePlayer(50);
+  expect(g.playerHp === 50 && !g.injectorCooldown, 'Injector triggered at exactly half health');
+  a.step(60);
+  g.damagePlayer(1);
+  expect(g.playerHp === 61 && g.injectorCooldown === 30, 'Damage did not reset guard or trigger injector');
+  a.step(14 * 60 - 1);
+  expect(!g.guardReady, 'Interrupted charge finished early');
+  a.step(1);
+  expect(g.guardReady && g.actors.shieldMesh.visible, 'Shield did not recharge after 14 seconds');
   g.damagePlayer(20);
-  expect(g.playerHp === 46, 'Guard recharge or early injector');
-  a.step(16 * 60);
+  expect(g.playerHp === 61, 'Recharged shield leaked damage');
+  a.step(60);
   g.damagePlayer(20);
-  expect(g.playerHp === 46, 'Injector recharge');
+  expect(g.playerHp === 41, 'Injector bypassed 30s cooldown');
+  a.step(15 * 60);
+  expect(g.guardReady && g.injectorCooldown < 1e-8, 'Cooldown did not elapse');
+  g.damagePlayer(1);
+  a.step(30);
+  g.damagePlayer(1);
+  expect(g.playerHp === 40, 'Injector fired while already below half');
+  grant('adrenal');
+  g.playerHp = 55;
+  a.step(30);
+  g.damagePlayer(10);
+  expect(g.playerHp === 69, 'Rank two injector');
+  g.loadRoom(3);
+  expect(g.guardReady && !g.injectorCooldown, 'New room did not reset defenses');
   result.longFightDefense = true;
   reset('hard', 'twinbarrel');
   const pursuit = spawn('bulwark', 0, 1);
@@ -900,7 +934,7 @@ export async function checkCombat() {
     ),
     'Missing bolt upgrades',
   );
-  expect(Math.abs(g.fireCd - 60 / (800 * 1.15)) < 0.00001, 'Rate upgrade ' + g.fireCd);
+  expect(Math.abs(g.fireCd - 1 / (800 / 60 + 0.3)) < 0.00001, 'Rate upgrade ' + g.fireCd);
   g.fireCd = 90;
   a.step(30);
   result.upgrades = enemies.map((e) => round(e.maxHp - e.hp));

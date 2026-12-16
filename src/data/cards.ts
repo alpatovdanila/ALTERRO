@@ -38,7 +38,6 @@ export interface PlayerStats {
   chargeRateBonus: number;
   openingBonus: number;
   finisherBonus: number;
-  guardHits: number;
   emergencyHeal: number;
 }
 export interface CardContext {
@@ -128,11 +127,9 @@ export const CARDS: CardDef[] = [
   // The acquired rank itself is a ticket. Spending it survives room retries.
   card('rebirth', 'support', 'consecrated', 1, 'card.rebirth', 'card.rebirthHint'),
   card('leech', 'support', 'forbidden', 1, 'card.leech', 'card.leechHint', (s) => {
-    s.lifesteal = 0.01;
+    s.lifesteal = 0.03;
   }),
-  card('guard', 'support', 'honed', 2, 'card.guard', 'card.guardHint', (s) => {
-    s.guardHits++;
-  }),
+  card('guard', 'support', 'honed', 1, 'card.guard', 'card.guardHint'),
   card('adrenal', 'support', 'consecrated', 2, 'card.adrenal', 'card.adrenalHint', (s) => {
     s.emergencyHeal += 12;
   }),

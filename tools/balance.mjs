@@ -214,8 +214,7 @@ async function installBots() {
     // towards one makes the other appear nearer. Commit to one route until
     // contact instead of turning back at the midpoint on every decision.
     if (idle < 5 || !g.enemies.includes(field.pursuit)) field.pursuit = null;
-    // Shielded posts remain navigation objectives before they can be targeted.
-    const hunt = field.pursuit ?? g.nearestEnemy(g.playerPos) ?? g.enemies.find((e) => e.post?.shielded);
+    const hunt = field.pursuit ?? g.nearestEnemy(g.playerPos);
     if (hunt && !target && idle >= 5) field.pursuit = hunt;
     const orbs = g.rewards.orbs.map((o) => o.pos).sort((a, b) => distance(x, z, a) - distance(x, z, b));
     const seekHealth = expert && g.playerHp < g.stats.maxHp - 10 && orbs[0] && distance(x, z, orbs[0]) < 6;
@@ -349,7 +348,7 @@ async function installBots() {
           ? [
               'plate',
               'plate',
-              'guard',
+              'plate',
               'guard',
               'adrenal',
               'adrenal',

@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { checkDeck } from './deck-checks.mjs';
+import { checkOil } from './oil-checks.mjs';
 import { checkCombat } from './combat-checks.mjs';
 import { play } from './harness.mjs';
 import assert from 'node:assert/strict';
@@ -238,6 +239,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   }
 
   console.log('Prop, firing lane and conveyor checks', await p.evaluate(checkDeck));
+  console.log('Incendiary rounds', await p.evaluate(checkOil));
   console.log('Combat and reward checks', await p.evaluate(checkCombat));
   const result = await p.evaluate(async () => {
     const [data, cardData, enemyData, arena] = await Promise.all([
@@ -566,17 +568,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     };
     for (let n = 1; n <= 14; n++) {
       require(run.room === n, 'Incorrect room transition ' + n);
-      if (n === 11) {
-        // The campaign shortcut must still cross the two protected pipe rows.
-        const battery = run.enemies.filter((e) => e.post);
-        require(battery.length === 2, 'Missing coolant posts');
-        for (const e of battery) {
-          const gap = run.reservations.find((o) => o.z > e.post.unlockZ && o.z < e.post.unlockZ + 1);
-          run.playerPos.set(gap.x, 0, gap.z - 1);
-          a.step(1);
-          require(!e.post.shielded, 'Battery did not open on crossing');
-        }
-      }
+      if (n === 11) require(run.enemies.filter((e) => e.post).length === 2, 'Missing coolant posts');
       let ticks = 0;
       while (
         (!run.roomCleared ||
@@ -599,7 +591,10 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
       run.playerPos.set(0, 0, -14.31);
       a.step(39);
     }
-    require(sectorWaves[7] === 5 && sectorWaves[9] === 4 && sectorWaves[10] === 5 && sectorWaves[11] === 4, 'Reserve wave counts');
+    require(
+      sectorWaves[7] === 5 && sectorWaves[9] === 4 && sectorWaves[10] === 5 && sectorWaves[11] === 4,
+      'Reserve wave counts',
+    );
     const pair = run.enemies.filter((e) => e.boss);
     require(run.room === 15 && pair.length === 2, 'Foreman pair spawn');
     a.step(70);

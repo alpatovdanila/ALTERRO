@@ -1,7 +1,6 @@
 import { detachSkin } from '../render/grafted';
 import * as THREE from 'three';
 import type { Game, Enemy } from './game';
-import { targetable } from './entities';
 import { HALF_D, HALF_W } from './arena';
 import { zoneForRoom } from '../render/zones';
 import { sfx } from '../core/sfx';
@@ -27,8 +26,13 @@ export class Impact {
   ) {
     // A projectile can resolve later in the same tick as a lethal hit.
     // Once the result is locked it cannot heal the marine or kill the boss.
-    if (this.g.over || e.hp <= 0 || !targetable(e)) return;
+    if (this.g.over || e.hp <= 0 || e.state === 'spawn') return;
     const before = e.hp;
+    // Resolve the target's health band once per hit, including fire and missiles.
+    if (source !== 'enemy' && !opts.selfInflicted) {
+      if (before > 0.7 * e.maxHp) amount *= 1 + this.g.stats.openingBonus;
+      else if (before < 0.3 * e.maxHp) amount *= 1 + this.g.stats.finisherBonus;
+    }
     e.hp -= amount;
     if (!opts.silent) e.hitFlashT = 0.09;
     if (!opts.silent && e.def.gore === 'machine') {
@@ -70,10 +74,7 @@ export class Impact {
       // overkill and a burst of simultaneous pellets can't mint more charge.
       if (!opts.noCharge) this.g.addDread((e.def.dread * dealt) / e.maxHp);
       if (this.g.stats.lifesteal > 0) {
-        this.g.playerHp = Math.min(
-          this.g.stats.maxHp,
-          this.g.playerHp + dealt * this.g.stats.lifesteal * this.g.rules.healing,
-        );
+        this.g.playerHp = Math.min(this.g.stats.maxHp, this.g.playerHp + dealt * this.g.stats.lifesteal);
       }
     } else if (source === 'ult') {
       this.g.stats2.damageDealt += dealt;

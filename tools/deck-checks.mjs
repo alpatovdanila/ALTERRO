@@ -196,10 +196,10 @@ export async function checkDeck() {
     const [near, far] = posts;
     assert(posts.length === 2 && near.pos.x > 0 && far.pos.x < 0, 'Coolant battery layout');
     for (const e of posts) {
-      assert(e.post?.shielded, 'Missing initial shield');
+      assert(e.post, 'Missing fixed emplacement');
       assert(!game.belts.some((b) => b.overlaps(e.pos.x, e.pos.z, e.radius)), 'Blocked conveyor');
     }
-    // Isolate both posts to exercise the exact case where nothing else can be targeted.
+    // Only the pipes should prevent normal fire from the entrance.
     game.encounter.update = () => {};
     for (const e of game.enemies) if (!e.post) e.mesh.root.removeFromParent();
     game.enemies.splice(0, game.enemies.length, ...posts);
@@ -209,45 +209,31 @@ export async function checkDeck() {
     assert(first?.source === near, 'Near post failed to fire over pipes');
     a.step(Math.ceil(first.time * 60) + 32);
     assert(game.hazards.strikes[0]?.source === far, 'Far post failed to fire over pipes');
-    assert(!game.nearestEnemy(game.playerPos) && !game.shots.count, 'Auto-aim locked on a shield');
-    for (const e of posts) {
-      for (const source of ['player', 'ult', 'enemy']) game.damageEnemy(e, 1e5, source);
-      assert(e.hp === e.maxHp && e.mesh.root.userData.postField.visible, 'Missing protection');
-    }
+    assert(!game.nearestVisibleEnemy(game.playerPos) && !game.shots.count, 'Auto-aim through a pipe');
+    assert(game.nearestEnemy(game.playerPos) === near, 'Cover bypass lost its target');
     game.ultCharge = game.ultChargeNeed;
     a.input.ultimatePressed = true;
-    a.step(1);
-    assert(game.ultReady, 'Wasted salvo against shields');
+    a.step(70);
+    const marks = game.ultRunner.a?.marks;
+    assert(marks?.length === 2 && posts.every((e) => marks.some((m) => m.e === e)), 'Salvo ignored a post');
+    game.ultRunner.abort();
+    game.overloadT = 0.1;
+    a.step(45);
+    assert(near.hp < near.maxHp, 'Overcharge did not penetrate pipes');
 
-    function cross(z) {
+    for (const [z, post] of [[7, near], [-1, far]]) {
       const gap = game.reservations.find((o) => o.z === z);
       game.playerPos.set(gap.x, 0, z + 1.4);
       game.playerVel.setScalar(0);
       key('KeyW', true);
-      a.step(34);
+      a.step(36);
       key('KeyW', false);
-      game.playerVel.setScalar(0);
+      assert(game.nearestVisibleEnemy(game.playerPos) === post, 'No clear shot across lane ' + z);
+      game.damageEnemy(post, 1e5, 'player');
+      assert(post.hp <= 0, 'Invulnerable post');
     }
-    game.fireCd = 100;
-    cross(7);
-    assert(
-      !near.mesh.root.userData.postField.visible && far.mesh.root.userData.postField.visible,
-      'Wrong shield dropped',
-    );
-    game.playerPos.set(0, 0, 13);
-    a.input.ultimatePressed = true;
-    a.step(70);
-    const marks = game.ultRunner.a?.marks;
-    assert(marks?.length === 1 && marks[0].e === near, 'Salvo ignored breach order on retreat');
-    game.ultRunner.abort();
-    game.damageEnemy(near, 1e5, 'player');
-    assert(near.hp <= 0 && !game.nearestEnemy(game.playerPos), 'Second post opened too early');
-    cross(-1);
-    assert(game.nearestEnemy(game.playerPos) === far, 'Second crossing did not open the far post');
-    game.damageEnemy(far, 1e5, 'player');
-    assert(far.hp <= 0, 'Far post stayed invulnerable');
     game.restartRoom();
-    assert(game.enemies.filter((e) => e.post?.shielded).length === 2, 'Retry retained breach');
+    assert(game.enemies.filter((e) => e.post).length === 2, 'Retry lost the battery');
     results.coolant.push(difficulty);
   }
   assert(window.compiles === before, 'Late shader compilation on deck');

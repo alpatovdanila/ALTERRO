@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Game, Enemy } from './game';
-import { targetable } from './entities';
+import type { Projectile } from './entities';
 import { Rng } from '../core/rng';
 import { RAM } from '../data/enemies';
 import { sfx } from '../core/sfx';
@@ -125,6 +125,7 @@ export class Hazards {
           r: radius,
           t: strike.fireSeconds,
           dps: 8,
+          burnSource: friendly ? 'ult' : 'enemy',
           hurtsPlayer: !friendly,
           incendiary: true,
         });
@@ -211,6 +212,54 @@ export class Hazards {
     }
   }
 
+  // Keep the quarter-second damage clock across repeated hits. Touching a
+  // short-lived patch must not overwrite an active direct burn's owner.
+  igniteEnemy(e: Enemy, duration: number, dps: number, source: Enemy['burnSource'] = 'ult', noCharge = false) {
+    if (e.burnT > duration || (e.burnT === duration && e.burnDps > dps)) return;
+    if (e.burnT <= 0) e.burnTickT = 0.25;
+    e.burnT = duration;
+    e.burnDps = dps;
+    e.burnSource = source;
+    e.burnNoCharge = noCharge;
+  }
+
+  private oilHits: { x: number; z: number; r: number }[] = [];
+
+  igniteOil(x: number, z: number, r: number, heat: Projectile | Enemy, dx = 0, dz = 0) {
+    const g = this.g;
+    const pools = g.gore.igniteOilNear(x, z, r, dx, dz, this.oilHits);
+    if (!pools.length) return;
+    const shot = 'duringUltimate' in heat;
+    const burnSource = shot ? 'player' : heat.burnSource ?? 'ult';
+    const burnNoCharge = shot ? heat.duringUltimate : heat.burnNoCharge;
+    const dps = burnSource === 'player' ? heat.burnDps : 8;
+    let lit = 0;
+    if (pools.length > 1) pools.sort((a, b) => b.r - a.r);
+    for (const p of pools) {
+      // Repeated shots at the same machine can shed dozens of overlapping
+      // droplets. Refresh covered areas without stacking damage or emitters.
+      const radius = p.r + 0.15;
+      const existing = g.burnZones.find(
+        (b) =>
+          b.burnSource === burnSource &&
+          b.burnNoCharge === burnNoCharge &&
+          !b.incendiary &&
+          b.r >= radius &&
+          (p.x - b.x) ** 2 + (p.z - b.z) ** 2 <= (b.r - radius) ** 2,
+      );
+      if (existing) {
+        existing.t = 4.5;
+        continue;
+      }
+      g.burnZones.push({ x: p.x, z: p.z, r: radius, t: 4.5, dps, hurtsPlayer: true, burnSource, burnNoCharge });
+      if (++lit <= 6) {
+        g.particles.fire(this.contact.set(p.x, 0.08, p.z), 4, 1.2);
+        g.particles.puff(this.contact.set(p.x, 0.6, p.z), 2, { size: 1, dark: true, life: 1.6 });
+      }
+    }
+    if (lit) sfx.fire();
+  }
+
   private spentFuel: Game['burnZones'] = [];
 
   // Lay fuel behind the machine only after it has cleared the spot. Sampling
@@ -261,11 +310,11 @@ export class Hazards {
         if (z.incendiary && this.faults.chance(0.35)) this.g.particles.ember(this.contact, 2);
       }
       for (const e of this.g.enemies) {
-        if (!targetable(e)) continue;
-        if (Math.hypot(e.pos.x - z.x, e.pos.z - z.z) < z.r + e.radius) {
-          e.burnT = Math.max(e.burnT, 0.3);
-          e.burnDps = Math.max(e.burnDps, z.dps);
-        }
+        if (e.state === 'spawn') continue;
+        const dx = e.pos.x - z.x,
+          dz = e.pos.z - z.z;
+        if (dx * dx + dz * dz < (z.r + e.radius) ** 2)
+          this.igniteEnemy(e, 0.3, z.dps, z.burnSource, z.burnNoCharge);
       }
       // The marked circle gives the exact safe boundary for an incendiary strike.
       const reach = z.incendiary ? z.r : z.r + 0.4;

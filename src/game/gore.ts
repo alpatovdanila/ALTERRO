@@ -1,6 +1,7 @@
 import { changed, DECAL_LAYER, preparePool } from '../render/instances';
 import { casting } from '../render/forge';
 import { DebrisWorld } from './debris';
+import { sweep } from './arena';
 import * as THREE from 'three';
 import { spriteTex } from '../render/textures';
 import { Blood, Stain } from '../render/blood';
@@ -73,6 +74,9 @@ export class Gore {
   private decalMesh: THREE.InstancedMesh;
   private oilMesh: THREE.InstancedMesh;
   private decals: Decal[] = [];
+  // Only live floor slicks participate in sweeps. Blood and wall stains
+  // share the decal ring and must drop a slot from this index on reuse.
+  private floorOil = new Set<number>();
   readonly physics: DebrisWorld;
   readonly blood: Blood;
   private decalCursor = 0;
@@ -176,6 +180,8 @@ export class Gore {
   private paint(i: number, kind: Stain) {
     const d = this.decals[i];
     const oil = d.oil;
+    if (oil && d.wall === 0) this.floorOil.add(i);
+    else this.floorOil.delete(i);
     if (!oil) {
       this.blood.stamp(i, kind);
       // The vertex shader spreads fresh blood. Its matrix only uploads once.
@@ -364,22 +370,30 @@ export class Gore {
    * decal chars on the spot (matte, near-black, no longer oil) and its
    * position/size is returned so the game can lay fire over it.
    */
-  igniteOilNear(x: number, z: number, r: number): { x: number; z: number; r: number }[] {
-    const out: { x: number; z: number; r: number }[] = [];
-    const frontier: { x: number; z: number; r: number }[] = [{ x, z, r }];
-    while (frontier.length > 0) {
-      const f = frontier.pop()!;
-      for (let i = 0; i < this.decalLimit; i++) {
+  igniteOilNear(
+    x: number,
+    z: number,
+    r: number,
+    dx = 0,
+    dz = 0,
+    out: { x: number; z: number; r: number }[] = [],
+  ) {
+    out.length = 0;
+    // The shot stops at its first contact. The results double as the queue
+    // for subsequent circular ignitions with no extra per-shot allocation.
+    for (let j = -1; j < out.length && this.floorOil.size; j++) {
+      if (j >= 0) {
+        ({ x, z, r } = out[j]);
+        dx = dz = 0;
+      }
+      for (const i of this.floorOil) {
         const d = this.decals[i];
-        if (!d.active || !d.oil || d.wall !== 0) continue;
         const dr = d.targetScale * 0.7;
-        if (Math.hypot(d.x - f.x, d.z - f.z) > f.r + dr) continue;
+        if (sweep(x, z, dx, dz, d.x, d.z, r + dr) === Infinity) continue;
         d.oil = false; // burnt oil is spent: charred and matte
         tmpColor.setHSL(0.07, 0.25, 0.03);
-        this.paint(i, Stain.Char);
-        const hit = { x: d.x, z: d.z, r: dr };
-        out.push(hit);
-        frontier.push(hit);
+        this.paint(i, Stain.Char); // also removes this entry from floorOil
+        out.push({ x: d.x, z: d.z, r: dr });
       }
     }
     return out;
@@ -461,6 +475,7 @@ export class Gore {
 
   /** room transition: the next arena is clean (until it isn't) */
   clear() {
+    this.floorOil.clear();
     for (let i = 0; i < this.gibMesh.count; i++) this.gibs[i].active = false;
     for (let i = 0; i < this.decalLimit; i++) this.decals[i].active = false;
     this.decalLimit = this.decalCursor = this.gibCursor = 0;

@@ -1,5 +1,4 @@
 import { difficulties, type Difficulty } from '../data/difficulty';
-import { t } from '../i18n';
 import * as THREE from 'three';
 import type { Stage, Collider } from '../render/scene';
 import type { Input } from '../core/input';
@@ -7,7 +6,7 @@ import type { Particles } from '../render/particles';
 import type { Gore } from './gore';
 import type { PlayerStats, CardContext } from '../data/cards';
 import type { TraitId } from '../data/traits';
-import { targetable, type Destructible, type Enemy, type GameEvents, type RunStats } from './entities';
+import type { Destructible, Enemy, GameEvents, RunStats } from './entities';
 import { OVERCHARGE, WINDUP_SECONDS, type UltimateDef, TIER_MULT } from '../data/ultimates';
 import { type EnemyDef, scaleDamage, scaleHp } from '../data/enemies';
 import { Rng } from '../core/rng';
@@ -51,7 +50,6 @@ export class Game {
     chargeRateBonus: 0,
     openingBonus: 0,
     finisherBonus: 0,
-    guardHits: 0,
     emergencyHeal: 0,
   };
   private readonly baseFireRate = this.stats.fireRate;
@@ -83,8 +81,10 @@ export class Game {
     return Math.min(this.recovered, this.ultCharge / this.ultChargeNeed);
   }
   cardRanks: Record<string, number> = {};
-  private spentGuards = 0;
   private guardRecovery = 0;
+  get guardReady() {
+    return !!this.cardRanks.guard && this.guardRecovery <= 1e-8;
+  }
   private injectorCooldown = 0;
   ultWindupT = 0;
   overloadT = 0;
@@ -105,6 +105,8 @@ export class Game {
     r: number;
     t: number;
     dps: number;
+    burnSource?: Enemy['burnSource'];
+    burnNoCharge?: boolean;
     hurtsPlayer?: boolean;
     incendiary?: boolean;
     /** Flame height for the ram's trail. Ordinary pools have no vertical jet. */
@@ -218,7 +220,7 @@ export class Game {
     this.clearRoom(bank);
     this.entry = this.snapshot();
     this.room = n;
-    this.spentGuards = this.guardRecovery = this.injectorCooldown = 0;
+    this.guardRecovery = this.injectorCooldown = 0;
     this.stats2.room = Math.max(this.stats2.room, n);
     this.roomCleared = false;
     this.fireCd = this.recoil = this.ultWindupT = this.overloadT = this.shieldHitT = 0;
@@ -234,8 +236,6 @@ export class Game {
     this.obstacles = build.colliders;
     this.belts = build.belts ?? [];
     this.reservations = build.reservations ?? [];
-    // Reserve fixed enemy positions for loose props only. Once the opening
-    // wave spawns, the enemies themselves occupy those spaces.
     const reserved = build.posts ? this.reservations.concat(build.posts) : this.reservations;
     this.cover.place(n, reserved, build.explosives, build.floorCups);
     this.refreshSolidObstacles();
@@ -292,7 +292,7 @@ export class Game {
     let best: Enemy | null = null,
       dist = Infinity;
     for (const enemy of this.enemies) {
-      if (!targetable(enemy) || enemy === exclude || (exclude instanceof Set && exclude.has(enemy)))
+      if (enemy.state === 'spawn' || enemy === exclude || (exclude instanceof Set && exclude.has(enemy)))
         continue;
       const d = from.distanceToSquared(enemy.pos);
       if (d >= dist) continue;
@@ -342,14 +342,9 @@ export class Game {
     this.worldTime += dt;
     this.invulnT = Math.max(0, this.invulnT - dt);
     this.hurtCdT = Math.max(0, this.hurtCdT - dt);
-    // Combat time only. A hit resets the clean interval, not the injector.
-    if (this.enemies.length) {
-      if (this.spentGuards && (this.guardRecovery -= dt) <= 1e-8) {
-        this.spentGuards--;
-        this.guardRecovery = 14;
-      }
-      this.injectorCooldown = Math.max(0, this.injectorCooldown - dt);
-    }
+    // The dampener needs an uninterrupted interval. Only the injector counts combat time.
+    this.guardRecovery = Math.max(0, this.guardRecovery - dt);
+    if (this.enemies.length) this.injectorCooldown = Math.max(0, this.injectorCooldown - dt);
     if (!this.ultActive && this.ultWindupT <= 0 && this.recovered < 1) {
       const seconds = this.ultDef.recoverySeconds ?? 12.5;
       this.recovered = Math.min(1, this.recovered + (dt * (1 + this.stats.chargeRateBonus)) / seconds);
@@ -505,23 +500,28 @@ export class Game {
   }
 
   damagePlayer(amount: number, dir?: THREE.Vector3) {
-    if (this.invulnT > 0 || this.hurtCdT > 0 || this.over) return;
-    if (this.spentGuards < this.stats.guardHits) {
-      this.spentGuards++;
-      amount *= 0.6;
+    if (this.invulnT > 0 || this.hurtCdT > 0 || this.over || amount <= 0) return;
+    this.hurtCdT = 0.45;
+    const absorbed = this.guardReady;
+    if (this.cardRanks.guard) this.guardRecovery = 14;
+    if (absorbed) {
+      this.stage.ring(this.playerPos, 1.18, 0x68d8ff, 0.32, undefined, true);
+      this.particles.electric(this.playerPos.clone().setY(1), 8, 0x68d8ff);
+      sfx.zap();
+      return;
     }
-    this.guardRecovery = 14;
+    const before = this.playerHp;
     this.playerHp -= amount;
     if (
       this.stats.emergencyHeal &&
       this.injectorCooldown <= 1e-8 &&
+      before >= this.stats.maxHp / 2 &&
       this.playerHp > 0 &&
       this.playerHp < this.stats.maxHp / 2
     ) {
       this.injectorCooldown = 30;
       this.playerHp += this.stats.emergencyHeal;
     }
-    this.hurtCdT = 0.45;
     this.addDread(Math.min(75, amount * 2));
     this.stage.addShake(0.35);
     const wound = this.playerPos.clone().setY(0.9);
@@ -551,13 +551,9 @@ export class Game {
   private updatePlayer(dt: number, realDt: number) {
     // Engage the field before resolving this tick's movement or automatic fire.
     if (this.input.consumeUltimate() && this.ultReady) {
-      if (this.ultDef.id === 'deadhand' && this.enemies.length && this.enemies.every((e) => e.post?.shielded)) {
-        this.events.onNotify(t('hud.noTargets'));
-      } else {
-        this.ultWindupT = this.ultDef.id === 'overload' ? OVERCHARGE.startup : WINDUP_SECONDS;
-        this.ultCharge = 0;
-        sfx.windup();
-      }
+      this.ultWindupT = this.ultDef.id === 'overload' ? OVERCHARGE.startup : WINDUP_SECONDS;
+      this.ultCharge = 0;
+      sfx.windup();
     }
     const mv = this.input.move();
     const locked = this.ultRunner.lockPlayer || this.ultWindupT > 0 || this.resDropT > 0;
@@ -587,15 +583,6 @@ export class Game {
     this.recoil *= Math.exp(-11 * dt);
     if (pushBarrels(this, this.playerVel, dt)) this.coverMoved = true;
     constrain(this.playerPos, 0.55, this.obstacles, 0.6);
-    // Clear the far edge of the pipe before the first shot can lock on.
-    if (this.room === 11) {
-      for (const e of this.enemies) {
-        if (!e.post?.shielded || this.playerPos.z > e.post.unlockZ) continue;
-        e.post.shielded = false;
-        this.stage.ring(e.pos, 1.18, 0x68d8ff, 0.32, undefined, true);
-        this.particles.electric(e.pos.clone().setY(1), 8, 0x68d8ff);
-      }
-    }
 
     // Twin Barrel needs a planted stance except during Overcharge.
     this.fireCd -= dt;
@@ -606,10 +593,10 @@ export class Game {
         this.overloadT > 0 ? this.nearestEnemy(this.playerPos) : this.nearestVisibleEnemy(this.playerPos);
       if (target) {
         this.shots.fireVolley(target);
-        // Apply the same rate upgrades to both firing modes.
+        // The bolt adds the same number of volleys per second in either mode.
         const rof =
           this.overloadT > 0
-            ? (OVERCHARGE.rpm / 60) * (this.stats.fireRate / this.baseFireRate)
+            ? OVERCHARGE.rpm / 60 + (this.stats.fireRate - this.baseFireRate)
             : this.stats.fireRate;
         this.fireCd = Math.max(-dt, this.fireCd) + 1 / rof;
       }

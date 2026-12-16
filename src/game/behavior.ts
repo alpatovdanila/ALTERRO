@@ -63,8 +63,8 @@ export class Behavior {
 
       // burn DoT — the enemy IS on fire: constant flames, embers, its own light
       if (e.burnT > 0) {
-        e.burnT -= dt;
-        e.burnTickT -= dt;
+        e.burnTickT -= Math.min(dt, e.burnT);
+        e.burnT = e.burnT <= dt + 1e-8 ? 0 : e.burnT - dt;
         if (!e.fireLight) {
           e.fireLight = this.g.stage.lendLight(0xff7b24, 9, 6); // pooled; null when the pool is dry
         }
@@ -81,24 +81,13 @@ export class Behavior {
           this.g.particles.puff(e.pos.clone().setY(1.0 * e.def.scale), 1, { size: 0.6, dark: true });
         }
         // a burning body wading through spilled oil torches the whole slick
-        if (this.g.rng.chance(dt * 14)) {
-          const pools = this.g.gore.igniteOilNear(e.pos.x, e.pos.z, e.radius + 0.35);
-          if (pools.length > 0) {
-            sfx.fire();
-            for (const p of pools) {
-              this.g.burnZones.push({ x: p.x, z: p.z, r: p.r + 0.15, t: 4.5, dps: 8, hurtsPlayer: true });
-              this.g.particles.fire(new THREE.Vector3(p.x, 0.08, p.z), 5, 1.3);
-              this.g.particles.puff(new THREE.Vector3(p.x, 0.6, p.z), 2, {
-                size: 1.0,
-                dark: true,
-                life: 1.6,
-              });
-            }
-          }
-        }
-        if (e.burnTickT <= 0) {
-          e.burnTickT = 0.25;
-          this.g.damageEnemy(e, e.burnDps * 0.25, 'ult', { silent: true });
+        if (this.g.rng.chance(dt * 14)) this.g.hazards.igniteOil(e.pos.x, e.pos.z, e.radius + 0.35, e);
+        if (e.burnTickT <= 1e-8) {
+          e.burnTickT += 0.25;
+          this.g.damageEnemy(e, e.burnDps * 0.25, e.burnSource ?? 'ult', {
+            silent: true,
+            noCharge: e.burnNoCharge,
+          });
           if (e.hp <= 0) continue;
         }
       } else if (e.fireLight) {
