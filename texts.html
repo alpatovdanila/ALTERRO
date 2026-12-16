@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ALTERRO — Редактор текстов</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/tools/editor.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand"></div>
+      <h1>Редактор текстов</h1>
+      <div class="actions">
+        <a href="./?lang=ru" target="_blank" rel="noopener" title="Открыть сохранённую игру на русском"
+          >Игра RU ↗</a
+        >
+        <a href="./?lang=en" target="_blank" rel="noopener" title="Открыть сохранённую игру на английском"
+          >Игра EN ↗</a
+        >
+        <button id="backup">Скачать JSON</button>
+        <button id="save" disabled>Сохранить в проект</button>
+      </div>
+    </header>
+    <main>
+      <aside>
+        <input
+          type="search"
+          id="search"
+          aria-label="Поиск"
+          placeholder="Поиск по текстам и ключам"
+          autocomplete="off"
+        />
+        <nav aria-label="Разделы"></nav>
+        <p>Можно менять оба языка. Слова в фигурных скобках заменяются значениями из игры.</p>
+        <p>
+          Черновик хранится в браузере. <kbd>Ctrl</kbd> + <kbd>S</kbd> записывает переводы в проект. Для
+          проверки откройте игру после сохранения.
+        </p>
+      </aside>
+      <section>
+        <div class="filters">
+          <h2 id="title">Все тексты</h2>
+          <span id="visible"></span>
+          <label><input id="dirty" type="checkbox" /> Изменённые <b id="count">0</b></label>
+          <label><input id="invalid" type="checkbox" /> Ошибки <b id="errors">0</b></label>
+        </div>
+        <p id="status" role="status">Загрузка каталога…</p>
+        <div class="columns">
+          <div>Ключ</div>
+          <div>RU <span>Русский</span></div>
+          <div>EN <span>English</span></div>
+        </div>
+        <div id="rows"></div>
+        <p id="empty" hidden>По этому запросу нет строк. <button id="reset">Сбросить фильтры</button></p>
+      </section>
+    </main>
+    <template id="row">
+      <article>
+        <div class="key">
+          <strong></strong><code></code><small></small
+          ><button title="Вернуть оба перевода из файла">Вернуть</button>
+        </div>
+        <label><span>RU</span><textarea rows="1" lang="ru"></textarea></label>
+        <label><span>EN</span><textarea rows="1" lang="en"></textarea></label>
+      </article>
+    </template>
+    <script type="module" src="/tools/text-editor.ts"></script>
+  </body>
+</html>

@@ -18,7 +18,7 @@ export async function play(viewport, manual, inspect, viteOptions = {}) {
       ? { executablePath: process.env.CHROME_PATH }
       : { channel: 'chrome' };
     browser = await chromium.launch({ ...options, args: ['--enable-gpu', '--mute-audio'] });
-    const page = await browser.newPage({ viewport, deviceScaleFactor, isMobile: mobile, hasTouch: mobile });
+    const page = await browser.newPage({ locale: 'ru-RU', viewport, deviceScaleFactor, isMobile: mobile, hasTouch: mobile });
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
     page.on('console', (m) => {

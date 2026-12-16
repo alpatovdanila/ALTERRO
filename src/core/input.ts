@@ -9,15 +9,22 @@ export class Input {
   ultimatePressed = false;
   /** which device the player last actually TOUCHED — drives which button
    * hints (keyboard vs gamepad) the UI shows. Starts on keyboard. */
-  lastInput: 'keyboard' | 'gamepad' | 'touch' = matchMedia('(pointer: coarse)').matches ? 'touch' : 'keyboard';
-  readonly touch = new TouchControls(() => { this.ultimatePressed = true; });
+  lastInput: 'keyboard' | 'gamepad' | 'touch' = document.body.classList.contains('using-gamepad')
+    ? 'gamepad'
+    : matchMedia('(pointer: coarse)').matches
+      ? 'touch'
+      : 'keyboard';
+  readonly touch = new TouchControls(() => {
+    this.ultimatePressed = true;
+  });
 
   // gamepad state (polled once per frame from the main loop)
   private padMove = { x: 0, z: 0 };
   private padUltPrev = false;
   private padStartPrev = false;
   private padConfirmPrev = false;
-  private padNavPrev = { x: 0, z: 0 };
+  private padDirection = 0;
+  private repeatAt = Infinity;
   private startPressed = false;
   private navEdge: { x: number; z: number } | null = null;
   private confirmPressed = false;
@@ -38,7 +45,11 @@ export class Input {
       this.keys.add(e.code);
       this.lastInput = 'keyboard';
       if (e.code === 'Space' && !e.repeat) this.ultimatePressed = true;
-      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+      if (
+        ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(
+          e.code,
+        )
+      ) {
         e.preventDefault();
       }
     });
@@ -52,7 +63,9 @@ export class Input {
       this.padIndex = (e as GamepadEvent).gamepad.index;
     });
     window.addEventListener('gamepaddisconnected', (e) => {
-      if (this.padIndex === (e as GamepadEvent).gamepad.index) this.padIndex = null;
+      const index = e.gamepad.index;
+      this.padAxesPrev.delete(index);
+      if (this.padIndex === index) this.padIndex = null;
     });
   }
 
@@ -62,22 +75,33 @@ export class Input {
     this.padMove.x = this.padMove.z = 0;
     this.ultimatePressed = this.startPressed = this.confirmPressed = this.backPressed = false;
     this.navEdge = null;
+    this.repeatAt = Infinity;
   }
 
   /** read the active pad — call once per rendered frame. Ghost receivers and
    * idle duplicates are common on Windows, so any pad showing REAL input
    * steals the lock from a silent one. */
-  pollGamepad() {
-    const pads = navigator.getGamepads?.() ?? [];
+  pollGamepad(menu = false) {
+    let pads;
+    try {
+      pads = navigator.getGamepads?.() ?? [];
+    } catch {
+      return; // Embedded page without permission to use Gamepad API.
+    }
     let gp: Gamepad | null = this.padIndex !== null ? (pads[this.padIndex] ?? null) : null;
     if (gp && !gp.connected) gp = null;
     let fallback: Gamepad | null = gp;
     for (const p of pads) {
       if (!p || !p.connected) continue;
       fallback = fallback ?? p;
-      const prev = this.padAxesPrev.get(p.index);
-      const moved = prev ? p.axes.some((a, i) => Math.abs(a - (prev[i] ?? 0)) > 0.08) : false;
-      this.padAxesPrev.set(p.index, [...p.axes]);
+      let prev = this.padAxesPrev.get(p.index);
+      if (!prev) this.padAxesPrev.set(p.index, (prev = [...p.axes]));
+      let moved = false;
+      for (let i = 0; i < p.axes.length; i++) {
+        const axis = p.axes[i];
+        if (Math.abs(axis - prev[i]) > 0.08) moved = true;
+        prev[i] = axis;
+      }
       const alive = p.buttons.some((b) => b && b.pressed) || moved;
       if (alive && p !== gp) {
         gp = p; // this one is actually being handled RIGHT NOW
@@ -87,6 +111,10 @@ export class Input {
     if (!gp) {
       this.padMove.x = 0;
       this.padMove.z = 0;
+      if (this.hasPad && this.lastInput === 'gamepad')
+        this.lastInput = matchMedia('(pointer: coarse)').matches ? 'touch' : 'keyboard';
+      this.padDirection = 0;
+      this.padStartPrev = this.padUltPrev = this.padConfirmPrev = this.padBackPrev = false;
       this.hasPad = false;
       this.padId = null;
       return;
@@ -121,18 +149,30 @@ export class Input {
     if (start && !this.padStartPrev) this.startPressed = true;
     this.padStartPrev = start;
 
-    // menu navigation edges (stick or d-pad past 0.6) + A to confirm
-    const nx = Math.abs(x) > 0.6 ? Math.sign(x) : 0;
-    const nz = Math.abs(z) > 0.6 ? Math.sign(z) : 0;
-    if ((nx !== 0 && this.padNavPrev.x === 0) || (nz !== 0 && this.padNavPrev.z === 0)) {
-      this.navEdge = { x: nx, z: nz };
+    // A diagonal deflection is a single navigation action. Hysteresis
+    // prevents worn sticks bouncing across the threshold. Only directions
+    // repeat, and only if the initial push happened inside this menu.
+    const horizontal = Math.abs(x) > Math.abs(z);
+    const axis = horizontal ? x : z;
+    let direction = Math.sign(axis) * (horizontal ? 1 : 2);
+    if (Math.abs(axis) < (this.padDirection ? 0.38 : 0.6)) direction = 0;
+    if (this.padDirection && direction && Math.abs(Math.abs(x) - Math.abs(z)) < 0.15)
+      direction = this.padDirection;
+    const fresh = direction !== this.padDirection;
+    this.padDirection = direction;
+    if (!direction || !menu) this.repeatAt = Infinity;
+    else {
+      const now = performance.now();
+      if (fresh || now >= this.repeatAt) {
+        this.navEdge = Math.abs(direction) === 1 ? { x: direction, z: 0 } : { x: 0, z: direction / 2 };
+        this.repeatAt = now + (fresh ? 375 : 125);
+      }
     }
-    this.padNavPrev = { x: nx, z: nz };
     const confirm = !!gp.buttons[0]?.pressed;
     if (confirm && !this.padConfirmPrev) this.confirmPressed = true;
     this.padConfirmPrev = confirm;
 
-    // back: B (1) — closes the pause menu
+    // back: B (1) — use the current screen’s back action
     const back = !!gp.buttons[1]?.pressed;
     if (back && !this.padBackPrev) this.backPressed = true;
     this.padBackPrev = back;

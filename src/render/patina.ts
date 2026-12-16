@@ -1,6 +1,6 @@
 import { projectSkylight } from './skylight';
 import * as T from 'three';
-import { getTexLib } from './textures';
+import { getTexLib, trimAtlas } from './textures';
 
 // Work in metres on the individual casting. World projections would slide off
 // moving pistons, detached limbs and the wreckage pushed around by explosions.
@@ -87,6 +87,67 @@ export function weather(material: T.MeshStandardMaterial) {
   return material;
 }
 
+// Raised vanes and seam screws used to be individual solids. The same
+// UVs are used by all instances of a casting, independent of world scale.
+const stamped = new WeakMap<T.MeshStandardMaterial, Map<number, T.MeshStandardMaterial>>();
+const tiles = new Map([
+  ['Deck', 1],
+  ['Hatch', 15],
+  ['Girder', 6],
+]);
+
+function stampedMetal(source: T.MeshStandardMaterial, tile: number) {
+  let variants = stamped.get(source);
+  if (!variants) stamped.set(source, (variants = new Map()));
+  let mat = variants.get(tile);
+  if (mat) return mat;
+  mat = source.clone();
+  mat.customProgramCacheKey = () => 'casting-stamp';
+  mat.onBeforeCompile = (shader) => {
+    coat(shader);
+    shader.uniforms.presses = { value: trimAtlas };
+    shader.uniforms.tileOrigin = { value: new T.Vector2(tile % 4, Math.floor(tile / 4)) };
+    const link = 'varying vec2 pressUv;\n';
+    shader.vertexShader =
+      link +
+      'uniform vec2 tileOrigin;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n pressUv=(tileOrigin+.035+uv*.93)*.25;',
+      );
+    shader.fragmentShader =
+      link +
+      'uniform sampler2D presses;\n' +
+      shader.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          `
+        #include <color_fragment>
+        vec3 press=texture2D(presses,pressUv).rgb;
+        diffuseColor.rgb*=mix(1.,press.b*1.25,.84);
+      `,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `
+        #include <normal_fragment_maps>
+        vec2 tx=dFdx(pressUv), ty=dFdy(pressUv);
+        vec3 along=dFdx(-vViewPosition)*ty.y-dFdy(-vViewPosition)*tx.y;
+        vec3 across=dFdy(-vViewPosition)*tx.x-dFdx(-vViewPosition)*ty.x;
+        vec2 slope=press.rg*2.-1.;
+        float invLen=inversesqrt(max(1.e-16,max(dot(along,along),dot(across,across))));
+        normal=normalize(normal+sign(tx.x*ty.y-tx.y*ty.x)*(along*slope.x+across*slope.y)*invLen);
+      `,
+        );
+  };
+  variants.set(tile, mat);
+  return mat;
+}
+
 export function weatherParts(o: T.Object3D) {
-  if (o instanceof T.Mesh && o.material instanceof T.MeshStandardMaterial) weather(o.material);
+  if (!(o instanceof T.Mesh && o.material instanceof T.MeshStandardMaterial)) return;
+  const mat = weather(o.material);
+  const tile = tiles.get(o.geometry.name);
+  if (tile && mat.onBeforeCompile === coat && mat.metalness >= 0.2 && !mat.emissive.getHex())
+    o.material = stampedMetal(mat, tile);
 }

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 // Ultimate definitions (DESIGN.md §5.5). Runtime behavior lives in game/ultimates.ts;
 // this module is pure data so the roster can grow without engine changes.
 
@@ -5,15 +6,7 @@ export const WINDUP_SECONDS = 0.4;
 export const OVERCHARGE = { startup: 1, duration: 13, radius: 1.15, rpm: 800, damageScale: 0.4 } as const;
 
 export type UltimateId =
-  | 'overload'
-  | 'gravelight'
-  | 'quiet-word'
-  | 'red-choir'
-  | 'deadhand'
-  | 'waltz'
-  | 'grasp'
-  | 'casket'
-  | 'pyre';
+  'overload' | 'gravelight' | 'quiet-word' | 'red-choir' | 'deadhand' | 'waltz' | 'grasp' | 'casket' | 'pyre';
 
 export interface UltimateDef {
   id: UltimateId;
@@ -36,16 +29,24 @@ export interface UltimateDef {
 }
 
 export function chargeLabel(u: UltimateDef): string {
-  return u.chargeNeed <= 750 ? 'БЫСТРЫЙ ЗАРЯД' : u.chargeNeed <= 1000 ? 'СРЕДНИЙ ЗАРЯД' : 'ДОЛГИЙ ЗАРЯД';
+  return t(u.chargeNeed <= 750 ? 'ability.fast' : u.chargeNeed <= 1000 ? 'ability.medium' : 'ability.slow');
 }
 
 export const ULTIMATES: UltimateDef[] = [
   {
     id: 'overload',
-    name: 'Перегрузка вооружений',
-    epithet: 'FULL AUTO',
-    desc: `For ${OVERCHARGE.duration} seconds, fire at ${OVERCHARGE.rpm} base RPM at 40% damage per shot with all upgrades. The shield absorbs incoming projectiles.`,
-    short: 'Временная неуязвимость и сумасшедшее усиление оружия.',
+    get name() {
+      return t('ability.overload');
+    },
+    get epithet() {
+      return t('details.overload');
+    },
+    get desc() {
+      return t('details.overloadText', { seconds: OVERCHARGE.duration, rpm: OVERCHARGE.rpm });
+    },
+    get short() {
+      return t('ability.overloadHint');
+    },
     chargeNeed: 950,
     recoverySeconds: 16,
     color: 0x4aa0ff,
@@ -54,10 +55,18 @@ export const ULTIMATES: UltimateDef[] = [
   },
   {
     id: 'gravelight',
-    name: 'Плазменная сфера',
-    epithet: 'PLASMA DISCHARGE',
-    desc: 'Fire a colossal slow-moving orb that lashes lethal filaments into every enemy near its path, detonating against the far wall.',
-    short: 'Огромный шар испепеляет всё на своём пути.',
+    get name() {
+      return t('ability.gravelight');
+    },
+    get epithet() {
+      return t('details.gravelight');
+    },
+    get desc() {
+      return t('details.gravelightText');
+    },
+    get short() {
+      return t('ability.gravelightHint');
+    },
     locked: true,
     chargeNeed: 700,
     color: 0x66ff88,
@@ -66,10 +75,18 @@ export const ULTIMATES: UltimateDef[] = [
   },
   {
     id: 'quiet-word',
-    name: 'Нейроимпульс',
-    epithet: 'NEURAL PULSE',
-    desc: 'A neural pulse overloads the nervous systems of nearby hostiles. Bosses are wounded and stunned.',
-    short: 'Импульс поражает нервную систему пришельцев и оглушает стражей.',
+    get name() {
+      return t('ability.quiet-word');
+    },
+    get epithet() {
+      return t('details.quiet-word');
+    },
+    get desc() {
+      return t('details.quiet-wordText');
+    },
+    get short() {
+      return t('ability.quiet-wordHint');
+    },
     locked: true,
     chargeNeed: 1000,
     color: 0xb8c4ff,
@@ -78,10 +95,18 @@ export const ULTIMATES: UltimateDef[] = [
   },
   {
     id: 'red-choir',
-    name: 'Нейровирус',
-    epithet: 'FRENZY PLAGUE',
-    desc: 'For 8 seconds all enemies turn on each other with doubled damage and frothing speed. Survivors keep bleeding after the virus fades.',
-    short: 'Враги сходят с ума и рвут друг друга.',
+    get name() {
+      return t('ability.red-choir');
+    },
+    get epithet() {
+      return t('details.red-choir');
+    },
+    get desc() {
+      return t('details.red-choirText');
+    },
+    get short() {
+      return t('ability.red-choirHint');
+    },
     locked: true,
     chargeNeed: 650,
     color: 0xff2222,
@@ -90,21 +115,37 @@ export const ULTIMATES: UltimateDef[] = [
   },
   {
     id: 'deadhand',
-    name: 'Удар с орбиты',
-    epithet: 'ORBITAL DELETION',
-    desc: 'Launch a missile at each marked target. A direct hit destroys the target or takes a quarter of a boss’s health.',
-    short: 'Запускает град из самонаводящихся ракет.',
+    get name() {
+      return t('ability.deadhand');
+    },
+    get epithet() {
+      return t('details.deadhand');
+    },
+    get desc() {
+      return t('details.deadhandText');
+    },
+    get short() {
+      return t('ability.deadhandHint');
+    },
     chargeNeed: 1200,
     color: 0xffe9a8,
     cssColor: '#ffe9a8',
-    accent: 0xa8841e, // hazard yellow — the orbital strike liveries
+    accent: 0xa8841e, // hazard yellow — missile pack livery
   },
   {
     id: 'waltz',
-    name: 'Фазовый рывок',
-    epithet: 'EXECUTION CHAIN',
-    desc: 'Blink between up to 12 enemies, executing each in a single stroke. You cannot be touched during a jump.',
-    short: 'Серия телепортаций с ударами по ближайшим целям.',
+    get name() {
+      return t('ability.waltz');
+    },
+    get epithet() {
+      return t('details.waltz');
+    },
+    get desc() {
+      return t('details.waltzText');
+    },
+    get short() {
+      return t('ability.waltzHint');
+    },
     locked: true,
     chargeNeed: 800,
     color: 0xff9a3c,
@@ -113,10 +154,18 @@ export const ULTIMATES: UltimateDef[] = [
   },
   {
     id: 'grasp',
-    name: 'Сингулярность',
-    epithet: 'SINGULARITY',
-    desc: 'Open a black sphere at the heart of the room: it drags everything in, crushes it, and ejects the remains as a shockwave of gore.',
-    short: 'Гравитационное поле стягивает и сжимает противников.',
+    get name() {
+      return t('ability.grasp');
+    },
+    get epithet() {
+      return t('details.grasp');
+    },
+    get desc() {
+      return t('details.graspText');
+    },
+    get short() {
+      return t('ability.graspHint');
+    },
     locked: true,
     chargeNeed: 950,
     color: 0x9a4ae0,
@@ -125,10 +174,18 @@ export const ULTIMATES: UltimateDef[] = [
   },
   {
     id: 'casket',
-    name: 'Десантная турель',
-    epithet: 'WAR ENGINE',
-    desc: 'An automated turret drops from orbit and fights beside you for 20 seconds, drawing fury and answering it with twin cannons.',
-    short: 'Боевая машина падает с орбиты и дерётся рядом.',
+    get name() {
+      return t('ability.casket');
+    },
+    get epithet() {
+      return t('details.casket');
+    },
+    get desc() {
+      return t('details.casketText');
+    },
+    get short() {
+      return t('ability.casketHint');
+    },
     locked: true,
     chargeNeed: 850,
     color: 0x8adfff,
@@ -137,10 +194,18 @@ export const ULTIMATES: UltimateDef[] = [
   },
   {
     id: 'pyre',
-    name: 'Термоволна',
-    epithet: 'FLAME PURGE',
-    desc: 'A ring of white fire expands from your feet, igniting all it touches. The burning spread, and the burning ground, remain.',
-    short: 'Кольцо огня сжигает всё, чего коснётся.',
+    get name() {
+      return t('ability.pyre');
+    },
+    get epithet() {
+      return t('details.pyre');
+    },
+    get desc() {
+      return t('details.pyreText');
+    },
+    get short() {
+      return t('ability.pyreHint');
+    },
     locked: true,
     chargeNeed: 750,
     color: 0xfff3c4,

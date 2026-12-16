@@ -92,7 +92,9 @@ export class Gore {
     });
     this.gibMesh = new THREE.InstancedMesh(gibGeo, gibMat, MAX_GIBS);
     preparePool(this.gibMesh);
-    this.gibMesh.castShadow = true;
+    // Sub-decimetre chips already sit on the impact decal. Only the larger
+    // physics pieces need a second draw into the directional shadow map.
+    this.gibMesh.castShadow = false;
     this.gibMesh.frustumCulled = false;
     scene.add(this.gibMesh);
 

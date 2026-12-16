@@ -19,15 +19,20 @@ export function preparePickups() {
 export class Rewards {
   pendingLevelUps = 0;
   private moteCombo = 0;
-  private moteGraceT = 0;
+  private halfway = 0;
+  private promoting = false;
   private harvest = 0;
-  private ceremonyT = 0;
+  private ceremonyAge = 0;
   private orbs: Orb[] = [];
   private xpMotes: XpMote[] = [];
   constructor(private g: Game) {}
 
+  get blocksExit() {
+    return this.promoting || this.pendingLevelUps > 0;
+  }
+
   get celebrating() {
-    return this.ceremonyT > 0;
+    return this.ceremonyAge > 0;
   }
 
   clear(bank: boolean) {
@@ -42,7 +47,8 @@ export class Rewards {
       heals.push(o);
     }
     this.orbs.length = this.xpMotes.length = 0;
-    this.harvest = this.ceremonyT = this.moteGraceT = this.moteCombo = 0;
+    this.promoting = false;
+    this.harvest = this.ceremonyAge = this.halfway = this.moteCombo = 0;
   }
 
   drop(e: Enemy) {
@@ -76,7 +82,11 @@ export class Rewards {
   }
 
   collect() {
-    this.harvest = 0.9;
+    this.harvest = 0.2;
+    this.halfway = Math.floor(this.xpMotes.length / 2);
+    // Know whether a draft is due even when its last mote is across the
+    // arena. Keep the exit closed until we have offered all earned cards.
+    this.promoting = this.g.xp + this.xpMotes.reduce((sum, m) => sum + m.xp, 0) >= this.g.xpNext;
   }
 
   update(dt: number) {
@@ -89,24 +99,32 @@ export class Rewards {
         for (const o of this.orbs) o.flying = true;
       }
     }
-    // All levels earned by a pickup stream share one ceremony.
-    this.moteGraceT = Math.max(0, this.moteGraceT - dt);
-    if (
-      this.pendingLevelUps > 0 &&
-      this.xpMotes.length === 0 &&
-      this.moteGraceT <= 0 &&
-      this.ceremonyT <= 0
-    ) {
-      sfx.levelUpRiff();
-      this.ceremonyT = this.g.stage.levelRing(this.g.playerPos);
-      this.g.stage.addShake(0.13);
-      this.g.particles.levelSparks(this.g.playerPos, 22);
-      this.g.events.onCeremony();
-    }
-    if (this.ceremonyT > 0) {
-      this.ceremonyT -= dt;
-      if (this.ceremonyT > 0.4 && this.g.rng.chance(dt * 20)) this.g.particles.levelSparks(this.g.playerPos, 2);
-      if (this.ceremonyT <= 0) this.consumeLevelUp();
+    // Start the rings on launch. Trigger the hand halfway through the
+    // stream, with a short lead-in for point-blank drops and a time limit
+    // for a player sprinting away. All choices share one pause.
+    if (this.harvest <= 0 && (this.promoting || this.pendingLevelUps)) {
+      if (!this.ceremonyAge) {
+        sfx.levelUpRiff();
+        this.g.stage.levelRing(this.g.playerPos);
+        this.g.stage.addShake(0.13);
+        this.g.particles.levelSparks(this.g.playerPos, 22);
+        this.g.events.onCeremony();
+      }
+      this.ceremonyAge += dt;
+      if (this.ceremonyAge < 0.6 && this.g.rng.chance(dt * 20))
+        this.g.particles.levelSparks(this.g.playerPos, 2);
+      if (this.ceremonyAge >= 0.84 || (this.ceremonyAge >= 0.26 && this.xpMotes.length <= this.halfway)) {
+        // Credit the tail once. Its visuals and pickup sounds resume after
+        // the draft; crossing the airlock cannot bank the same XP again.
+        for (const m of this.xpMotes) {
+          if (!m.flying) continue;
+          this.grantXp(m.xp);
+          m.xp = 0;
+        }
+        this.promoting = false;
+        this.ceremonyAge = 0;
+        this.consumeLevelUp();
+      }
     }
   }
 
@@ -157,7 +175,6 @@ export class Rewards {
       if (this.home(m, dt)) {
         this.grantXp(m.xp);
         this.moteCombo++;
-        this.moteGraceT = 0.26;
         sfx.mote(this.moteCombo);
         m.mesh.removeFromParent();
         motes.push(m);

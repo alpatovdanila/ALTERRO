@@ -33,6 +33,37 @@ function tex(path: string, srgb = false): THREE.Texture {
   return t;
 }
 
+// One copy of the packed normal/cavity tiles serves armour and ship fittings.
+export let trimAtlas: THREE.Texture;
+export const trimReady = new THREE.TextureLoader()
+  .loadAsync(import.meta.env.BASE_URL + 'models/armor.webp?rev=3')
+  .then((t) => {
+    t.flipY = false;
+    t.anisotropy = 4;
+    trimAtlas = t;
+  });
+
+// One cross-section of a cable sheath or copper winding. The pattern
+// repeats along the length of the surface instead of modelling each ridge.
+export function ribbing(depth: number) {
+  const size = 32,
+    pixels = new Uint8Array(4 * size);
+  for (let i = 0; i < size; i++) {
+    const t = (i + 0.5) / size;
+    const value =
+      255 * Math.min(1, 1 - depth * (1 - Math.sin(t * Math.PI) ** 1.4) + 0.17 * Math.sin(2 * t * Math.PI));
+    pixels.fill(Math.max(0, value), 4 * i, 4 * i + 3);
+    pixels[4 * i + 3] = 255;
+  }
+  const map = new THREE.DataTexture(pixels, 1, size);
+  map.wrapT = THREE.RepeatWrapping;
+  map.generateMipmaps = true;
+  map.magFilter = THREE.LinearFilter;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
 // ARM stores occlusion in red and roughness in green. Three reads those
 // channels directly, so both samplers can share one linear texture.
 function pbrSet(name: string): TexSet {

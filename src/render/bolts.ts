@@ -18,7 +18,7 @@ const streak = casting('Flare')
   .scale(0.15, 1.24, 0.15)
   .rotateX(-Math.PI / 2)
   .translate(0, 0, -0.54);
-const core = casting('Flux').clone().scale(0.068, 0.071, 0.15);
+const core = casting('Bolt').clone().scale(0.136, 0.142, 0.3);
 const glow = new T.PlaneGeometry(0.89, 0.89);
 const halo = new T.MeshBasicMaterial({
   map: spot,

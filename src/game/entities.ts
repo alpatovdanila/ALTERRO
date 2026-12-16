@@ -20,6 +20,8 @@ export interface Enemy {
   kb: THREE.Vector3;
   lungeDir: THREE.Vector3;
   lungeHit: boolean;
+  /** Last point actually traversed during a ram's charge. */
+  tread?: THREE.Vector3;
   readonly bileFan: boolean;
   mount?: Mount;
   mesh: BuiltMesh;

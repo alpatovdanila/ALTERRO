@@ -63,7 +63,7 @@ export function fallenCrew(variant: number) {
 // drives walking, attack anticipation and detachable limbs in the physics sim.
 function assembleEnemy(def: EnemyDef) {
   const root = new T.Group();
-  const body = prototypes.get(def.id)!.clone();
+  const body = prototypes.get(def.fireTrail ? 'ram' : def.id)!.clone();
   body.scale.setScalar(def.behavior === 'boss' ? 1 : def.scale * (def.behavior === 'swarm' ? 1.18 : 1));
   root.add(body);
   contact(root, def.radius * 4.3);
@@ -87,6 +87,12 @@ function assembleEnemy(def: EnemyDef) {
     root.userData.stackL = new T.Vector3(-0.71, 3.06, -0.67);
     root.userData.stackR = new T.Vector3(0.71, 3.06, -0.67);
     halo(rig.torso!, def.eyeColor, 0, 1.21, 1.12, 2.4, 0.51);
+  }
+  if (def.fireTrail && rig.extra) {
+    // Shared casting, distinct enamel and hot exhaust grilles. Their halos
+    // are attached to the animated engine block, not to the deck.
+    paint.color.setHex(def.bodyColor);
+    for (const side of [-1, 1]) halo(rig.extra, 0xff6214, side * 0.164, 0.38, -0.045, 0.56, 0.95, 1.9);
   }
   if (def.behavior === 'ranged') {
     rig.charge = buildGlob();

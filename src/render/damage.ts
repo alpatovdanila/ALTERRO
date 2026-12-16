@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { Rng } from '../core/rng';
 import type { RoomBuild, Collider } from './zones';
+import { ribbing } from './textures';
 import { casting } from './forge';
 import { group, metal, panel, part, spindle } from './kit';
 import { salvage } from './salvage';
@@ -11,19 +12,21 @@ import { fits, reservations, spill } from './aftermath';
 // vertical drops and the tight bends next to the wall.
 class Loom {
   private coords: number[] = [];
+  private uv: number[] = [];
   private tint: number[] = [];
   private faces: number[] = [];
   cable(path: T.Vector3Tuple[], r: number, color: number) {
     const curve = new T.CatmullRomCurve3(path.map(([x, y, z]) => new T.Vector3(x, y, z)));
-    const n = Math.ceil(curve.getLength() * 25);
+    const length=curve.getLength();
+    const n = Math.max(path.length * 2, Math.ceil(length * 6));
     const frames = curve.computeFrenetFrames(n, false);
     const c = new T.Color(color);
-    const rings = 8;
+    const rings = 6;
     const pos = new T.Vector3();
     for (let i = 0; i <= n; i++) {
       const origin = curve.getPointAt(i / n);
-      const clamp = i === 2 || i === n - 2 || i === n - 3;
-      const radius = r * (clamp ? 1.32 : i % 2 ? 0.94 : 1.04);
+      const clamp = length>.5 && (i === 1 || i === n - 1);
+      const radius = r * (clamp ? 1.26 : 1);
       const start = this.coords.length / 3;
       for (let j = 0; j < rings; j++) {
         const a = (j * Math.PI * 2) / rings;
@@ -32,6 +35,7 @@ class Loom {
           .addScaledVector(frames.normals[i], radius * Math.cos(a))
           .addScaledVector(frames.binormals[i], radius * Math.sin(a));
         this.coords.push(pos.x, Math.max(0.002, pos.y), pos.z);
+        this.uv.push(.5, length * 12.5 * i / n);
         if (clamp) this.tint.push(0.26, 0.17, 0.085);
         else this.tint.push(c.r, c.g, c.b);
         if (i === 0) continue;
@@ -44,14 +48,16 @@ class Loom {
   finish(root: T.Group) {
     if (!this.faces.length) return;
     const geo = new T.BufferGeometry();
+    geo.name='Cable loom';
     geo.setIndex(this.faces);
+    geo.setAttribute('uv', new T.Float32BufferAttribute(this.uv,2));
     geo.setAttribute('position', new T.Float32BufferAttribute(this.coords, 3));
     geo.setAttribute('color', new T.Float32BufferAttribute(this.tint, 3));
     geo.computeVertexNormals();
     part(root, geo, rubber, 0, 0, 0);
   }
 }
-const rubber = new T.MeshStandardMaterial({ vertexColors: true, metalness: 0.23, roughness: 0.48 });
+const rubber = new T.MeshStandardMaterial({ map: ribbing(.46), vertexColors: true, metalness: 0.23, roughness: 0.48 });
 
 function lines(
   scene: T.Group,

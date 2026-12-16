@@ -7,15 +7,19 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23ff802e' d='M1 30L12 2h8l11 28h-8L16 10 9 30ZM13 27l3-9 3 9Z'/%3E%3C/svg%3E"
     />
-    <link rel="preload" href="/models/forge.draco.glb" as="fetch" crossorigin />
-    <link rel="preload" href="/models/marine.draco.glb" as="fetch" crossorigin />
-    <link rel="preload" href="/models/salvage.draco.glb" as="fetch" crossorigin />
-    <link rel="preload" href="/models/grafted.draco.glb?rev=2" as="fetch" crossorigin />
-    <title>ALTERRO — Зачистка последствий</title>
-    <link rel="stylesheet" href="/src/style.css" />
+    <title>ALTERRO</title>
+    <link rel="stylesheet" href="/src/intro.css" />
   </head>
   <body>
-    <div id="app">
+    <button id="studio-intro" type="button" aria-label="The 15 Times Studio">
+      <img class="wreckage" src="/studio/debris.svg" alt="" />
+      <img class="wreckage near" src="/studio/near.svg" alt="" />
+      <span class="studioCard">
+        <span class="ink"><img id="studio" src="/studio/t15ts-studio.svg" alt="The 15 Times Studio" /></span>
+        <span id="presents"></span>
+      </span>
+    </button>
+    <div id="app" hidden>
       <div id="canvas-host"></div>
 
       <!-- fullscreen post overlays (cheap "shader" layer) -->
@@ -33,22 +37,22 @@
       <div id="hud" class="hidden">
         <div id="hud-top">
           <div id="hp-wrap">
-            <div id="hp-label">Здоровье <b id="hp-num"></b></div>
+            <div id="hp-label"><span data-text="hud.health"></span> <b id="hp-num"></b></div>
             <div id="hp-bar"><div id="hp-fill"></div></div>
-            <div id="revives" title="Заряды реанимации"><span id="revive-num"></span></div>
+            <div id="revives"><span id="revive-num"></span></div>
           </div>
           <div id="zone">
             <div id="room-count"></div>
             <div id="room-label"></div>
           </div>
           <div id="xp-wrap">
-            <div id="xp-label">Уровень <b id="level-num">1</b><span id="xp-num"></span></div>
+            <div id="xp-label"><span data-text="hud.level"></span> <b id="level-num">1</b><span id="xp-num"></span></div>
             <div id="xp-bar"><div id="xp-fill"></div></div>
           </div>
         </div>
         <div id="boss-wrap" class="hidden"></div>
         <div id="joystick" hidden aria-hidden="true"><i></i></div>
-        <button id="touch-pause" type="button" aria-label="Пауза"></button>
+        <button id="touch-pause" type="button"></button>
         <div id="dread-wrap">
           <svg id="dread-ring" viewBox="0 0 100 100">
             <circle class="ring-bg" cx="50" cy="50" r="42" />
@@ -56,7 +60,7 @@
           </svg>
           <div id="dread-icon"></div>
           <div id="charge-num"></div>
-          <div id="dread-hint" class="hidden">ПРОБЕЛ — АКТИВИРОВАТЬ</div>
+          <div id="dread-hint" class="hidden"></div>
         </div>
       </div>
 
@@ -67,16 +71,16 @@
       <!-- modal screens (start / wheel / death / victory) -->
       <div id="screen"></div>
 
-      <!-- boot loader: visible from the first painted frame until warmup ends -->
+      <!-- Ship loader is revealed when the studio card finishes. -->
       <div id="loader">
         <div class="briefing console">
           <div class="brief-head"><div id="loader-title">ALTERRO</div></div>
           <div class="ship-scan" aria-hidden="true">
             <div class="ship-hull"></div>
           </div>
-          <h1>Зачистка последствий</h1>
+          <h1 data-text="menu.game"></h1>
           <div class="boot-status">
-            <span id="loader-text" role="status">Подготовка к операции</span>
+            <span id="loader-text" role="status" data-text="boot.ready"></span>
             <b id="loader-count">•••</b>
           </div>
           <div id="loader-bar"><div id="loader-fill"></div></div>

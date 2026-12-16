@@ -136,6 +136,16 @@ def panel(mat, pos, size, angles=(0, 0, 0), cut=.28):
                for h,r in [(-1,.89),(-.78,1),(.64,1),(1,.81)]])
 
 
+def pressed(mat, pos, size, angles=(0, 0, 0), cut=.28):
+    """Folded badge or strap. Chamfer the outline without extra edge loops."""
+    transform = Matrix.Translation(Vector(pos)) @ Euler(angles).to_matrix().to_4x4()
+    x, y, z = [v*.5 for v in size]
+    a = min(x,y)*cut
+    corners = [(-x+a,-y),(x-a,-y),(x,-y+a),(x,y-a),(x-a,y),(-x+a,y),(-x,y-a),(-x,-y+a)]
+    loft(mat, [[transform @ Vector((u*r,v*r,z*h)) for u,v in corners]
+               for h,r in [(-1,1),(1,.92)]])
+
+
 def save(name, colors=False):
     bpy.ops.export_scene.gltf(filepath=str(out / (name + '.glb')), export_format='GLB', export_apply=True,
-                              export_animations=False, export_vertex_color='ACTIVE' if colors else 'NONE', export_texcoords=False, export_yup=True)
+                              export_animations=False, export_vertex_color='ACTIVE' if colors else 'NONE', export_texcoords=name=='marine', export_yup=True)

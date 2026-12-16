@@ -1,3 +1,4 @@
+import { textEndpoint } from './tools/text-endpoint';
 import { defineConfig, type Plugin } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,7 +38,7 @@ function shotEndpoint(): Plugin {
 
 export default defineConfig({
   base: './',
-  plugins: [shotEndpoint()],
+  plugins: [shotEndpoint(), textEndpoint()],
   // Resolve the decoder with Three on the initial dev-server scan so
   // a late optimization cannot split loaded rigs across two Three instances.
   optimizeDeps: { include: ['three/examples/jsm/loaders/DRACOLoader.js'] },

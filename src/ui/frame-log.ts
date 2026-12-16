@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { Game } from '../game/game';
 import type { Stage } from '../render/scene';
 
@@ -19,6 +20,8 @@ const columns = [
   'level',
   'ceremony',
   'hp',
+  'triangles',
+  'drawCalls',
 ];
 const capacity = 4096;
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -53,7 +56,9 @@ export class FrameLog {
     a[i++] = g.level;
     a[i++] = Number(g.rewards.celebrating);
     a[i++] = g.playerHp;
-    if (interval > 33) this.lastStall = 'Сектор ' + g.room + '  ·  ' + Math.round(interval) + ' мс';
+    a[i++] = g.stage.renderer.info.render.triangles;
+    a[i++] = g.stage.renderer.info.render.calls;
+    if (interval > 33) this.lastStall = t('debug.stall', { room: g.room, ms: Math.round(interval) });
   }
 
   save(stage: Stage, preset: string) {
@@ -66,6 +71,7 @@ export class FrameLog {
     const canvas = stage.renderer.domElement;
     const report = {
       preset,
+      aa: stage.aaMode,
       samples,
       world: [width, height],
       output: [canvas.width, canvas.height],

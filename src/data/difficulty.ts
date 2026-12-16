@@ -1,7 +1,12 @@
+import { t } from '../i18n';
 export const difficulties = {
   normal: {
-    label: 'Лёгкая',
-    hint: 'Если ты слабак',
+    get label() {
+      return t('difficulty.normal');
+    },
+    get hint() {
+      return t('difficulty.normalHint');
+    },
     speed: 1,
     shotSpeed: 1,
     cooldown: 1,
@@ -18,8 +23,12 @@ export const difficulties = {
     artilleryDamage: 0,
   },
   hard: {
-    label: 'Тяжёлая',
-    hint: 'Если ты достоин своего звания',
+    get label() {
+      return t('difficulty.hard');
+    },
+    get hint() {
+      return t('difficulty.hardHint');
+    },
     speed: 1.15,
     shotSpeed: 1.14,
     cooldown: 0.86,
@@ -36,8 +45,12 @@ export const difficulties = {
     artilleryDamage: 34,
   },
   nightmare: {
-    label: 'Кошмар',
-    hint: 'Если ты одержим демонами',
+    get label() {
+      return t('difficulty.nightmare');
+    },
+    get hint() {
+      return t('difficulty.nightmareHint');
+    },
     speed: 1.28,
     shotSpeed: 1.26,
     cooldown: 0.76,

@@ -149,7 +149,7 @@ await play({ width: 1024, height: 576 }, true, async (p) => {
   );
   assert(
     stats.peak > 160 && stats.min > 8 && stats.max - stats.min <= 8 && stats.outside === 0,
-    'Orbital halo lost its radial falloff ' + JSON.stringify(stats),
+    'Impact halo lost its radial falloff ' + JSON.stringify(stats),
   );
-  console.log('Verified the scan at 32 angles');
+  console.log('Verified the impact pulse at 32 angles');
 });

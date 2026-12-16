@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Game, Enemy } from './game';
 import { Rng } from '../core/rng';
+import { RAM } from '../data/enemies';
 import { sfx } from '../core/sfx';
 
 export class Hazards {
@@ -46,7 +47,8 @@ export class Hazards {
     // are absent there. Each shell carries its own telegraph and damage.
     const warning = rules.warning || 1.65;
     const pos = target.clone();
-    if (target === this.g.playerPos && !this.easyTarget) pos.addScaledVector(this.g.playerVel, rules.lead * 0.53);
+    if (target === this.g.playerPos && !this.easyTarget)
+      pos.addScaledVector(this.g.playerVel, rules.lead * 0.53);
     pos.x = THREE.MathUtils.clamp(pos.x, -11.4, 11.4);
     pos.z = THREE.MathUtils.clamp(pos.z, -14.4, 14.4);
     // A Foreman's main attack runs in parallel on its own turn clock.
@@ -107,13 +109,20 @@ export class Hazards {
     sfx.explosion();
     if (strike.fireSeconds) {
       // Repeated strikes on the same spot renew the fire without stacking damage.
-      const existing = g.burnZones.find((z) =>
-        z.incendiary && z.hurtsPlayer === !friendly && Math.hypot(z.x - pos.x, z.z - pos.z) < 0.15,
+      const existing = g.burnZones.find(
+        (z) => z.incendiary && z.hurtsPlayer === !friendly && Math.hypot(z.x - pos.x, z.z - pos.z) < 0.15,
       );
       if (existing) existing.t = strike.fireSeconds;
-      else g.burnZones.push({
-        x: pos.x, z: pos.z, r: radius, t: strike.fireSeconds, dps: 8, hurtsPlayer: !friendly, incendiary: true,
-      });
+      else
+        g.burnZones.push({
+          x: pos.x,
+          z: pos.z,
+          r: radius,
+          t: strike.fireSeconds,
+          dps: 8,
+          hurtsPlayer: !friendly,
+          incendiary: true,
+        });
     }
     if (!friendly && g.playerPos.distanceTo(pos) < radius) g.damagePlayer(damage);
     if (g.tauntPos && g.tauntPos.distanceTo(pos) < radius) g.tauntDamage(damage);
@@ -197,12 +206,46 @@ export class Hazards {
     }
   }
 
+  private spentFuel: Game['burnZones'] = [];
+
+  // Lay fuel behind the machine only after it has cleared the spot. Sampling
+  // distance, rather than a timer, keeps the trail continuous in slow motion.
+  traceRam(tread: THREE.Vector3, current: THREE.Vector3) {
+    if (tread.distanceToSquared(current) < RAM.trailSpacing ** 2) return;
+    const zone = this.spentFuel.pop() ?? {
+      x: 0,
+      z: 0,
+      r: RAM.trailRadius,
+      t: 0,
+      dps: 0,
+      hurtsPlayer: true,
+      ramFlame: 1,
+    };
+    zone.x = tread.x;
+    zone.z = tread.z;
+    zone.t = RAM.trailLife;
+    zone.ramFlame = this.faults.range(0.76, 1.74);
+    this.g.burnZones.push(zone);
+    this.contact.copy(tread).setY(0.12);
+    this.g.particles.ember(this.contact, 1);
+    tread.copy(current);
+  }
+
   private updateBurnZones(dt: number) {
     for (let i = this.g.burnZones.length - 1; i >= 0; i--) {
       const z = this.g.burnZones[i];
       z.t -= dt;
       if (z.t <= 0) {
+        if (z.ramFlame) this.spentFuel.push(z);
         this.g.burnZones.splice(i, 1);
+        continue;
+      }
+      if (z.ramFlame) {
+        // Enemy exhaust cannot ignite the ram or its allies. The normal
+        // hurt cooldown limits overlapping tracks to one grazing hit.
+        const dx = this.g.playerPos.x - z.x,
+          dz = this.g.playerPos.z - z.z;
+        if (z.t > 0.18 && dx * dx + dz * dz < z.r * z.r) this.g.damagePlayer(6);
         continue;
       }
       if (this.faults.chance(dt * (z.incendiary ? 11 : 3.2))) {

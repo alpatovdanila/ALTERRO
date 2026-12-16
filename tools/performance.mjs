@@ -85,7 +85,7 @@ await play({ width, height }, false, async (p) => {
         s.snapCamera(4);
         if (n === 1) g.encounter.entrance = 0.1;
         const times = [];
-        let peakShots = 0;
+        let peakShots = 0, peakTriangles = 0;
         if (stress) {
           Object.assign(g.stats, {
             multishot: 3,
@@ -103,7 +103,7 @@ await play({ width, height }, false, async (p) => {
             'wretch',
             'spitter',
             'polyp',
-            'ram',
+            'fireRam',
             'wretch',
             'ram',
             'wretch',
@@ -151,6 +151,7 @@ await play({ width, height }, false, async (p) => {
               frame: times.length,
             });
           peakShots = Math.max(peakShots, g.shots.projectiles.length);
+          peakTriangles = Math.max(peakTriangles, r.info.render.triangles);
           if (hits !== hitCount) {
             hits = hitCount;
             watch = 3;
@@ -189,6 +190,7 @@ await play({ width, height }, false, async (p) => {
         records.push({
           room: n,
           peakShots,
+          peakTriangles,
           loadMs: +load.toFixed(2),
           frames: times.length,
           active: +active.toFixed(2),

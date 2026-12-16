@@ -1,3 +1,6 @@
+import { checkModels, limits } from './budgets.mjs';
+import { orbit } from './orbit.mjs';
+import { armorTrim } from './armor.mjs';
 import { interiors } from './interiors.mjs';
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
@@ -190,6 +193,8 @@ async function models() {
         ),
     });
   };
+  const stats = new Map(),
+    pending = [];
   for (const name of ['forge', 'marine', 'grafted', 'salvage']) {
     const doc = await io.read(join(source, 'models', name + '.glb'));
     const original = signature(doc, true);
@@ -203,11 +208,35 @@ async function models() {
         quantizationBits: { POSITION: 20, NORMAL: 12, COLOR: 16 },
       });
     const data = await io.writeBinary(doc);
-    if (signature(await io.readBinary(data)) !== original) throw Error('Model mismatch: ' + name);
-    await save('models/' + name + '.draco.glb', data);
+    const decoded = await io.readBinary(data);
+    if (signature(decoded) !== original) throw Error('Model mismatch: ' + name);
+    for (const node of decoded.getRoot().getDefaultScene().listChildren()) {
+      let triangles = 0;
+      node.traverse((part) => {
+        for (const p of part.getMesh()?.listPrimitives() ?? []) {
+          if (p.getMode() !== 4) throw Error('Budget expects triangles');
+          triangles += p.getIndices().getCount() / 3;
+        }
+      });
+      stats.set(node.getName(), triangles);
+    }
+    pending.push(['models/' + name + '.draco.glb', data]);
   }
+  const checked = checkModels(Object.fromEntries(stats));
+  for (const [asset, count] of Object.entries(checked))
+    console.log(asset, count, '/', limits[asset]);
+  pending.push(['models/armor.webp', await armorTrim()]);
+  await Promise.all(pending.map(([name, bytes]) => save(name, bytes)));
 }
 
-const jobs = { audio, music, textures, sprites, models, interiors: () => interiors(save) };
+const jobs = {
+  studio: async () => save('studio/orbit.webp', await orbit()),
+  audio,
+  music,
+  textures,
+  sprites,
+  models,
+  interiors: () => interiors(save),
+};
 const selected = process.argv.slice(2);
 await Promise.all((selected.length ? selected : Object.keys(jobs)).map((key) => jobs[key]()));

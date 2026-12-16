@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 // Act 1 bestiary — the Grafted (DESIGN.md §6.1).
 // All stats are base values; per-room scaling is applied at spawn time.
 // Damage tuning: every hit must matter — the weakest kill the crusader
@@ -30,6 +31,7 @@ export interface EnemyDef {
   /** ranged only: preferred firing distance */
   range?: number;
   fireSeconds?: number;
+  fireTrail?: boolean;
   bodyColor: number;
   eyeColor: number;
   scale: number;
@@ -52,14 +54,43 @@ export const BILE = {
 export const SHOCK = { radius: 6.5, windup: 2.4 } as const;
 
 // Windup markers and movement use the same distance (speed × duration).
-export const RAM = { trigger: 12, windup: 0.9, speed: 9.8, duration: 1.3 } as const;
+export const RAM = {
+  trigger: 12,
+  windup: 0.9,
+  speed: 9.8,
+  duration: 1.3,
+  trailRadius: 0.52,
+  trailSpacing: 0.45,
+  trailLife: 2.2,
+} as const;
 export const BOSS_RUSH = { windup: 0.7, speed: 9, duration: 1.6 } as const;
+
+const ram: EnemyDef = {
+  id: 'ram',
+  dread: 78,
+  gore: 'machine',
+  get name() {
+    return t('enemy.ram');
+  },
+  behavior: 'charger',
+  hp: 90,
+  speed: 1.4,
+  damage: 32,
+  radius: 0.55,
+  xp: 9,
+  cost: 2.5,
+  bodyColor: 0x5f7a4e,
+  eyeColor: 0xffc23c,
+  scale: 1.15,
+};
 
 const bombardier: EnemyDef = {
   id: 'bombardier',
   dread: 60,
   gore: 'meat',
-  name: 'Бомбардир',
+  get name() {
+    return t('enemy.bombardier');
+  },
   behavior: 'artillery',
   hp: 29,
   speed: 0,
@@ -78,7 +109,9 @@ export const ENEMIES: Record<string, EnemyDef> = {
     id: 'husk',
     dread: 25,
     gore: 'meat',
-    name: 'Особь роя',
+    get name() {
+      return t('enemy.husk');
+    },
     behavior: 'melee',
     hp: 26,
     speed: 1.89,
@@ -94,7 +127,9 @@ export const ENEMIES: Record<string, EnemyDef> = {
     id: 'crawler',
     dread: 10,
     gore: 'meat',
-    name: 'Ползун',
+    get name() {
+      return t('enemy.crawler');
+    },
     behavior: 'swarm',
     hp: 9,
     speed: 3.28,
@@ -110,7 +145,9 @@ export const ENEMIES: Record<string, EnemyDef> = {
     id: 'spitter',
     dread: 33,
     gore: 'meat',
-    name: 'Кислотный плевун',
+    get name() {
+      return t('enemy.spitter');
+    },
     behavior: 'ranged',
     hp: 20,
     speed: 1.58,
@@ -128,7 +165,9 @@ export const ENEMIES: Record<string, EnemyDef> = {
     id: 'polyp',
     dread: 50,
     gore: 'meat',
-    name: 'Полип-мортира',
+    get name() {
+      return t('enemy.polyp');
+    },
     behavior: 'turret',
     hp: 40,
     speed: 0,
@@ -145,7 +184,9 @@ export const ENEMIES: Record<string, EnemyDef> = {
   incendiary: {
     ...bombardier,
     id: 'incendiary',
-    name: 'Огненный бомбардир',
+    get name() {
+      return t('enemy.incendiary');
+    },
     fireSeconds: 4,
     bodyColor: 0x411907,
     eyeColor: 0xffbd30,
@@ -154,7 +195,9 @@ export const ENEMIES: Record<string, EnemyDef> = {
     id: 'wretch',
     dread: 46,
     gore: 'meat',
-    name: 'Разрядник',
+    get name() {
+      return t('enemy.wretch');
+    },
     behavior: 'shocker',
     hp: 24,
     speed: 1.4,
@@ -167,27 +210,24 @@ export const ENEMIES: Record<string, EnemyDef> = {
     eyeColor: 0x9adfff,
     scale: 1,
   },
-  ram: {
-    id: 'ram',
-    dread: 78,
-    gore: 'machine',
-    name: 'Таран',
-    behavior: 'charger',
-    hp: 90,
-    speed: 1.4,
-    damage: 32,
-    radius: 0.55,
-    xp: 9,
-    cost: 2.5,
-    bodyColor: 0x5f7a4e,
-    eyeColor: 0xffc23c,
-    scale: 1.15,
+  ram,
+  fireRam: {
+    ...ram,
+    id: 'fireRam',
+    get name() {
+      return t('enemy.fireRam');
+    },
+    fireTrail: true,
+    bodyColor: 0xff421f,
+    eyeColor: 0xff6a12,
   },
   bulwark: {
     id: 'bulwark',
     dread: 115,
     gore: 'meat',
-    name: 'Броненосец',
+    get name() {
+      return t('enemy.bulwark');
+    },
     behavior: 'elite',
     hp: 170,
     speed: 1.09,
@@ -203,7 +243,9 @@ export const ENEMIES: Record<string, EnemyDef> = {
     id: 'foreman',
     dread: 920,
     gore: 'machine',
-    name: 'СТРАЖ I',
+    get name() {
+      return t('enemy.foreman');
+    },
     behavior: 'boss',
     hp: 1500,
     speed: 1.64,
@@ -220,7 +262,13 @@ export const ENEMIES: Record<string, EnemyDef> = {
 // Both machines share a chassis. Each has its own lens, armour and HUD channel.
 export const FOREMEN = [
   ENEMIES.foreman,
-  { ...ENEMIES.foreman, name: 'СТРАЖ II', eyeColor: 0x7ddcff },
+  {
+    ...ENEMIES.foreman,
+    get name() {
+      return t('enemy.foreman2');
+    },
+    eyeColor: 0x7ddcff,
+  },
 ] as const;
 
 /** per-room stat scaling. The 1.25 factor = enemies effectively take 20% less

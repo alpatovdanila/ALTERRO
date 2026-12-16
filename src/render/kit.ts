@@ -53,6 +53,18 @@ export function group(parent: T.Object3D, x = 0, y = 0, z = 0) {
   return g;
 }
 
+// Match tessellation to the visible span. Keep thin rails and brackets
+// on one shared casting so an entire room can instance them together.
+export function panelName(w: number, h: number, d: number) {
+  if (Math.min(w, h, d) <= 0.185 || Math.max(w, h, d) < 0.64) return 'Trim';
+  return h > 2 * Math.max(w, d) ? 'Girder' : 'Deck';
+}
+
+export function spindleName(r: number, h: number) {
+  if (h < r) return r <= 0.31 ? 'Washer' : 'Coupling';
+  return r < 0.22 ? 'Stem' : 'Spindle';
+}
+
 export function panel(
   parent: T.Object3D,
   mat: Surface,
@@ -63,7 +75,7 @@ export function panel(
   h: number,
   d: number,
 ) {
-  return part(parent, casting(h > 2 * Math.max(w, d) ? 'Girder' : 'Deck'), mat, x, y, z, w, h, d);
+  return part(parent, casting(panelName(w, h, d)), mat, x, y, z, w, h, d);
 }
 
 export function spindle(
@@ -75,7 +87,7 @@ export function spindle(
   r: number,
   h: number,
 ) {
-  return part(parent, casting(h < r ? 'Coupling' : 'Spindle'), mat, x, y, z, 2 * r, h, 2 * r);
+  return part(parent, casting(spindleName(r, h)), mat, x, y, z, 2 * r, h, 2 * r);
 }
 export function rod(
   parent: T.Object3D,
@@ -90,7 +102,7 @@ export function rod(
   const dir = new T.Vector3(a - x, b - y, c - z);
   const m = part(
     parent,
-    casting(tip ? 'Blade' : 'Spindle'),
+    casting(tip ? 'Blade' : spindleName(r, dir.length())),
     mat,
     (x + a) / 2,
     (y + b) / 2,
@@ -99,6 +111,7 @@ export function rod(
     dir.length(),
     2 * r,
   );
+  if (tip) m.material.side = T.DoubleSide;
   m.quaternion.setFromUnitVectors(up, dir.normalize());
   return m;
 }
@@ -204,7 +217,9 @@ export function instanceFittings(root: T.Group) {
   for (const parts of batches.values()) {
     const src = parts[0];
     const m = new T.InstancedMesh(src.geometry, src.material, parts.length);
-    m.castShadow = src.castShadow;
+    // The thin pressed strips and ground chips sit flush against a larger
+    // caster. Retain contact shading without drawing every chip twice.
+    m.castShadow = src.castShadow && !['Scree', 'Sliver', 'Trim'].includes(src.geometry.name);
     m.receiveShadow = src.receiveShadow;
     for (let i = 0; i < parts.length; i++)
       m.setMatrixAt(i, transform.multiplyMatrices(local, parts[i].matrixWorld));

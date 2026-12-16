@@ -48,16 +48,18 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   assert.equal(await p.locator('.trait-card').count(), 2);
   assert.equal(await p.locator('#begin-btn').isDisabled(), true);
   assert.equal(await p.locator('[data-mode]').count(), 3);
-  assert.deepEqual(await p.locator('.card .c-name').allTextContents(), [
-    'Перегрузка вооружений', 'Удар с орбиты', 'Стрельба на бегу', 'Двойной ствол',
-  ]);
-  assert.match(await p.locator('#begin-btn').textContent(), /Начать операцию/);
-  assert.match(await p.locator('.mission').textContent(), /Экипаж мёртв/);
-  for (const [mode, label, description] of [
-    ['normal', 'Лёгкая', 'Если ты слабак'],
-    ['hard', 'Тяжёлая', 'Если ты достоин своего звания'],
-    ['nightmare', 'Кошмар', 'Если ты одержим демонами'],
-  ]) {
+  // Keep the checks valid when an author rewrites the copy in the text editor.
+  const catalog = JSON.parse(await readFile(new URL('../src/i18n/texts.json', import.meta.url), 'utf8'));
+  const ru = (key) => catalog[key].ru;
+  assert.deepEqual(
+    await p.locator('.card .c-name').allTextContents(),
+    ['ability.overload', 'ability.deadhand', 'trait.runandgun', 'trait.twinbarrel'].map(ru),
+  );
+  assert((await p.locator('#begin-btn').textContent()).includes(ru('menu.begin')));
+  assert((await p.locator('.mission').textContent()).includes(ru('menu.mission')));
+  for (const mode of ['normal', 'hard', 'nightmare']) {
+    const label = ru('difficulty.' + mode),
+      description = ru('difficulty.' + mode + 'Hint');
     const selector = '[data-mode="' + mode + '"]';
     await click(selector);
     assert.equal(await p.locator(selector).textContent(), label);
@@ -78,19 +80,26 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     );
   }
   await click('[data-id="overload"]');
+  await click('#language-btn');
+  assert.equal(await p.locator('html').getAttribute('lang'), 'en');
+  assert.equal(await p.locator('[data-id="deadhand"] .c-name').textContent(), catalog['ability.deadhand'].en);
+  assert.equal(await p.locator('[data-id="overload"]').getAttribute('aria-pressed'), 'true');
+  await click('#language-btn');
+  assert.equal(await p.locator('html').getAttribute('lang'), 'ru');
   await click('[data-id="twinbarrel"]');
   await click('[data-mode="nightmare"]');
   await click('#settings-btn');
-  assert.match(await p.locator('#graphics-btn').textContent(), /Скорость/);
+  assert((await p.locator('#graphics-btn').textContent()).includes(ru('settings.performance')));
   assert.equal(await p.locator('#aa-btn').getAttribute('aria-pressed'), 'false');
   assert.equal(await p.locator('.channel input').count(), 3);
   assert.equal(await p.evaluate(() => window.__alterro.stage.worldSize.samples), 0);
   await click('#graphics-btn');
   await click('#graphics-btn');
-  assert.match(await p.locator('#graphics-btn').textContent(), /Баланс/);
+  assert((await p.locator('#graphics-btn').textContent()).includes(ru('settings.balanced')));
+  assert.equal(await p.locator('#effects-level').inputValue(), '75');
   await p.locator('#effects-btn').focus();
   await p.keyboard.press('ArrowLeft');
-  assert.equal(await p.locator('#effects-level').inputValue(), '95');
+  assert.equal(await p.locator('#effects-level').inputValue(), '70');
   await click('#effects-btn');
   assert.equal(await p.locator('#effects-level').inputValue(), '0');
   await p.keyboard.press('Escape');
@@ -121,24 +130,41 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   assert.equal(await p.evaluate(() => window.__alterro.game.enemies.length), 0);
   assert.equal(await p.locator('#effects-level').inputValue(), '0');
   await click('#effects-btn');
-  assert.equal(await p.locator('#effects-level').inputValue(), '95');
+  assert.equal(await p.locator('#effects-level').inputValue(), '70');
   await click('#music-btn');
   await click('#music-btn');
-  await click('#aa-btn');
-  await step(1);
-  assert.equal(await p.evaluate(() => window.__alterro.stage.worldSize.samples), 0);
-  for (const preset of ['performance', 'light', 'balanced']) {
-    await click('#graphics-btn');
-    await step(1);
-    const state = await p.evaluate(() => {
-      const stage = window.__alterro.stage;
-      return [localStorage.getItem('alterro-v3-graphics'),
-        stage.worldSize.samples, stage.gtao.enabled, stage.renderer.getContext().getError()];
-    });
-    assert.deepEqual(state, [preset, 0, preset !== 'light', 0]);
-    assert.equal(await p.locator('#aa-btn').getAttribute('aria-pressed'), 'false');
+  // AA is global. Changing the quality or the viewport must retain the
+  // selected filter even if the previous profile used different samples.
+  const available = await p.evaluate(async () => {
+    const { availableAA } = await import('/src/render/pipeline.ts');
+    return availableAA(window.__alterro.stage.renderer.getContext());
+  });
+  assert.deepEqual(available.slice(0, 2), ['off', 'fxaa']);
+  assert.equal(await p.evaluate(() => window.__alterro.stage.aaMode), 'off');
+  for (const [i, aa] of available.entries()) {
+    if (i) await click('#aa-btn');
+    for (const preset of ['performance', 'light', 'balanced']) {
+      await click('#graphics-btn');
+      await step(1);
+      const state = await p.evaluate(() => {
+        const { stage } = window.__alterro;
+        const { renderer } = stage;
+        const gl = renderer.getContext();
+        const previous = renderer.getRenderTarget();
+        renderer.setRenderTarget(stage.worldSize);
+        const actual = gl.getParameter(gl.SAMPLES);
+        renderer.setRenderTarget(previous);
+        return [
+          localStorage.getItem('alterro-v3-graphics'), localStorage.getItem('alterro-v3-aa'),
+          stage.aaMode, stage.worldSize.samples, actual, stage.gtao.enabled, gl.getError(),
+        ];
+      });
+      const samples = aa.startsWith('msaa') ? Number(aa.at(-1)) : 0;
+      assert.deepEqual(state, [preset, aa, aa, samples, samples, preset !== 'light', 0]);
+      assert.equal(await p.locator('#aa-btn').getAttribute('aria-pressed'), String(aa !== 'off'));
+    }
   }
-  await click('#aa-btn');
+  console.log('Independent AA x 3 presets', available);
   await click('#resume-btn');
   await p.keyboard.press('F3');
   await step(93);
@@ -146,7 +172,8 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   const download = p.waitForEvent('download', { timeout: 5000 });
   await p.keyboard.press('Shift+F3');
   const log = JSON.parse(await readFile(await (await download).path(), 'utf8'));
-  assert.equal(log.samples, 4);
+  assert.equal(log.aa, available.at(-1));
+  assert.equal(log.samples, log.aa.startsWith('msaa') ? Number(log.aa.at(-1)) : 0);
   assert.equal(log.rows.length, 2);
   assert.equal(log.rows[0][log.columns.indexOf('room')], 1);
   assert.equal(log.rows[1].length, log.columns.length);
@@ -223,7 +250,8 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     const require = (ok, label) => {
       if (!ok) throw Error(label);
     };
-    require(data.ULTIMATES.length === 9 && new Set(cardData.CARDS.map(c=>c.id)).size === cardData.CARDS.length, 'Roster changed');
+    require(data.ULTIMATES.length === 9 &&
+      new Set(cardData.CARDS.map((c) => c.id)).size === cardData.CARDS.length, 'Roster changed');
     require(arena.sweep(0, 0, 9, 0, 4, 0, 1) === 1 / 3, 'Swept collision');
     const before = window.compiles;
     // Fractional frames exercise the same interpolation as a high-refresh display.
@@ -354,7 +382,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
       siege.invulnT = 90;
       siege.fireCd = 100;
       // Stop on the first marked tick rather than a particular recharge.
-      for (let i=0; i<196 && !siege.hazards.strikes.length; i++) siege.update(1/60);
+      for (let i = 0; i < 196 && !siege.hazards.strikes.length; i++) siege.update(1 / 60);
       const mark = siege.hazards.strikes[0];
       require(mark?.source.def.behavior === 'artillery', 'Missing bombardier');
       return mark;

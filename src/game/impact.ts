@@ -67,7 +67,7 @@ export class Impact {
       this.g.stats2.damageDealt += dealt;
       // Pay for the fraction actually removed. Room HP scaling, critical
       // overkill and a burst of simultaneous pellets can't mint more charge.
-      if (!opts.noCharge) this.g.addDread(e.def.dread * dealt / e.maxHp);
+      if (!opts.noCharge) this.g.addDread((e.def.dread * dealt) / e.maxHp);
       if (this.g.stats.lifesteal > 0) {
         this.g.playerHp = Math.min(
           this.g.stats.maxHp,
@@ -263,14 +263,15 @@ export class Impact {
       const x = pos.x + t * dir.x;
       const z = pos.z + t * dir.z;
       const wall = tx < tz ? (dir.x < 0 ? 1 : 2) : dir.z < 0 ? 3 : 4;
-      if (wall === 1 && zone.name === 'Пробоина' && z > -6 - reach && z < reach) return;
+      if (wall === 1 && zone.hullBreach && z > -6 - reach && z < reach) return;
       if (wall === 3 && Math.abs(x) <= 2.4) return;
       this.g.gore.wallSplat(x, y, z, wall, rand, 3, sizeMult);
       return;
     }
     // The west bulkhead is missing between z = -6 and 0 in the breach.
-    const breach = zone.name === 'Пробоина' && pos.z > -6 - reach && pos.z < reach;
-    if (!breach && pos.x + HALF_W < reach) this.g.gore.wallSplat(-HALF_W, y, pos.z, 1, rand, 3, sizeMult, oil);
+    const breach = zone.hullBreach && pos.z > -6 - reach && pos.z < reach;
+    if (!breach && pos.x + HALF_W < reach)
+      this.g.gore.wallSplat(-HALF_W, y, pos.z, 1, rand, 3, sizeMult, oil);
     if (HALF_W - pos.x < reach) this.g.gore.wallSplat(HALF_W, y, pos.z, 2, rand, 3, sizeMult, oil);
     if (pos.z + HALF_D < reach && Math.abs(pos.x) > 2.4)
       this.g.gore.wallSplat(pos.x, y, -HALF_D, 3, rand, 3, sizeMult, oil);

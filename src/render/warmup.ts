@@ -1,6 +1,6 @@
 import { Bolt } from './bolts';
 import { looseProps } from '../game/cover';
-import { orbitalTrace, warmScan } from '../game/ultimates';
+import { incomingTrace, warmScan } from '../game/ultimates';
 import { warmWheel } from '../ui/screens';
 import { preparePickups } from '../game/rewards';
 import { prepareShots } from '../game/projectiles';
@@ -75,6 +75,7 @@ export async function warmup(
     crawler: 18,
     spitter: 22,
     ram: 12,
+    fireRam: 4,
     polyp: 8,
     wretch: 12,
     bombardier: 1,
@@ -87,7 +88,8 @@ export async function warmup(
       : Array.from({ length: stock[def.id] ?? 4 }, () => buildEnemy(def)),
   );
   for (const rig of rigs) hide(rig.root);
-  hide(orbitalTrace());
+  hide(incomingTrace());
+  stage.salvo.warm();
   hide(looseProps.cup[0]);
   hide(looseProps.canister[0]);
   hide(buildCasket().root);
@@ -125,6 +127,7 @@ export async function warmup(
   stage.levelRing(deep);
   for (let i = 0; i < 4; i++) stage.shockField(deep, SHOCK.radius);
   stage.render();
+  stage.salvo.clear();
   telegraph.dispose();
   for (const d of dummies) stage.scene.remove(d);
   for (const rig of rigs) rig.release();

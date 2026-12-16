@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import { finishModelLoading } from './render/models';
 import { Motion } from './render/motion';
 import type { Difficulty } from './data/difficulty';
@@ -18,7 +19,7 @@ import { suitReady } from './render/crusader';
 import { salvageReady } from './render/salvage';
 import { warmup } from './render/warmup';
 import { Hud } from './ui/hud';
-import { adjustVolume } from './ui/settings';
+import { navigate, preparePadFocus } from './ui/navigation';
 import { diagnostics } from './ui/diagnostics';
 import { showStart, showWheel, showDeath, showVictory, showPause, clearScreen, cheats } from './ui/screens';
 
@@ -99,12 +100,13 @@ function begin(
     ult,
     trait,
     {
-      onCeremony: () => hud.announce('НОВЫЙ УРОВЕНЬ', undefined, true),
+      onCeremony: () => hud.announce(t('upgrade.level').toUpperCase(), undefined, true),
       onNotify: (title, sub) => hud.announce(title, sub),
       onLevelUp(count = 1) {
         if (run !== g || g.over) return;
         // The entire draft is one pause. Roll each hand only after the
         // previous card updated its rank, caps and eligibility.
+        hud.update(g);
         enter('upgrade');
         const choose = (pick: number) => {
           const cards = rollCards(3, g.cardCtx, () => g.cardRng.next());
@@ -201,47 +203,33 @@ function togglePause() {
 document.getElementById('touch-pause')!.addEventListener('click', togglePause);
 
 function backOrPause() {
-  const close = document.getElementById('settings-back');
+  const close = screen.querySelector<HTMLButtonElement>('[data-back]');
   if (close) close.click();
-  else togglePause();
-}
-
-function navigate(step: number, confirm: boolean, horizontal = false) {
-  if (horizontal && adjustVolume(step)) return;
-  const items = Array.from(screen.querySelectorAll<HTMLButtonElement>('button:enabled'));
-  if (!items.length) return;
-  const focused = document.activeElement?.closest('.channel')?.querySelector('button') ?? document.activeElement;
-  const current = items.findIndex((o) => o === focused || o.classList.contains('gp-focus'));
-  const index = current === -1 ? 0 : (current + step + items.length) % items.length;
-  items.forEach((o, i) => o.classList.toggle('gp-focus', i === index));
-  if (step) {
-    items[index].focus({ preventScroll: true });
-    items[index].scrollIntoView({ block: 'nearest' });
-    sfx.uiSelect();
-  }
-  if (confirm) {
-    input.consumeUltimate();
-    items[index].click();
-  }
+  else if (mode === 'active') togglePause();
 }
 
 function poll() {
   if (!foreground) return;
-  input.pollGamepad();
+  const menu = !!screen.childElementCount && !screen.inert;
+  input.pollGamepad(menu);
   const pad = input.lastInput === 'gamepad';
   document.body.classList.toggle('using-gamepad', pad);
   document.body.classList.toggle('using-touch', input.lastInput === 'touch');
   const nav = input.consumeNav(),
     confirm = input.consumeConfirm(),
-    back = input.consumeBack();
-  if (input.consumeStart() || (back && (mode === 'pause' || mode === 'menu'))) backOrPause();
-  if (
-    !screen.inert &&
-    screen.childElementCount &&
-    (nav || confirm || (pad && !screen.querySelector('.gp-focus')))
-  )
-    navigate(nav?.x || nav?.z || 0, confirm, !!nav?.x);
-  if (mode !== 'active' || run?.over) input.consumeUltimate();
+    back = input.consumeBack(),
+    start = input.consumeStart();
+  // One edge belongs to one screen. Resume, choose or back must never
+  // activate a charged ability or press the first item on the next screen.
+  if (menu || run?.over || mode !== 'active') input.consumeUltimate();
+  if (start && (mode === 'active' || mode === 'pause')) {
+    togglePause();
+    return;
+  }
+  if (!menu) return;
+  if (back || (start && mode === 'menu')) return backOrPause();
+  if (nav || confirm) navigate(nav?.x || nav?.z || 0, confirm, !!nav?.x);
+  else if (pad) preparePadFocus();
 }
 
 // A visible tab can still be in an unfocused window. Blur and visibility
@@ -279,15 +267,14 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     const horizontal = e.code === 'ArrowLeft' || e.code === 'ArrowRight';
     navigate(e.code === 'ArrowLeft' || e.code === 'ArrowUp' ? -1 : 1, false, horizontal);
-  } else if (screen.childElementCount && e.code === 'Enter' && document.activeElement === document.body) {
+  } else if (screen.childElementCount && (e.code === 'Enter' || e.code === 'Space')) {
     e.preventDefault();
-    navigate(0, true);
+    if (!e.repeat) navigate(0, true);
   }
 });
-screen.addEventListener('pointermove', () => screen.querySelector('.gp-focus')?.classList.remove('gp-focus'));
 window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
-window.addEventListener('gamepadconnected', () => hud.announce('ГЕЙМПАД ПОДКЛЮЧЁН'));
-window.addEventListener('gamepaddisconnected', () => hud.announce('ГЕЙМПАД ОТКЛЮЧЁН'));
+window.addEventListener('gamepadconnected', () => hud.announce(t('input.plugged')));
+window.addEventListener('gamepaddisconnected', () => hud.announce(t('input.unplugged')));
 
 function tick(interpolate: boolean) {
   if (!foreground) return;
@@ -318,28 +305,24 @@ function render() {
   // Project against the camera that actually drew the interpolated frame.
   if (g) hud.radar.update(g);
 }
-const loop = new Loop(
-  tick,
-  poll,
-  (start, steps, alpha, elapsed) => {
-    // CSS handles cards, fades and pause screens. Leave the last composited
-    // world frame in place until the scene changes or its viewport is resized.
-    if (!foreground || (!needsDraw && mode !== 'active' && mode !== 'menu')) return;
-    if (mode === 'menu') stage.update(elapsed, 0);
-    if (run && mode === 'active' && !run.over && (steps || needsDraw)) hud.update(run);
-    needsDraw = false;
-    // Sample the continuous shader fields at the same instant as the camera.
-    drawDelay = mode === 'active' ? (1 - alpha) * worldStep : 0;
-    if (mode === 'active' && alpha < 1) {
-      motion.blend(alpha);
-      try {
-        monitor.render(start, steps, render, run);
-      } finally {
-        motion.restore();
-      }
-    } else monitor.render(start, steps, render, mode === 'active' ? run : null);
-  },
-);
+const loop = new Loop(tick, poll, (start, steps, alpha, elapsed) => {
+  // CSS handles cards, fades and pause screens. Leave the last composited
+  // world frame in place until the scene changes or its viewport is resized.
+  if (!foreground || (!needsDraw && mode !== 'active' && mode !== 'menu')) return;
+  if (mode === 'menu') stage.update(elapsed, 0);
+  if (run && mode === 'active' && !run.over && (steps || needsDraw)) hud.update(run);
+  needsDraw = false;
+  // Sample the continuous shader fields at the same instant as the camera.
+  drawDelay = mode === 'active' ? (1 - alpha) * worldStep : 0;
+  if (mode === 'active' && alpha < 1) {
+    motion.blend(alpha);
+    try {
+      monitor.render(start, steps, render, run);
+    } finally {
+      motion.restore();
+    }
+  } else monitor.render(start, steps, render, mode === 'active' ? run : null);
+});
 
 function devTools() {
   Object.assign(window, {
@@ -384,6 +367,7 @@ async function boot() {
     fill.style.transform = 'scaleX(' + done / total + ')';
   };
   try {
+    const minimumLoader = new Promise((resolve) => setTimeout(resolve, 900));
     const resources = [
       texturesReady,
       graftedReady,
@@ -391,23 +375,27 @@ async function boot() {
       suitReady,
       salvageReady,
       sfx.preload(),
-      document.fonts.load('600 18px Oswald', 'АЛЬТЕРРО 123'),
-      document.fonts.load('400 14px "Roboto Condensed"', 'Сектор 01'),
+      document.fonts.load('600 18px Oswald', t('menu.game') + ' 123'),
+      document.fonts.load('400 14px "Roboto Condensed"', t('hud.sector', { room: '01' })),
     ];
     let ready = 0;
     const total = resources.length + 1 + FINAL_ROOM;
-    progress('Загрузка ресурсов', ready, total);
+    progress(t('boot.load'), ready, total);
     await Promise.all(
       resources.map(async (resource) => {
         await resource;
-        progress('Загрузка ресурсов', ++ready, total);
+        progress(t('boot.load'), ++ready, total);
       }),
     );
     finishModelLoading();
-    progress('Компиляция шейдеров', ++ready, total);
+    progress(t('boot.shaders'), ++ready, total);
     await warmup(stage, gore, particles, input, hud, (step) => {
-      progress('Подготовка секторов', ready + step, total);
+      progress(t('boot.sectors'), ready + step, total);
     });
+    await minimumLoader;
+    // A held skip button must be released before it can select anything.
+    input.pollGamepad();
+    input.release();
     showMenu();
     if (import.meta.env.DEV) devTools();
     loop.advance(1);
@@ -415,7 +403,7 @@ async function boot() {
     loop.start();
   } catch (e) {
     console.error(e);
-    label.textContent = 'ОШИБКА ЗАГРУЗКИ. ОБНОВИ СТРАНИЦУ.';
+    label.textContent = t('boot.error');
   }
 }
 void boot();

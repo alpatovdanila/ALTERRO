@@ -1,0 +1,147 @@
+html,
+body {
+  margin: 0;
+  background: #03060a;
+}
+#studio-intro {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  background: #03060a;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  /* Hold the first still while the browser rasterizes the full-screen layers. */
+  --settle: 0.56s;
+}
+/* Slow orbital motion. The elements move on compositor layers only. */
+#studio-intro::before {
+  content: '';
+  position: absolute;
+  inset: -3%;
+  background: url('/studio/orbit.webp') 61% 58% / cover no-repeat;
+  animation: orbitDrift 9s linear var(--settle) both;
+}
+@keyframes orbitDrift {
+  from {
+    transform: translateY(1.7%);
+  }
+  to {
+    transform: translateY(-2.2%);
+  }
+}
+.wreckage {
+  position: absolute;
+  width: max(100vw, 135vh);
+  top: 50%;
+  left: 50%;
+  pointer-events: none;
+  animation: wreckDrift 12s linear var(--settle) both;
+}
+@keyframes wreckDrift {
+  from {
+    transform: translate(-51%, -54%);
+  }
+  to {
+    transform: translate(-47%, -50%);
+  }
+}
+.wreckage.near {
+  animation-duration: 5.8s;
+  width: max(100vw, 113vh);
+  filter: blur(clamp(2px, 0.32vw, 9px));
+}
+.studioCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: min(1.4vw, 16px);
+  transform: translateY(-4vh);
+}
+.studioCard .ink {
+  clip-path: inset(0 100% 0 0);
+  animation: writeOn 1.5s cubic-bezier(0.55, 0.1, 0.35, 1) calc(var(--settle) + 0.1s) forwards;
+}
+@keyframes writeOn {
+  to {
+    clip-path: inset(0 -2% 0 0);
+  }
+}
+#studio {
+  display: block;
+  width: min(84vw, max(52vw, 620px), 120vh);
+  height: auto;
+  animation: studioIn 0.5s ease var(--settle) both;
+}
+@keyframes studioIn {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+#presents {
+  margin-top: min(1.8vw, 22px);
+  color: white;
+  max-width: 84vw;
+  font:
+    clamp(16px, 1.9vw, 54px)/1.2 'Segoe Print',
+    cursive;
+  overflow-wrap: anywhere;
+  opacity: 0;
+  transform: translateY(6px);
+  animation: presentsIn 0.5s ease-out calc(var(--settle) + 1.72s) forwards;
+}
+#presents img {
+  display: block;
+  height: auto;
+  width: min(20vw, max(10vw, 128px), 24vh);
+}
+#presents img.presents-ru {
+  width: min(32vw, max(15vw, 192px), 36vh);
+}
+@keyframes presentsIn {
+  to {
+    opacity: 0.92;
+    transform: translateY(0);
+  }
+}
+@media (max-aspect-ratio: 1/1) {
+  .wreckage.near {
+    width: 94vh;
+    animation-name: portraitDrift;
+    filter: blur(clamp(3px, 0.55vh, 7px));
+  }
+  @keyframes portraitDrift {
+    from {
+      transform: translate(-52%, -53%) rotate(84deg);
+    }
+    to {
+      transform: translate(-47%, -48%) rotate(90deg);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #studio-intro::before,
+  .wreckage,
+  #studio,
+  .studioCard .ink,
+  #presents {
+    animation: none;
+  }
+  .wreckage {
+    transform: translate(-50%, -50%);
+  }
+  .studioCard .ink {
+    clip-path: none;
+  }
+  #presents {
+    opacity: 1;
+    transform: none;
+  }
+}

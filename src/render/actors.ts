@@ -143,6 +143,7 @@ export class Actors {
       recoil: this.g.recoil,
       windup: this.g.ultWindupT,
     });
+    this.g.stage.salvo.update(this.g, dt, this.playerMesh.launchPoint);
     // relic glow tracks dread charge; at full charge it arcs and smokes
     const frac = this.g.chargeFraction;
     this.playerMesh.relicMat.opacity = 0.2 + frac * 0.8;
@@ -183,6 +184,13 @@ export class Actors {
       }
       // windup telegraph: eyes flare white (≥0.5s readable, DESIGN.md §6.2)
       const winding = e.state === 'windup';
+      if (e.def.fireTrail && e.state !== 'spawn' && this.fx.chance(dt * (winding ? 26 : 7))) {
+        back
+          .set((this.fx.next() - 0.5) * 0.51, 0.99, -0.42)
+          .applyQuaternion(r.quaternion)
+          .add(r.position);
+        this.g.particles.ember(back, winding ? 2 : 1);
+      }
       if (e.def.fireSeconds && e.state !== 'spawn' && this.fx.chance(dt * (winding ? 16 : 6))) {
         this.g.particles.ember(back.copy(e.pos).setY(1.8), 1);
       }

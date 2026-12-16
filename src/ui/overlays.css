@@ -29,13 +29,13 @@
   transition: opacity 0.35s linear;
 }
 
-/* ---------- orbital strike targeting (screen space) ---------- */
+/* ---------- missile targeting (screen space) ---------- */
 .strike-frame {
   position: absolute;
   inset: max(72px, 9vh) 2.4vw 4vh;
   z-index: 36;
   pointer-events: none;
-  /* Small registration marks leave the expanding scan unobstructed. */
+  /* Small registration marks keep the launch visible. */
   --bar: linear-gradient(var(--ember), var(--ember));
   background:
     var(--bar) left top,

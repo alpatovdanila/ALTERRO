@@ -2,7 +2,7 @@
 from math import atan2, cos, sin, tau
 from mathutils import Vector, Matrix
 import atelier
-from atelier import surface, loft, panel, sinew, ink, iron, alum, shell
+from atelier import surface, loft, pressed as panel, sinew, ink, iron, alum, shell
 
 # The same vertex paint channel carries cloth, seams and the suit's hardware.
 canvas = surface('Marine duck', 0x4C5B56)
@@ -19,7 +19,7 @@ seal = surface('Carmine seals', 0x8B2D23)
 Z = Vector((0, 0, 1))
 
 
-def profile(mat, sections, center=(0, 0, 0), roll=0, n=14, flat=.82, rumple=0):
+def profile(mat, sections, center=(0, 0, 0), roll=0, n=10, flat=.82, rumple=0):
     """Tailored cross sections (station, half width, bottom, top), rolled about the spine."""
     transform = Matrix.Rotation(roll, 3, 'X')
     rows = []
@@ -48,7 +48,7 @@ def uniform_limb(a, b, c, textile, accent, leg=False, prone=False):
         (.75, .86), (.81, .77), (.87, .84), (1, .77), (1.1, .74), (1.16, .69),
         (1.25, .79), (1.4, .75), (1.53, .68), (1.61, .71),
         (1.69, .65), (1.74, .69), (1.82, .64), (1.89, .65), (2, .53)]
-    n = 12
+    n = 8
     for i, (t, r) in enumerate(stations):
         f = max(0, min(1, (t-.72)/.56))
         k = f*f*(3-2*f)
@@ -113,8 +113,8 @@ def glove(elbow, wrist, s):
     rows = []
     for t, w, h in [(-.012,.037,.026),(.024,.043,.031),(.068,.048,.027),(.094,.042,.019)]:
         row = []
-        for j in range(10):
-            a = tau*j/10
+        for j in range(6):
+            a = tau*j/6
             q = p + u*t + side*(w*cos(a)) + Z*(h*sin(a)-t*.14)
             q.z = max(.012, q.z)
             row.append(q)
@@ -126,10 +126,10 @@ def glove(elbow, wrist, s):
         mid = start + line*(length*.53)
         end = start + line*length
         end.z = .022
-        sinew(rubber, [start, mid, end], [.012,.012,.008], 6)
+        sinew(rubber, [start, mid, end], [.012,.012,.008], 4)
     thumb = p + u*.026 + side*(s*.032)
     sinew(fabric, [thumb, thumb+side*(s*.03)+u*.026-Z*.012,
-                   thumb+side*(s*.035)+u*.061-Z*.023], [.017,.015,.009], 7)
+                   thumb+side*(s*.035)+u*.061-Z*.023], [.017,.015,.009], 4)
     panel(ink, p+u*.039+Z*.022, (.052,.059,.012), (0,.12,atan2(u.y,u.x)), .45)
 
 
@@ -230,7 +230,7 @@ def suit(variant):
                     (-.065,.169,.012,.217),(-.022,.144,.012,.209),(.003,.149,.01,.224),
                     (.03,.142,.011,.217),(.082,.156,.01,.244),(.123,.158,.01,.249),
                     (.208,.181,.009,.268),(.277,.203,.013,.26),(.314,.199,.018,.239),
-                    (.351,.151,.029,.22),(.375,.099,.063,.193)], n=18, rumple=.046)
+                    (.351,.151,.029,.22),(.375,.099,.063,.193)], n=12, rumple=.046)
     for i, s in enumerate((-1,1)):
         elbow,wrist,knee,ankle = poses[variant][i]
         uniform_limb((.273,.163*s,.133),elbow,wrist,cloth,accent)

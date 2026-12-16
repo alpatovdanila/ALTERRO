@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import * as THREE from 'three';
 import type { Game, Enemy } from './game';
 import { OVERCHARGE, type UltimateId } from '../data/ultimates';
@@ -6,12 +7,12 @@ import { sfx } from '../core/sfx';
 import { ARENA_W, ARENA_D } from '../render/scene';
 import { spindleGeo } from '../render/geocache';
 
-// Orbital pulses overlap for 40 ms. Share the geometry and material and
+// Incoming missiles overlap for 40 ms. Share the geometry and material and
 // reuse each visual as soon as the previous pulse leaves the scene.
-const orbitalGlow = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
-const pulse = () => new THREE.Mesh(spindleGeo(0.06, 0.13, 1.3), orbitalGlow);
+const missileGlow = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
+const pulse = () => new THREE.Mesh(spindleGeo(0.06, 0.13, 1.3), missileGlow);
 const tracers = [pulse(), pulse()];
-export function orbitalTrace() {
+export function incomingTrace() {
   const free = tracers.find(mesh => !mesh.parent);
   if (free) return free;
   const mesh = pulse();
@@ -53,7 +54,7 @@ type Active =
   | { kind: 'red-choir'; t: number }
   | {
       kind: 'deadhand';
-      phase: 'frame' | 'lock' | 'fire';
+      phase: 'launch' | 'lock' | 'fire';
       t: number;
       marks: { e: Enemy | null; pos: THREE.Vector3; el: HTMLDivElement }[];
       fired: number;
@@ -101,7 +102,7 @@ export class UltimateRunner {
     return this.a?.kind === 'waltz';
   }
 
-  /** extra camera height a set piece wants — the orbital strike pulls back so
+  /** extra camera height a set piece wants — the missile salvo pulls back so
    * the whole arena (and every target bracket) is in frame, like Overcharge */
   get camLift(): number {
     return this.a?.kind === 'deadhand' ? 10 : 0;
@@ -133,9 +134,12 @@ export class UltimateRunner {
     for (const e of [...g.enemies]) {
       if (e.state === 'spawn') continue;
       const d = e.pos.distanceTo(mark.pos);
-      if (e === mark.e || d < 0.6) {
-        if (e.def.behavior === 'boss') g.damageEnemy(e, e.maxHp * 0.25, 'ult');
-        else g.damageEnemy(e, e.hp + 1, 'ult', { vaporize: true });
+      // A boss pays the percentage once, even inside another target's
+      // blast. Stacking the two machines must not skip the second phase.
+      if (e.boss) {
+        if (e === mark.e) g.damageEnemy(e, e.maxHp * 0.30, 'ult');
+      } else if (e === mark.e || d < 0.6) {
+        g.damageEnemy(e, e.hp + 1, 'ult', { vaporize: true });
       } else if (d < 2.4) {
         g.damageEnemy(e, 45 * this.mult, 'ult');
       }
@@ -223,15 +227,15 @@ export class UltimateRunner {
         break;
       }
       case 'deadhand': {
-        // The circular scan expands from the marine. Corner brackets light up
-        // while it acquires targets, then each mark receives one strike.
-        sfx.klaxon();
-        g.stage.ring(g.playerPos, 26, 0xff3020, 1.5);
+        // Launch from the pack during the existing camera pullback. Keep the
+        // actual target snapshot at the start of slow motion.
+        g.stage.salvo.begin(g.enemies.length);
+        if (g.enemies.length) sfx.bigLaunch();
         g.stage.setMood(0x38100a, 0.6, 1.2);
         const frameEl = scan;
         frameEl.className = 'strike-frame';
         document.getElementById('app')!.appendChild(frameEl);
-        this.a = { kind: 'deadhand', phase: 'frame', t: 0.7, marks: [], fired: 0, missiles: [], frameEl };
+        this.a = { kind: 'deadhand', phase: 'launch', t: 0.7, marks: [], fired: 0, missiles: [], frameEl };
         break;
       }
       case 'waltz': {
@@ -322,6 +326,7 @@ export class UltimateRunner {
     if (this.a.kind === 'gravelight') g.stage.scene.remove(this.a.orb);
     if (this.a.kind === 'grasp') g.stage.scene.remove(this.a.mesh);
     if (this.a.kind === 'deadhand') {
+      g.stage.salvo.clear();
       sfx.setStrikeLock(false);
       this.a.frameEl.remove();
       for (const m of this.a.marks) m.el.remove();
@@ -444,11 +449,11 @@ export class UltimateRunner {
           m.el.style.translate = `${s.x}px ${s.y}px`;
         }
 
-        if (a.phase === 'frame') {
-          // Acquire targets during the expanding scan.
+        if (a.phase === 'launch') {
           a.t -= dt;
           g.stage.addShake(dt * 0.5);
           if (a.t <= 0) {
+            g.stage.salvo.clear();
             a.frameEl.classList.add('locked');
             const app = document.getElementById('app')!;
             for (const e of g.enemies) {
@@ -460,10 +465,10 @@ export class UltimateRunner {
               a.marks.push({ e, pos: e.pos.clone(), el });
             }
             if (a.marks.length === 0) {
-              // nothing locked: the scan finds no targets. Refund most of the
+              // No targets left after launch. Refund most of the
               // charge so a mistaken empty-room activation isn't a wasted ult —
               // and drop the set piece so the camera settles back down.
-              g.events.onNotify('ЦЕЛИ НЕ НАЙДЕНЫ');
+              g.events.onNotify(t('hud.noTargets'));
               sfx.slamWarn();
               g.refundDread(0.75); // only 25% spent
               g.stats2.ultUses = Math.max(0, g.stats2.ultUses - 1); // it never fired
@@ -492,7 +497,7 @@ export class UltimateRunner {
         if (a.t <= 0 && a.fired < a.marks.length) {
           const m = a.marks[a.fired];
           const from = new THREE.Vector3(m.pos.x + (this.rand() - 0.5) * 2, 15, m.pos.z - 3);
-          const mesh = orbitalTrace();
+          const mesh = incomingTrace();
           mesh.position.copy(from);
           mesh.lookAt(m.pos.x, 0, m.pos.z);
           mesh.rotateX(Math.PI / 2); // cylinder axis onto the flight line

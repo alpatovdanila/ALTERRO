@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" fill="#000">
+<defs>
+ <g id="shell">
+  <path d="M-65 -9L-43 -28 -14 -26 -7 -19 20 -21 38 -10 36 -8 60 2 50 6 55 11 22 17 10 14 -1 19 -23 14 -36 2 -55 0Z" />
+ </g>
+ <path id="scrap" d="M0 0l17 4 2 6 7 3 -6 1 -23 -6Z" />
+</defs>
+<use href="#scrap" transform="translate(319 172) rotate(-11) scale(.5)"/>
+<use href="#shell" transform="translate(371 225) rotate(23) scale(.16)"/>
+<use href="#scrap" transform="translate(271 144) rotate(37)"/>
+<use href="#scrap" transform="translate(214 174) rotate(72) scale(.72)"/>
+<use href="#scrap" transform="translate(236 153) rotate(-18) scale(.44)"/>
+<use href="#scrap" transform="translate(601 239) rotate(-28) scale(.31)"/>
+<use href="#shell" transform="translate(698 282) scale(.069) rotate(-22)"/>
+<use href="#scrap" transform="translate(1004 301) rotate(-28) scale(.39)"/>
+<use href="#shell" transform="translate(1257 271) scale(.33) rotate(-6)"/>
+<use href="#scrap" transform="translate(1314 288) rotate(6)"/>
+<use href="#scrap" transform="translate(1364 273) rotate(52) scale(.64)"/>
+<use href="#shell" transform="translate(1346 562) scale(.21) rotate(38)"/>
+<use href="#scrap" transform="translate(1169 590) rotate(22) scale(.35)"/>
+<use href="#scrap" transform="translate(1370 546) rotate(48) scale(.67)"/>
+<use href="#scrap" transform="translate(1278 542) rotate(-11) scale(.28)"/>
+<use href="#scrap" transform="translate(971 648) rotate(78) scale(.24)"/>
+<use href="#shell" transform="translate(366 655) rotate(-47) scale(.29)"/>
+<use href="#scrap" transform="translate(395 637) rotate(22) scale(.47)"/>
+<use href="#scrap" transform="translate(332 677) rotate(93) scale(.56)"/>
+<use href="#scrap" transform="translate(294 697) rotate(66)"/>
+</svg>

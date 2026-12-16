@@ -9,8 +9,25 @@ const chaseDir = new THREE.Vector3();
 const leadPoint = new THREE.Vector3();
 
 const escorts = [
-  [ENEMIES.ram, ENEMIES.spitter, ENEMIES.crawler, ENEMIES.wretch, ENEMIES.husk, ENEMIES.spitter, ENEMIES.crawler],
-  [ENEMIES.bulwark, ENEMIES.spitter, ENEMIES.husk, ENEMIES.ram, ENEMIES.spitter, ENEMIES.wretch, ENEMIES.crawler, ENEMIES.crawler],
+  [
+    ENEMIES.ram,
+    ENEMIES.spitter,
+    ENEMIES.crawler,
+    ENEMIES.wretch,
+    ENEMIES.husk,
+    ENEMIES.spitter,
+    ENEMIES.crawler,
+  ],
+  [
+    ENEMIES.bulwark,
+    ENEMIES.spitter,
+    ENEMIES.husk,
+    ENEMIES.ram,
+    ENEMIES.spitter,
+    ENEMIES.wretch,
+    ENEMIES.crawler,
+    ENEMIES.crawler,
+  ],
 ];
 
 export class Behavior {
@@ -155,6 +172,7 @@ export class Behavior {
               e.state = 'lunge';
               e.stateT = RAM.duration;
               e.lungeHit = false;
+              e.tread?.copy(e.pos);
             } else {
               e.state = 'lunge';
               e.stateT = 0.28;
@@ -187,6 +205,7 @@ export class Behavior {
               sfx.slamWarn();
               break;
             }
+            if (e.tread && !e.frenzied) this.g.hazards.traceRam(e.tread, e.pos);
           }
           if (e.stateT <= 1e-8) {
             e.state = 'recover';

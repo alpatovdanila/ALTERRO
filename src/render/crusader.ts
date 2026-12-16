@@ -1,5 +1,5 @@
 import { projectSkylight } from './skylight';
-import { getTexLib } from './textures';
+import { getTexLib, trimAtlas, trimReady } from './textures';
 import * as T from 'three';
 import { loadModel } from './models';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -11,7 +11,7 @@ import { fbmField } from './noise';
 // Bake the surface properties into the geometry once. All of the independent
 // pivots use the same material and can share both the shadow and color shader.
 let armor: T.Object3D;
-export const suitReady = loadModel('marine').then(({ scene }) => {
+export const suitReady = Promise.all([loadModel('marine'), trimReady]).then(([{ scene }]) => {
   armor = scene.getObjectByName('Pelvis')!;
   const joints: T.Group[] = [];
   armor.traverse((o) => {
@@ -66,10 +66,11 @@ function finishArmor(accent: number, energy: number) {
     projectSkylight(s);
     s.uniforms.enamel = { value: new T.Color(accent) };
     s.uniforms.relay = { value: new T.Color(energy) };
+    s.uniforms.trimAtlas = { value: trimAtlas };
     s.uniforms.wear = { value: wear };
     s.uniforms.scratch = { value: getTexLib().rust };
     s.uniforms.pitting = { value: getTexLib().oxideNormal };
-    const varyings = 'varying vec3 plating, localPoint;\n';
+    const varyings = 'varying vec3 plating, localPoint; varying vec2 trimUv;\n';
     s.vertexShader =
       varyings +
       'attribute vec3 finish;\n' +
@@ -78,12 +79,13 @@ function finishArmor(accent: number, energy: number) {
         `
       #include <begin_vertex>
       plating=finish;
+      trimUv=uv;
       localPoint=position;
     `,
       );
     s.fragmentShader =
       varyings +
-      'uniform sampler2D wear,scratch,pitting; uniform vec3 enamel, relay;\n' +
+      'uniform sampler2D wear,scratch,pitting,trimAtlas; uniform vec3 enamel, relay;\n' +
       s.fragmentShader
         .replace(
           '#include <color_fragment>',
@@ -101,6 +103,8 @@ function finishArmor(accent: number, energy: number) {
         vec3 coat=abs(plating.z-1.)<.1?enamel:diffuseColor.rgb;
         float dirt=smoothstep(.07,.53,noise+.12*g);
         diffuseColor.rgb=mix(coat*mix(.36,1.12,dirt)*(.64+.32*g+.32*flake),vec3(.39,.376,.355),nick*.72);
+        vec3 relief=texture2D(trimAtlas,trimUv).rgb;
+        diffuseColor.rgb*=relief.b*1.25;
         if(abs(plating.z-2.)<.1) totalEmissiveRadiance+=vec3(4.,.55,.055);
         if(abs(plating.z-3.)<.1) totalEmissiveRadiance+=relay*3.;
       `,
@@ -124,7 +128,12 @@ function finishArmor(accent: number, energy: number) {
       `
         #include <normal_fragment_maps>
         vec2 roughEdge=texture2D(pitting,patchUv).rg*2.-1.;
-        normal=normalize(normal+vec3(roughEdge,.0)*.24);
+        vec3 dx=dFdx(-vViewPosition), dy=dFdy(-vViewPosition);
+        vec2 du=dFdx(trimUv), dv=dFdy(trimUv);
+        vec3 t=dx*dv.y-dy*du.y, b=dy*du.x-dx*dv.x;
+        float scale=sign(du.x*dv.y-du.y*dv.x)*inversesqrt(max(1.e-14,max(dot(t,t),dot(b,b))));
+        vec2 bevel=(relief.rg-.502)*1.78;
+        normal=normalize(normal+(t*bevel.x+b*bevel.y)*scale+vec3(roughEdge,.0)*.16);
     `,
     );
     s.fragmentShader = s.fragmentShader.replace(
@@ -238,6 +247,10 @@ export function buildPlayer(relicColor: number, trait?: TraitId, accent = 0x4568
     root,
     relicMat,
     pose,
+    launchPoint(side: number, out: T.Vector3) {
+      // Centers of the two recessed vents in build_forge.py, in glTF axes.
+      return pack.localToWorld(out.set(side * 0.188, 0.309, -0.042));
+    },
     dispose() {
       root.removeFromParent();
       relicMat.dispose();

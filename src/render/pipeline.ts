@@ -182,6 +182,46 @@ class FxOverlayPass extends Pass {
   }
 }
 
+export type AntiAlias = 'off' | 'fxaa' | 'msaa2' | 'msaa4';
+
+export function availableAA(gl: WebGL2RenderingContext): AntiAlias[] {
+  // Avoid asking for 2 samples when the driver would round that up to 4.
+  const supports = (format: number) =>
+    Array.from<number>(gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES) ?? []);
+  const color = supports(gl.RGBA16F),
+    depth = supports(gl.DEPTH_COMPONENT24);
+  const modes: AntiAlias[] = ['off', 'fxaa'];
+  for (const n of [2, 4]) if (color.includes(n) && depth.includes(n)) modes.push(n === 2 ? 'msaa2' : 'msaa4');
+  return modes;
+}
+
+// Directional FXAA in the output pass. Estimate perceptual contrast in
+// bounded HDR space, but retain the scene's linear colour until tonemapping.
+const edgeFilter = `
+  float edgeLuma(vec3 c){
+    float y=max(0.,dot(c,vec3(.2126,.7152,.0722)));
+    return sqrt(y/(1.+y));
+  }
+  vec3 fxaa(sampler2D source,vec2 coord,vec2 px,vec3 center){
+    vec2 d=px*.75;
+    float a=edgeLuma(texture2D(source,coord-d).rgb);
+    float b=edgeLuma(texture2D(source,coord+vec2(d.x,-d.y)).rgb);
+    float c=edgeLuma(texture2D(source,coord+vec2(-d.x,d.y)).rgb);
+    float e=edgeLuma(texture2D(source,coord+d).rgb);
+    float l=edgeLuma(center);
+    float low=min(l,min(min(a,b),min(c,e)));
+    float high=max(l,max(max(a,b),max(c,e)));
+    if(high-low<max(.04,.125*high)) return center;
+    vec2 slope=vec2(c+e-a-b,a+c-b-e);
+    float limit=max(.0078125,(a+b+c+e)*.03125);
+    vec2 stepUV=clamp(slope/(min(abs(slope.x),abs(slope.y))+limit),-6.,6.)*px;
+    vec3 inner=.5*(texture2D(source,coord+stepUV/6.).rgb+texture2D(source,coord-stepUV/6.).rgb);
+    vec3 outer=.5*inner+.25*(texture2D(source,coord+.5*stepUV).rgb+texture2D(source,coord-.5*stepUV).rgb);
+    float probe=edgeLuma(outer);
+    return probe<low || probe>high ? inner : outer;
+  }
+`;
+
 // Fold the film curve, edge falloff and impact aberration into the final
 // output pass. UI text is composed separately and remains pixel sharp.
 export class Pipeline {
@@ -190,7 +230,7 @@ export class Pipeline {
   private impact = { value: 0 };
   private edge = { value: new THREE.Vector4() };
   private viewport = { value: new THREE.Vector2() };
-  private texel = { value: new THREE.Vector2() };
+  private texel = { value: new THREE.Vector4() };
 
   get worldSize() {
     return this.composer.readBuffer;
@@ -235,13 +275,16 @@ export class Pipeline {
     film.material.fragmentShader = film.material.fragmentShader
       .replace(
         'uniform sampler2D tDiffuse;',
-        'uniform sampler2D tDiffuse; uniform float impact; uniform vec4 edgePulse; uniform vec2 viewportSize, texel;',
+        'uniform sampler2D tDiffuse; uniform float impact; uniform vec4 edgePulse; uniform vec2 viewportSize; uniform vec4 texel;\n' +
+          edgeFilter,
       )
       .replace(
         '// tone mapping',
         `
         // Bounded detail recovery when upsampling the performance preset.
-        if (texel.x > 0.) {
+        if (texel.z > 0.) {
+          gl_FragColor.rgb=fxaa(tDiffuse,vUv,texel.zw,gl_FragColor.rgb);
+        } else if (texel.x > 0.) {
           vec3 adjacent=texture2D(tDiffuse,vUv+texel.xy).rgb+texture2D(tDiffuse,vUv-texel.xy).rgb
             +texture2D(tDiffuse,vUv+vec2(texel.x,-texel.y)).rgb+texture2D(tDiffuse,vUv-vec2(texel.x,-texel.y)).rgb;
           vec3 detail=gl_FragColor.rgb-.25*adjacent;
@@ -281,10 +324,10 @@ export class Pipeline {
     this.resize(w, h);
   }
 
-  resize(w: number, h: number, budget = Infinity, antialias = false, occlusion = true) {
+  resize(w: number, h: number, budget = Infinity, antialias: AntiAlias = 'off', occlusion = true) {
     this.gtao.enabled = occlusion;
     const target = this.composer.readBuffer;
-    const samples = antialias ? 4 : 0;
+    const samples = antialias === 'msaa4' ? 4 : antialias === 'msaa2' ? 2 : 0;
     if (target.samples !== samples) {
       // Changing only MSAA does not resize the target. Release the old
       // framebuffer too, so Three rebuilds it with the requested layout.
@@ -296,7 +339,13 @@ export class Pipeline {
     const scale = Math.min(1, Math.sqrt(budget / (width * height)));
     const x = Math.max(1, Math.round(width * scale)),
       y = Math.max(1, Math.round(height * scale));
-    this.texel.value.set(scale < 1 ? 0.64 / x : 0, scale < 1 ? 0.64 / y : 0);
+    const edge = antialias === 'fxaa';
+    this.texel.value.set(
+      scale < 1 ? 0.64 / x : 0,
+      scale < 1 ? 0.64 / y : 0,
+      edge ? 1 / x : 0,
+      edge ? 1 / y : 0,
+    );
     this.composer.setSize(x, y);
   }
 

@@ -7,6 +7,8 @@
  * node tools/balance.mjs --difficulty nightmare --bots expert --retries 2
  *
  * node tools/balance.mjs --builds assault,defense,balanced,chaos,chain --bots expert --runs 3
+ * --finale --builds balanced,assault,defense tests 13 picks and a full gauge against both bosses.
+ * --mid --rooms 5,6 compares both rooms with the same six upgrades and empty gauge.
  * --late simulates a very lucky draft entering room 12 with a full gauge.
  * Campaigns keep all earned cards, HP, charge and any remaining resurrections.
  * --rooms instead measures isolated, unupgraded starts with no revive. Avoid
@@ -33,6 +35,8 @@ const { values } = parseArgs({
     trait: { type: 'string', default: 'runandgun' },
     relic: { type: 'string', default: 'overload' },
     rooms: { type: 'string' },
+    finale: { type: 'boolean' },
+    mid: { type: 'boolean' },
     late: { type: 'boolean' },
     limit: { type: 'string', default: '150' },
     url: { type: 'string' },
@@ -56,7 +60,11 @@ const bots = list('bots', ['still', 'reactive', 'expert']);
 const builds = list('builds', ['assault', 'defense', 'balanced', 'chaos', 'chain']);
 const traits = list('trait', ['runandgun', 'twinbarrel']);
 const relics = list('relic', ['overload', 'deadhand']);
-const starts = values.rooms ? values.rooms.split(',').map((r) => integer('room', r, 1, 15)) : [null];
+const starts = values.finale
+  ? [15]
+  : values.rooms
+    ? values.rooms.split(',').map((r) => integer('room', r, 1, 15))
+    : [null];
 const runs = integer('runs', values.runs);
 const seed = integer('seed', values.seed, 0);
 const limit = integer('limit', values.limit);
@@ -154,7 +162,7 @@ async function installBots() {
     }[build];
     if (build === 'balanced' && g.playerHp < g.stats.maxHp * 0.52) priority.unshift('plate');
     const picks = buttons.map((button) => {
-      const card = CARDS.find((c) => c.name === button.querySelector('.c-name').textContent.trim());
+      const card = CARDS.find((c) => c.id === button.dataset.card);
       if (!card) throw Error('Unknown wheel card');
       const index = priority.indexOf(card.id);
       return { button, id: card.id, score: index === -1 ? 100 : index };
@@ -294,7 +302,13 @@ async function installBots() {
         score -= Math.max(0, (expert ? 0.65 : 0.9) - clearance) * (expert ? 72 : 8);
       }
       if (expert) {
-        for (const f of g.burnZones) if (f.hurtsPlayer && distance(tx, tz, f) < f.r + 0.6) score -= 24;
+        // Overlapping trail samples constitute one hazard, even at crossings.
+        for (const f of g.burnZones) {
+          if (f.hurtsPlayer && distance(tx, tz, f) < f.r + 0.6) {
+            score -= 24;
+            break;
+          }
+        }
         for (const p of g.destructibles)
           if (p.kind === 'barrel') score -= Math.max(0, 3.3 - distance(tx, tz, p.pos)) * 4;
       }
@@ -306,39 +320,87 @@ async function installBots() {
     return selected;
   }
 
-  window.runBot = ({ mode, bot, build, trait, relic, seed, start, limit, revive, retries, late }) => {
+  window.runBot = ({
+    mode,
+    bot,
+    build,
+    trait,
+    relic,
+    seed,
+    start,
+    limit,
+    revive,
+    retries,
+    late,
+    mid,
+    finale,
+  }) => {
     steer(dirs[0]);
     if (!api.beginRun(relic, trait, seed, mode)) throw Error('Missing loadout');
     const g = api.game;
     if (g.difficulty !== mode) throw Error('Game did not apply ' + mode);
     if (g.cheatFullUlt) throw Error('Cheats must be disabled');
-    if (late) {
-      // 13 real picks, both Split and both Capacitor ranks. No stat cheats.
-      const draft = [
-        'sharpened',
-        'litany',
-        'crit',
-        'sharpened',
-        'litany',
-        'crit',
-        'sharpened',
-        'litany',
-        'crit',
-        'split',
-        'split',
-        'whetted',
-        'whetted',
-      ];
+    if (late || mid || finale) {
+      // All comparison loadouts are installed through the real card rules.
+      const draft = mid
+        ? ['sharpened', 'litany', 'split', 'burn', 'crit', 'pierce']
+        : finale && build === 'defense'
+          ? [
+              'plate',
+              'plate',
+              'guard',
+              'guard',
+              'adrenal',
+              'adrenal',
+              'sabatons',
+              'sabatons',
+              'leech',
+              'sharpened',
+              'litany',
+              'split',
+              'crit',
+            ]
+          : finale && build === 'balanced'
+            ? [
+                'plate',
+                'sabatons',
+                'crit',
+                'litany',
+                'adrenal',
+                'split',
+                'guard',
+                'burn',
+                'sharpened',
+                'pierce',
+                'whetted',
+                'sharpened',
+                'litany',
+              ]
+            : [
+                'sharpened',
+                'litany',
+                'crit',
+                'sharpened',
+                'litany',
+                'crit',
+                'sharpened',
+                'litany',
+                'crit',
+                'split',
+                'split',
+                'whetted',
+                'whetted',
+              ];
       for (const id of draft) {
         const c = CARDS.find((c) => c.id === id);
-        if (!c.available(g.cardCtx)) throw Error('Invalid late draft ' + id);
+        if (!c.available(g.cardCtx)) throw Error('Invalid draft ' + id);
         g.level++;
         g.stats.damage += LEVEL_DAMAGE;
         g.xpNext = 10 + (g.level - 1) * 18;
         c.apply(g.cardCtx);
       }
-      g.ultCharge = g.ultChargeNeed;
-      g.loadRoom(12);
+      g.ultCharge = mid ? 0 : g.ultChargeNeed;
+      g.loadRoom(mid || finale ? start : 12);
     } else if (start && start !== 1) g.loadRoom(start);
     // A 60 cm wall margin matches constrain() for the player's center.
     const navigation = new FlowField(22.8, 28.8, 0.4);
@@ -482,7 +544,7 @@ async function installBots() {
       if (g.room !== room + 1) throw Error('Transition stalled in room ' + room);
       attempt = 1;
     }
-    return { seed, mode, bot, build, trait, relic, start, late, rooms };
+    return { seed, mode, bot, build, trait, relic, start, late, mid, finale, rooms };
   };
 }
 
@@ -512,8 +574,25 @@ try {
   await p.goto(url, { waitUntil: 'domcontentloaded' });
   await p.waitForSelector('#begin-btn', { timeout: 45000, state: 'attached' });
   await p.evaluate(installBots);
+  if (
+    values.finale &&
+    (values.mid ||
+      values.rooms ||
+      values.late ||
+      builds.some((b) => !['balanced', 'assault', 'defense'].includes(b)))
+  )
+    throw Error('Use --finale alone with balanced, assault or defense');
+  if (values.mid && (!values.rooms || values.late)) throw Error('Use --mid with --rooms, without --late');
   if (!values.json)
-    console.log(starts[0] ? 'Isolated, base stats / no revive' : 'Campaigns with earned upgrades');
+    console.log(
+      values.finale
+        ? 'Boss pair / 13 upgrades / full gauge'
+        : values.mid
+          ? 'Six upgrades / empty gauge'
+          : starts[0]
+            ? 'Isolated, base stats / no revive'
+            : 'Campaigns with earned upgrades',
+    );
 
   if (values.late && values.rooms) throw Error('Choose --late or --rooms');
   const choices = { mode: modes, bot: bots, trait: traits, relic: relics, build: builds, start: starts };
@@ -524,7 +603,16 @@ try {
   for (const scenario of scenarios) {
     for (let i = 0; i < runs; i++) {
       const revive = !scenario.start && !values['no-revive'];
-      const args = { ...scenario, late: !!values.late, seed: seed + i, limit, retries, revive };
+      const args = {
+        ...scenario,
+        late: !!values.late,
+        mid: !!values.mid,
+        finale: !!values.finale,
+        seed: seed + i,
+        limit,
+        retries,
+        revive,
+      };
       const result = await p.evaluate((args) => window.runBot(args), args);
       if (errors.length) throw errors[0];
       if (values.json) {

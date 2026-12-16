@@ -252,9 +252,45 @@ export class Projectiles {
     }
   }
 
+  // A piercing hit still sheds one independent ricochet. Prefer a target
+  // outside the straight bolt's path. If everyone is lined up, retain the
+  // bounce for the next impact instead of hitting the same target twice.
+  private splitRicochet(p: Shot) {
+    const { x, z } = p.pos,
+      speed = p.vel.length();
+    let next: Enemy | undefined,
+      nearest = 81;
+    for (const e of this.g.enemies) {
+      if (e.state === 'spawn' || p.hit.has(e)) continue;
+      const dx = e.pos.x - x,
+        dz = e.pos.z - z,
+        d = dx * dx + dz * dz;
+      if (d >= nearest || !d) continue;
+      if (
+        dx * p.vel.x + dz * p.vel.z > 0 &&
+        Math.abs(dx * p.vel.z - dz * p.vel.x) <= (e.radius + 0.18) * speed
+      )
+        continue;
+      if (!p.pierceObstacles && !losClear(x, z, e.pos.x, e.pos.z, this.g.solidObstacles, 0.1)) continue;
+      next = e;
+      nearest = d;
+    }
+    if (!next) return;
+    const branch = this.spawn(p.kind, x, z, p.vel, 1, p.damage * 0.6, p.life);
+    branch.vel.subVectors(next.pos, p.pos).setY(0).setLength(speed);
+    branch.mesh.rotation.y = Math.atan2(branch.vel.x, branch.vel.z);
+    branch.critical = p.critical;
+    branch.pierceObstacles = p.pierceObstacles;
+    branch.duringUltimate = p.duringUltimate;
+    branch.burnDps = p.burnDps;
+    branch.pierceLeft = branch.ricochetLeft = 0;
+    for (const hit of p.hit) branch.hit.add(hit);
+    p.ricochetLeft--;
+  }
+
   // Resolve the closest contact along the full displacement. A glancing
   // shot can no longer skip a thin prop, or strike a target behind it.
-  private fly(p: Projectile, dt: number) {
+  private fly(p: Shot, dt: number) {
     const { x, z } = p.pos,
       dx = p.vel.x * dt,
       dz = p.vel.z * dt;
@@ -310,6 +346,7 @@ export class Projectiles {
     if (enemy) {
       this.impact(p, enemy);
       if (p.pierceLeft > 0) {
+        if (p.ricochetLeft > 0) this.splitRicochet(p);
         p.pierceLeft--;
         p.damage *= 0.7;
         return true;

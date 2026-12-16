@@ -18,13 +18,14 @@ export class Encounter {
   bossTurn: Enemy | null = null;
   private remaining = 0;
   private quiet = 0;
+  private rams = 0;
   private entrance = 0;
 
   constructor(private g: Game) {}
 
   start(room: number) {
     this.bossTurn = null;
-    this.quiet = 0;
+    this.quiet = this.rams = 0;
     this.entrance = room === 1 ? 3 : 0;
     // Reserve waves follow the opening group.
     this.remaining = room === FINAL_ROOM ? 0 : room <= 2 ? 1 : room <= 9 ? 2 : 3;
@@ -192,6 +193,19 @@ export class Encounter {
       picks.push(ENEMIES.bulwark);
       budget -= ENEMIES.bulwark.cost;
     }
+    // Quarters: force a sidestep in the entrance aisle, then alternate
+    // flanking fire with a second breach. Pay for both from the normal wave.
+    if (n === 6) {
+      const flanker = this.remaining === 1 ? ENEMIES.wretch : ENEMIES.ram;
+      picks.push(ENEMIES.polyp, flanker);
+      budget -= ENEMIES.polyp.cost + flanker.cost;
+      // Easy has no bombardier. Split the sightline across both sides of
+      // the bunks, including the second wave when the player has relocated.
+      if (difficulty === 'normal') {
+        picks.push(ENEMIES.polyp);
+        budget -= ENEMIES.polyp.cost;
+      }
+    }
     if (!reinforcement && n === 14) {
       // the armory opens with three heavies bearing down the racks
       for (let i = 0; i < 3; i++) {
@@ -215,7 +229,7 @@ export class Encounter {
       // Replace one opening ranged slot. Clearing the nest buys the rest of the room.
       const siege =
         !reinforcement &&
-        ([2, 4, 5, 8, 10, 11, 12, 14].includes(n) ||
+        ([2, 4, 5, 6, 8, 10, 11, 12, 14].includes(n) ||
           (difficulty === 'nightmare' && [3, 7, 9, 13].includes(n)));
       const nest = n === 10 || n === 12 || n === 14 ? ENEMIES.incendiary : ENEMIES.bombardier;
       picks.push(siege ? nest : ENEMIES.spitter, n < 4 ? ENEMIES.polyp : ENEMIES.crawler);
@@ -231,6 +245,7 @@ export class Encounter {
       budget -= def.cost;
     }
 
+    let hasFireRam = this.g.enemies.some((e) => e.def.fireTrail);
     const placed: { x: number; z: number }[] = [];
     for (const pick of picks) {
       const fixed = pick.speed === 0;
@@ -264,7 +279,12 @@ export class Encounter {
       }
       if (!valid) continue;
       placed.push({ x, z });
-      const e = this.g.spawnEnemy(def, x, z);
+      // Introduce the variant in Machinery. Replace the second, fifth, ...
+      // successful ram placements without touching budgets or the spawn RNG.
+      // Never overlap two incendiary rams across incoming waves.
+      const upgrade = n >= 9 && def === ENEMIES.ram && this.rams++ % 3 === 1 && !hasFireRam;
+      if (upgrade) hasFireRam = true;
+      const e = this.g.spawnEnemy(upgrade ? ENEMIES.fireRam : def, x, z);
       if (def.behavior === 'artillery') e.attackCd = (this.g.rules.interval * 0.54) / rules.cooldown;
       if (reinforcement) {
         e.aggroed = true;

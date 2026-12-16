@@ -44,7 +44,12 @@ void main(){
   float wave=exp(-abs(sweep-charge)*42.);
   float mottling=clamp(.45+texture2D(grain,deck*.26).r*2.7,.58,1.);
   float a=fill*((.022+.091*charge)*mix(.64,1.22,falloff)+.29*stripes+.26*wave+.33*dashed)*mottling;
-  if(incendiary){
+  if(incendiary && lane){
+    // Moving chevrons distinguish the burning centerline from a normal ram.
+    float flash=fract((p.y+.30*abs(p.x))*3.5-charge*2.);
+    float arrow=(1.-smoothstep(.032,.086,abs(flash-.5)))*(1.-smoothstep(.34,.52,abs(p.x)));
+    a+=fill*(.72*arrow+.10*(1.-smoothstep(.38,.54,abs(p.x))))*mottling;
+  } else if(incendiary){
     float teeth=smoothstep(.04,.3,cos(marks*.5));
     a+=fill*teeth*.54*(1.-smoothstep(.012,.036+aa,abs(r-.73)));
   }
@@ -124,7 +129,8 @@ export class Telegraphs {
   update() {
     this.count = 0;
     this.spore.visible = false;
-    for (const { source, origin, pos, time, flight, warning, radius, friendly, fireSeconds } of this.g.hazards.strikes) {
+    for (const { source, origin, pos, time, flight, warning, radius, friendly, fireSeconds } of this.g.hazards
+      .strikes) {
       const progress = 1 - time / warning;
       const ink = friendly ? 0x7becb2 : fireSeconds ? 0xffad29 : 0xff5418;
       const disk = this.mark(pos, radius, progress, friendly || fireSeconds ? ink : 0xff3518);
@@ -172,7 +178,16 @@ export class Telegraphs {
           );
           if (t < 1) d *= t;
         }
-        this.mark(e.pos, e.radius + 0.5, 1 - e.stateT / RAM.windup, 0xff631f, e.lungeDir, d);
+        const hot = !!e.def.fireTrail;
+        const lane = this.mark(
+          e.pos,
+          e.radius + 0.5,
+          1 - e.stateT / RAM.windup,
+          hot ? 0xffad29 : 0xff631f,
+          e.lungeDir,
+          d,
+        );
+        lane.material.uniforms.incendiary.value = hot;
       }
     }
     for (let i = this.count; i < this.marks.length; i++) this.marks[i].visible = false;

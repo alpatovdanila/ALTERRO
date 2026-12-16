@@ -139,7 +139,7 @@ function wreckage(root: T.Group, kit: T.Group, rng: Rng, vents: RoomBuild['vents
   for (const s of [-1, 1]) {
     for (let i = 0; i < 18; i++) {
       const r = rng.range(1.22, 2.39);
-      const x = s * rng.range(13.45, 16.3);
+      const x = s * (13.55 + r * 1.35 + rng.range(0, 1.65));
       const z = -16 + i * 1.91;
       const rock = part(kit, rockGeo(i), basalt, x, r * 0.38, z, r, r * rng.range(0.62, 1.3), r);
       rock.rotation.y = rng.range(-3, 3);
@@ -152,7 +152,7 @@ function wreckage(root: T.Group, kit: T.Group, rng: Rng, vents: RoomBuild['vents
     }
     // A fractured turbine at the landing site.
     if (s === 1 || kit.userData.heavy) continue;
-    const turbine = salvage(root, 'Nacelle', s * 13.15, 1.12, 9 + s * 1.5, -0.41 * s);
+    const turbine = salvage(root, 'Nacelle', s * 15.58, 1.12, 9 + s * 1.5, -0.41 * s);
     turbine.scale.setScalar(1.83);
     turbine.rotation.x = -0.37;
     turbine.rotation.z = s * 0.62;
@@ -160,8 +160,8 @@ function wreckage(root: T.Group, kit: T.Group, rng: Rng, vents: RoomBuild['vents
     vents.push({ pos: turbine.position.clone().add(new T.Vector3(-s, 0, 1.57)), kind: 'fire', rate: 11 });
   }
   for (let i = 0; i < 95; i++) {
-    const x = rng.range(-13, 13),
-      z = rng.range(-15, 16);
+    const x = rng.range(-10.92, 10.92),
+      z = rng.range(-14.04, 14.04);
     for (let j = 0; j < rng.int(4, 11); j++) {
       const a = x + rng.range(-0.9, 0.9),
         b = z + rng.range(-0.68, 0.68);
@@ -196,13 +196,22 @@ function wreckage(root: T.Group, kit: T.Group, rng: Rng, vents: RoomBuild['vents
         rng.range(0.035, 0.16),
         rng.range(0.05, 0.2),
       );
+      // Keep loose sheet metal on its side of the fault.
+      const shelf = Math.abs(vent.pos.x) < 12;
+      if (shelf)
+        strip.position.set(
+          T.MathUtils.clamp(strip.position.x, -11.68, 11.68),
+          0.04,
+          T.MathUtils.clamp(strip.position.z, -14.67, 14.67),
+        );
+      else strip.position.x = Math.sign(strip.position.x) * Math.max(14.03, Math.abs(strip.position.x));
       strip.rotation.set(rng.range(-0.4, 0.4), rng.range(-3, 3), rng.range(-0.3, 0.3));
     }
   }
   // Guide lights mark the traversable edges without adding an invisible wall.
   for (let i = -13; i <= 13; i += 3.25)
     for (const side of [-1, 1]) {
-      const x = side * 12.06;
+      const x = side * 11.96;
       panelPiece(kit, frame, x, 0.26, i, 0.13, 0.69, 0.14);
       const live = Math.cos(i * 2.39 + side * 2.76 + (kit.userData.heavy ? 1 : 0)) > -0.36;
       panelPiece(kit, live ? warning : dark, x, 0.62, i, 0.129, 0.15, 0.138);

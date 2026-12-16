@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 // Permanent combat doctrines — chosen once before the descent, never traded.
 
 export type TraitId = 'runandgun' | 'twinbarrel';
@@ -12,14 +13,22 @@ export interface TraitDef {
 export const TRAITS: TraitDef[] = [
   {
     id: 'runandgun',
-    name: 'Стрельба на бегу',
-    short: 'Позволяет вести огонь в движении.',
+    get name() {
+      return t('trait.runandgun');
+    },
+    get short() {
+      return t('trait.runandgunHint');
+    },
     cssColor: '#e8a13c',
   },
   {
     id: 'twinbarrel',
-    name: 'Двойной ствол',
-    short: 'Два снаряда за выстрел.',
+    get name() {
+      return t('trait.twinbarrel');
+    },
+    get short() {
+      return t('trait.twinbarrelHint');
+    },
     cssColor: '#c8503c',
   },
 ];

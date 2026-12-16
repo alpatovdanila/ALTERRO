@@ -1,11 +1,20 @@
+import { t, type TextId } from '../i18n';
 // Per-run ranks are part of the room checkpoint. Neither a stale choice nor
 // a duplicated input may grant a one-off effect twice.
 export type Rarity = 'common' | 'honed' | 'consecrated' | 'forbidden';
 export const RARITY_LABEL: Record<Rarity, string> = {
-  common: 'ШТАТНАЯ',
-  honed: 'УСИЛЕННАЯ',
-  consecrated: 'РЕДКАЯ',
-  forbidden: 'ЭКСПЕРИМЕНТАЛЬНАЯ',
+  get common() {
+    return t('upgrade.common');
+  },
+  get honed() {
+    return t('upgrade.honed');
+  },
+  get consecrated() {
+    return t('upgrade.consecrated');
+  },
+  get forbidden() {
+    return t('upgrade.forbidden');
+  },
 };
 const RARITY_WEIGHT: Record<Rarity, number> = {
   common: 100,
@@ -53,8 +62,8 @@ function card(
   group: CardDef['group'],
   rarity: Rarity,
   cap: number,
-  name: string,
-  desc: string,
+  name: TextId,
+  desc: TextId,
   install?: (s: PlayerStats, c: CardContext) => void,
 ): CardDef {
   const available = (c: CardContext) => (c.ranks[id] ?? 0) < cap;
@@ -63,8 +72,12 @@ function card(
     group,
     rarity,
     cap,
-    name,
-    desc,
+    get name() {
+      return t(name);
+    },
+    get desc() {
+      return t(desc);
+    },
     available,
     apply(c) {
       if (!available(c)) return;
@@ -75,157 +88,54 @@ function card(
 }
 
 export const CARDS: CardDef[] = [
-  card('sharpened', 'attack', 'common', 3, 'Ударное ядро', '+3 к базовому урону выстрела.', (s) => {
+  card('sharpened', 'attack', 'common', 3, 'card.sharpened', 'card.sharpenedHint', (s) => {
     s.damage += 3;
   }),
-  card(
-    'litany',
-    'attack',
-    'common',
-    3,
-    'Быстрый затвор',
-    '+0,3 залпа в секунду к базовому темпу стрельбы.',
-    (s) => {
-      s.fireRate += 0.3;
-    },
-  ),
-  card(
-    'crit',
-    'attack',
-    'honed',
-    3,
-    'Баллистический сканер',
-    'Шанс нанести двойной урон растёт на 10% за ранг.',
-    (s) => {
-      s.critChance += 0.1;
-    },
-  ),
-  card(
-    'pierce',
-    'attack',
-    'honed',
-    1,
-    'Сквозной выстрел',
-    'Пробивает одного врага. Сохраняет 70% урона.',
-    (s) => {
-      s.pierce = 1;
-    },
-  ),
-  card(
-    'ricochet',
-    'attack',
-    'consecrated',
-    1,
-    'Рикошет',
-    'После попадания летит к соседней цели с 60% урона.',
-    (s) => {
-      s.ricochet = 1;
-    },
-  ),
-  card(
-    'burn',
-    'attack',
-    'honed',
-    1,
-    'Зажигательные снаряды',
-    'Огонь наносит 6 урона в секунду. Каждое попадание продлевает горение до 3 секунд.',
-    (s) => {
-      s.burnDps = 6;
-    },
-  ),
-  card(
-    'split',
-    'attack',
-    'consecrated',
-    2,
-    'Расщепление',
-    'Два снаряда по 70% урона вместо одного. На втором ранге — три по 52%.',
-    (s) => {
-      s.multishot++;
-    },
-  ),
-  card(
-    'opening',
-    'attack',
-    'honed',
-    1,
-    'Первый натиск',
-    '+25% урона снарядов по целям со здоровьем выше 70%.',
-    (s) => {
-      s.openingBonus = 0.25;
-    },
-  ),
-  card(
-    'finisher',
-    'attack',
-    'honed',
-    1,
-    'Добивающий импульс',
-    '+40% урона снарядов по целям со здоровьем ниже 30%.',
-    (s) => {
-      s.finisherBonus = 0.4;
-    },
-  ),
-  card(
-    'plate',
-    'support',
-    'common',
-    3,
-    'Усиленная броня',
-    '+18 к запасу здоровья. Сразу восстанавливает 25 здоровья.',
-    (s, c) => {
-      s.maxHp += 18;
-      c.heal(25);
-    },
-  ),
-  card('sabatons', 'support', 'common', 2, 'Сервоприводы', '+0,5 м/с к скорости движения.', (s) => {
+  card('litany', 'attack', 'common', 3, 'card.litany', 'card.litanyHint', (s) => {
+    s.fireRate += 0.3;
+  }),
+  card('crit', 'attack', 'honed', 3, 'card.crit', 'card.critHint', (s) => {
+    s.critChance += 0.1;
+  }),
+  card('pierce', 'attack', 'honed', 1, 'card.pierce', 'card.pierceHint', (s) => {
+    s.pierce = 1;
+  }),
+  card('ricochet', 'attack', 'consecrated', 1, 'card.ricochet', 'card.ricochetHint', (s) => {
+    s.ricochet = 1;
+  }),
+  card('burn', 'attack', 'honed', 1, 'card.burn', 'card.burnHint', (s) => {
+    s.burnDps = 6;
+  }),
+  card('split', 'attack', 'consecrated', 2, 'card.split', 'card.splitHint', (s) => {
+    s.multishot++;
+  }),
+  card('opening', 'attack', 'honed', 1, 'card.opening', 'card.openingHint', (s) => {
+    s.openingBonus = 0.25;
+  }),
+  card('finisher', 'attack', 'honed', 1, 'card.finisher', 'card.finisherHint', (s) => {
+    s.finisherBonus = 0.4;
+  }),
+  card('plate', 'support', 'common', 3, 'card.plate', 'card.plateHint', (s, c) => {
+    s.maxHp += 18;
+    c.heal(25);
+  }),
+  card('sabatons', 'support', 'common', 2, 'card.sabatons', 'card.sabatonsHint', (s) => {
     s.moveSpeed += 0.5;
   }),
-  card('whetted', 'support', 'honed', 2, 'Конденсатор', '+12% к базовой скорости зарядки суперспособности.', (s) => {
+  card('whetted', 'support', 'honed', 2, 'card.whetted', 'card.whettedHint', (s) => {
     s.chargeRateBonus += 0.12;
   }),
   // The acquired rank itself is a ticket. Spending it survives room retries.
-  card(
-    'rebirth',
-    'support',
-    'consecrated',
-    1,
-    'Полевой реаниматор',
-    '+1 воскрешение с полным здоровьем до конца операции.',
-  ),
-  card(
-    'leech',
-    'support',
-    'forbidden',
-    1,
-    'Регенератор',
-    'Возвращает в виде здоровья 1% нанесённого оружием урона.',
-    (s) => {
-      s.lifesteal = 0.01;
-    },
-  ),
-  card(
-    'guard',
-    'support',
-    'honed',
-    2,
-    'Демпфер',
-    '−40% урона от первого удара в секторе. На втором ранге защищает от двух ударов.',
-    (s) => {
-      s.guardHits++;
-    },
-  ),
-  card(
-    'adrenal',
-    'support',
-    'consecrated',
-    2,
-    'Автоинъектор',
-    'Если после удара осталось менее 50% здоровья, лечит на 12 за ранг. Раз за сектор.',
-    (s) => {
-      s.emergencyHeal += 12;
-    },
-  ),
+  card('rebirth', 'support', 'consecrated', 1, 'card.rebirth', 'card.rebirthHint'),
+  card('leech', 'support', 'forbidden', 1, 'card.leech', 'card.leechHint', (s) => {
+    s.lifesteal = 0.01;
+  }),
+  card('guard', 'support', 'honed', 2, 'card.guard', 'card.guardHint', (s) => {
+    s.guardHits++;
+  }),
+  card('adrenal', 'support', 'consecrated', 2, 'card.adrenal', 'card.adrenalHint', (s) => {
+    s.emergencyHeal += 12;
+  }),
 ];
 
 // Draw a combat and a support option while both are available, then a flex

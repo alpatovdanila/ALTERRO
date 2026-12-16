@@ -69,7 +69,7 @@ export type Channel = 'music' | 'effects' | 'ambience';
 function preferences() {
   const values = {
     music: { level: 100, on: true },
-    effects: { level: 100, on: true },
+    effects: { level: 75, on: true },
     ambience: { level: 100, on: true },
   };
   try {
@@ -120,7 +120,7 @@ class SfxEngine {
         this.lowpass.frequency.value = 18000;
         this.master = this.ctx.createGain();
         this.master.gain.value = 0.85;
-        // User levels are independent of ducking, the orbital lock and focus.
+        // User levels are independent of ducking, the missile lock and focus.
         for (const key of Object.keys(this.mix) as Channel[]) {
           const gain = this.ctx.createGain();
           gain.gain.value = this.volume(key) / 100;

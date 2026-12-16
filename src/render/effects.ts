@@ -8,7 +8,9 @@ import type { ZoneVent } from './zones';
 const surface = new T.PlaneGeometry(2, 2);
 // Overscan the glow on both sides of the crest. Even the widest scan
 // fades out inside the annulus, before it reaches any geometric edge.
-const pulseBand = new T.RingGeometry(0.54, 1.24, 128);
+// The shader draws the actual circle. Even at a segment midpoint the
+// outside edge is 1.24 * cos(pi/16) > 1.20, beyond the last visible pixel.
+const pulseBand = new T.RingGeometry(0.54, 1.24, 16);
 const vert = `
   varying vec2 v;
   void main() {
@@ -43,7 +45,7 @@ const circle = `
 
 // Batch flames, vapor and heat into three draws. Static jets stay at the
 // front of the buffer. Burning oil occupies the remaining slots.
-type Burn = { x: number; z: number; r: number; t: number };
+type Burn = { x: number; z: number; r: number; t: number; ramFlame?: number };
 const nozzle = `
   attribute vec4 outlet, flow;
   varying vec2 v;
@@ -149,8 +151,17 @@ class Plumes {
   burn(zones: readonly Burn[]) {
     let count = this.fixed;
     for (const z of zones) {
+      if (count >= this.outlet.count) break;
+      const heat = Math.min(1, z.t * 2.7);
       this.outlet.setXYZW(count, z.x, 0.092, z.z, z.r);
-      this.flow.setXYZW(count++, -1, 0, 1, Math.min(1, z.t * 2.7));
+      this.flow.setXYZW(count++, -1, 0, 1, heat);
+      if (z.ramFlame && count < this.outlet.count) {
+        // One footprint and a curling flame share the existing oil / vent
+        // buffers, turbulence clock and heat pass. No per-patch lights.
+        const h = z.ramFlame;
+        this.outlet.setXYZW(count, z.x, 0.04, z.z, (0.36 + 0.23 * h) * heat);
+        this.flow.setXYZW(count++, h * heat, (h - 1.25) * 0.84, 0.68 + 0.22 * h, 0);
+      }
     }
     this.geo.instanceCount = count;
     if (count > this.fixed) {
@@ -195,8 +206,8 @@ export class Effects {
     private scene: T.Scene,
     clock: T.IUniform<number>,
   ) {
-    // Includes space for the full 1,400-decal oil pool and Pyre.
-    this.flames = new Plumes(scene, fire, 1536, clock, this.marine, this.backdrop);
+    // Reserve room for the oil pool, fixed vents and simultaneous charge trails.
+    this.flames = new Plumes(scene, fire, 2048, clock, this.marine, this.backdrop);
     this.smoke = new Plumes(scene, vapor, 64, clock, this.marine);
   }
 

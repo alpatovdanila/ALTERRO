@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { panelName, spindleName } from './kit';
 import { casting } from './forge';
 
 // The floorplans specify envelope dimensions in metres. Only detailed
@@ -15,11 +16,11 @@ function shared(key: string, build: () => T.BufferGeometry) {
 export function plateGeo(width: number, height: number, depth: number) {
   return shared(['p', width, height, depth].join('/'), () => {
     const name =
-      height > 2 * Math.max(width, depth)
-        ? 'Girder'
-        : Math.min(width, height, depth) > 0.34 && Math.max(width, height, depth) < 5
-          ? 'Hatch'
-          : 'Deck';
+      height <= 2 * Math.max(width, depth) &&
+      Math.min(width, height, depth) > 0.34 &&
+      Math.max(width, height, depth) < 5
+        ? 'Hatch'
+        : panelName(width, height, depth);
     const g = casting(name).clone().scale(width, height, depth);
     g.userData = { panel: { width, height, depth } };
     return g;
@@ -27,7 +28,7 @@ export function plateGeo(width: number, height: number, depth: number) {
 }
 export function spindleGeo(radiusTop: number, radiusBottom: number, height: number, _detail?: number) {
   return shared(['s', radiusTop, radiusBottom, height].join('/'), () => {
-    const g = casting(height < radiusTop ? 'Coupling' : 'Spindle').clone();
+    const g = casting(spindleName(Math.max(radiusTop, radiusBottom), height)).clone();
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const y = p.getY(i);

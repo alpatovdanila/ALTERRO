@@ -82,8 +82,9 @@ export class Game {
     return Math.min(this.recovered, this.ultCharge / this.ultChargeNeed);
   }
   cardRanks: Record<string, number> = {};
-  private hitsInRoom = 0;
-  private injectorUsed = false;
+  private spentGuards = 0;
+  private guardRecovery = 0;
+  private injectorCooldown = 0;
   ultWindupT = 0;
   overloadT = 0;
   shieldHitT = 0;
@@ -105,6 +106,8 @@ export class Game {
     dps: number;
     hurtsPlayer?: boolean;
     incendiary?: boolean;
+    /** Flame height for the ram's trail. Ordinary pools have no vertical jet. */
+    ramFlame?: number;
   }[] = [];
   readonly enemies: Enemy[] = [];
   readonly destructibles: Destructible[] = [];
@@ -214,8 +217,7 @@ export class Game {
     this.clearRoom(bank);
     this.entry = this.snapshot();
     this.room = n;
-    this.hitsInRoom = 0;
-    this.injectorUsed = false;
+    this.spentGuards = this.guardRecovery = this.injectorCooldown = 0;
     this.stats2.room = Math.max(this.stats2.room, n);
     this.roomCleared = false;
     this.fireCd = this.recoil = this.ultWindupT = this.overloadT = this.shieldHitT = 0;
@@ -308,7 +310,7 @@ export class Game {
   }
 
   get canExit() {
-    return this.roomCleared && !this.rewards.pendingLevelUps && !this.hazards.strikes.length;
+    return this.roomCleared && !this.rewards.blocksExit && !this.hazards.strikes.length;
   }
 
   finish(result: 'victory' | 'death') {
@@ -336,6 +338,14 @@ export class Game {
     this.worldTime += dt;
     this.invulnT = Math.max(0, this.invulnT - dt);
     this.hurtCdT = Math.max(0, this.hurtCdT - dt);
+    // Combat time only. A hit resets the clean interval, not the injector.
+    if (this.enemies.length) {
+      if (this.spentGuards && (this.guardRecovery -= dt) <= 1e-8) {
+        this.spentGuards--;
+        this.guardRecovery = 14;
+      }
+      this.injectorCooldown = Math.max(0, this.injectorCooldown - dt);
+    }
     if (!this.ultActive && this.ultWindupT <= 0 && this.recovered < 1) {
       const seconds = this.ultDef.recoverySeconds ?? 12.5;
       this.recovered = Math.min(1, this.recovered + (dt * (1 + this.stats.chargeRateBonus)) / seconds);
@@ -397,7 +407,7 @@ export class Game {
         this.particles.electric(this.playerPos.clone().setY(0.9 + this.rng.next()), 1, 0x4aa0ff);
       }
     }
-    // pull the camera up an extra 10m while Overcharge OR the orbital strike runs
+    // pull the camera up an extra 10m while Overcharge OR the missile salvo runs
     this.stage.setCamLift(Math.max(this.overloadShield ? 10 : 0, this.ultRunner.camLift));
   }
 
@@ -440,6 +450,7 @@ export class Game {
       kb: new THREE.Vector3(),
       lungeDir: new THREE.Vector3(),
       lungeHit: false,
+      tread: def.fireTrail ? new THREE.Vector3() : undefined,
       bileFan,
       mesh,
       hitFlashT: 0,
@@ -491,15 +502,19 @@ export class Game {
 
   damagePlayer(amount: number, dir?: THREE.Vector3) {
     if (this.invulnT > 0 || this.hurtCdT > 0 || this.over) return;
-    if (++this.hitsInRoom <= this.stats.guardHits) amount *= 0.6;
+    if (this.spentGuards < this.stats.guardHits) {
+      this.spentGuards++;
+      amount *= 0.6;
+    }
+    this.guardRecovery = 14;
     this.playerHp -= amount;
     if (
       this.stats.emergencyHeal &&
-      !this.injectorUsed &&
+      this.injectorCooldown <= 1e-8 &&
       this.playerHp > 0 &&
       this.playerHp < this.stats.maxHp / 2
     ) {
-      this.injectorUsed = true;
+      this.injectorCooldown = 30;
       this.playerHp += this.stats.emergencyHeal;
     }
     this.hurtCdT = 0.45;
@@ -553,7 +568,7 @@ export class Game {
       this.facing = Math.atan2(mv.x, mv.z);
 
       if (this.trait !== 'runandgun' && this.overloadT <= 0) {
-        this.fireCd = Math.max(this.fireCd, 0.12); // brief settle before firing resumes
+        this.fireCd = Math.max(this.fireCd, 0.08); // brief settle before firing resumes
       }
       this.stepT -= dt;
       if (this.stepT <= 0) {

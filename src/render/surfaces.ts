@@ -1,3 +1,4 @@
+import { onLanguage } from '../i18n';
 import { projectSkylight } from './skylight';
 import * as T from 'three';
 import { Rng } from '../core/rng';
@@ -101,14 +102,22 @@ export class Surfaces {
         tile: this.tile,
       });
       shader.vertexShader =
-        'varying vec2 worldXZ;\n' +
+        'varying vec2 worldXZ, surfaceXZ;\n' +
         shader.vertexShader.replace(
           '#include <begin_vertex>',
-          '#include <begin_vertex>\n worldXZ=(modelMatrix*vec4(position,1.)).xz;',
+          `
+            #include <begin_vertex>
+            worldXZ=(modelMatrix*vec4(position,1.)).xz;
+            #ifdef USE_COLOR
+              surfaceXZ=(uv-.5)*vec2(72.,-84.);
+            #else
+              surfaceXZ=worldXZ;
+            #endif
+          `,
         );
       shader.fragmentShader =
         `
-        varying vec2 worldXZ;
+        varying vec2 worldXZ, surfaceXZ;
         uniform sampler2D paint, grit, gritNormal, gritFinish, oxide;
         ${finishSource}
         uniform float theme;
@@ -125,17 +134,17 @@ export class Surfaces {
 
           // Project wear independently of the plate layout. Avoid phase
           // locking the dirt to either the deck seams or the soil outside.
-          vec2 gritUV=mat2(.84,-.54,.54,.84)*worldXZ*.193;
+          vec2 gritUV=mat2(.84,-.54,.54,.84)*surfaceXZ*.193;
           vec3 coating,profile;
           vec2 origin = vec2(.5);
           // Keep the main traffic lane between parallel slotted drains.
           if(theme==4. || theme==8. || theme==9.) origin.x=.25;
           if(theme==3. || theme==5. || theme==10.) origin.y=.25;
-          sampleFinish(worldXZ/lining.z+origin,false,coating,profile);
+          sampleFinish(surfaceXZ/lining.z+origin,false,coating,profile);
           vec3 gritColor=texture2D(grit,gritUV).rgb;
           vec2 relief=texture2D(gritNormal,gritUV).rg*2.-1.;
-          vec3 pitting=texture2D(oxide,worldXZ*.087+relief*.019).rgb;
-          float cloud=texture2D(grit,worldXZ*.037+relief*.017).r;
+          vec3 pitting=texture2D(oxide,surfaceXZ*.087+relief*.019).rgb;
+          float cloud=texture2D(grit,surfaceXZ*.037+relief*.017).r;
           float wet=1.-smoothstep(.085,.146,cloud+gritColor.g*.16);
           float scour=smoothstep(.063,.31,gritColor.r);
           float chips=smoothstep(.12,.33,pitting.g);
@@ -161,6 +170,14 @@ export class Surfaces {
             diffuseColor.rgb*=mix(vec3(1.),coating*3.1,theme==1.?.32:.56);
             polish=gritAR.g;
             slope=relief*.44+profile.rg*.58;
+            // Blackened soil just inside the drop. Leave a broad intact
+            // strip on the way to the airlock.
+            float bridge=step(worldXZ.y,-11.)*(1.-smoothstep(1.6,2.4,abs(worldXZ.x)));
+            float rim=min(12.-abs(worldXZ.x),15.-abs(worldXZ.y));
+            float ashBand=(1.-bridge)*(1.-smoothstep(.0,.68,rim+.21*(scour-.5)));
+            diffuseColor.rgb*=1.-ashBand*.58;
+            totalEmissiveRadiance+=vec3(.118,.028,.004)*ashBand*scour;
+
           }else{
             float weathering=lining.w;
             wet*=weathering;
@@ -208,6 +225,21 @@ export class Surfaces {
           diffuseColor.rgb=mix(diffuseColor.rgb,marks,ink.a*mix(legibility,1.,bright));
           diffuseColor.rgb*=shadow*(1.-.36*wet);
         `,
+          )
+          .replace(
+            '#include <color_fragment>',
+            `
+            #ifdef USE_COLOR
+              // Only the outdoor skirt has vertex data. Broken ribs and
+              // pockets of clinker occlude the hot material below the shelf.
+              float fire=vColor.r*(.19+scour*.58+.33*chips);
+              float ember=vColor.b*smoothstep(.03,.24,gritColor.g+.13*relief.x);
+              diffuseColor.rgb*=vColor.g;
+              wet*=1.-vColor.b;
+              totalEmissiveRadiance+=fire*vec3(.87,.098,.008)+
+                  ember*fire*vec3(2.45,.49,.032);
+            #endif
+          `,
           )
           .replace(
             '#include <roughnessmap_fragment>',
@@ -308,8 +340,6 @@ export class Surfaces {
         c.fillStyle = lightFloor ? '#142938ba' : room === 6 ? '#dfb87b91' : '#c4d2da6e';
         c.font = '900 2.45px Arial';
         c.fillText(code, 0, z);
-        c.font = 'bold .38px Arial';
-        c.fillText(zone.name.toUpperCase(), 0, z + 0.55, 4);
         c.fillStyle = color;
         c.fillRect(-1.3, z - 2.11, 2.6, 0.09);
       }
@@ -368,6 +398,24 @@ export class Surfaces {
     for (let i = 0; i < 38; i++)
       stain(rng.range(-12, 12), rng.range(-15, 15), rng.range(0.5, 2.65), rng.range(0.08, 0.36));
     const mask = new T.CanvasTexture(canvas);
+    // Each cached floor owns one label. Preserve grime underneath when the
+    // player switches language without rebuilding the room or its collision.
+    if (!zone.outdoor) {
+      const y = (room === 11 ? 10.7 : 8.8) + 0.55,
+        top = Math.floor(720 + 48 * y) - 23;
+      const under = c.getImageData(474, top, 204, 32);
+      onLanguage(() => {
+        c.putImageData(under, 474, top);
+        c.save();
+        c.setTransform(48, 0, 0, 48, 576, 720);
+        c.font = 'bold .38px Arial';
+        c.textAlign = 'center';
+        c.fillStyle = [4, 7, 8, 11, 13].includes(room) ? '#142938ba' : room === 6 ? '#dfb87b91' : '#c4d2da6e';
+        c.fillText(zone.name.toUpperCase(), 0, y, 4);
+        c.restore();
+        mask.needsUpdate = true;
+      });
+    }
     mask.colorSpace = T.SRGBColorSpace;
     mask.anisotropy = 4;
     this.masks.set(key, mask);

@@ -105,7 +105,10 @@ export async function checkCombat() {
   g.fireCd = 0;
   a.input.ultimatePressed = true;
   a.step(1);
-  expect(g.overloadShield && g.actors.overloadGlow.visible && !shots.projectiles.length, 'Late activation shield');
+  expect(
+    g.overloadShield && g.actors.overloadGlow.visible && !shots.projectiles.length,
+    'Late activation shield',
+  );
   shots.fireMortar(target, g.playerPos);
   shots.projectiles[0].pos.z = g.playerPos.z - 1.12;
   a.step(1);
@@ -181,6 +184,40 @@ export async function checkCombat() {
   expect(g.playerHp === 47, 'New room did not reset defenses');
 
   reset('hard');
+  grant('guard');
+  grant('adrenal');
+  const cooldownTarget = spawn('bulwark', -8, -4);
+  cooldownTarget.state = 'stun';
+  cooldownTarget.stateT = 90;
+  g.damagePlayer(90);
+  expect(g.playerHp === 58, 'Initial protection');
+  a.step(14 * 60);
+  g.damagePlayer(20);
+  expect(g.playerHp === 46, 'Guard recharge or early injector');
+  a.step(16 * 60);
+  g.damagePlayer(20);
+  expect(g.playerHp === 46, 'Injector recharge');
+  result.longFightDefense = true;
+  reset('hard', 'twinbarrel');
+  const pursuit = spawn('bulwark', 0, 1);
+  pursuit.state = 'stun';
+  pursuit.stateT = 20;
+  g.fireCd = 0;
+  key('KeyD', true);
+  a.step(10);
+  key('KeyD', false);
+  a.step(3);
+  expect(!shots.count, 'Twin barrels fired without settling');
+  a.step(1);
+  expect(shots.count === 2, 'Twin barrels did not resume');
+  result.plantTicks = 4;
+  let tris = 0;
+  g.actors.playerMesh.root.traverse((m) => {
+    if (m.isMesh) tris += (m.geometry.index?.count ?? m.geometry.attributes.position.count) / 3;
+  });
+  expect(tris <= 15000 && tris > 0, 'Marine triangle budget with twin pods and both shields: ' + tris);
+  result.marineTriangles = tris;
+  reset('hard');
   const artillery = spawn('bombardier', 0, 0);
   artillery.attackCd = 9;
   a.step(29);
@@ -206,7 +243,10 @@ export async function checkCombat() {
   a.step(48);
   expect(g.playerHp === 100 && g.hazards.strikes[0] === shell, 'Shell landed too early');
   a.step(1);
-  expect(!g.hazards.strikes.length && g.canExit && g.playerHp === 100 - g.rules.artilleryDamage, 'Missing impact');
+  expect(
+    !g.hazards.strikes.length && g.canExit && g.playerHp === 100 - g.rules.artilleryDamage,
+    'Missing impact',
+  );
   a.step(40);
   expect(g.playerHp === 100 - g.rules.artilleryDamage && !g.actors.warnings.spore.visible, 'Repeated impact');
   result.airborneStrike = true;
@@ -223,8 +263,13 @@ export async function checkCombat() {
   a.step(50);
   const patch = g.burnZones[0];
   expect(
-    g.playerHp === 100 && patch?.hurtsPlayer && patch.incendiary && patch.t > 3.95 &&
-      patch.x === 0 && patch.z === 6 && patch.r === g.rules.radius,
+    g.playerHp === 100 &&
+      patch?.hurtsPlayer &&
+      patch.incendiary &&
+      patch.t > 3.95 &&
+      patch.x === 0 &&
+      patch.z === 6 &&
+      patch.r === g.rules.radius,
     'Missing incendiary patch, or hit outside the marked radius',
   );
   g.playerPos.x = 0;
@@ -243,6 +288,77 @@ export async function checkCombat() {
   a.step(1);
   expect(!g.burnZones.length && g.playerHp === 94, 'Fire or damage persisted after expiration');
   result.incendiary = true;
+
+  // A ram leaves a narrow strip where it has already passed. Kill it
+  // mid-run and cross the surviving wake from the safe side.
+  reset('hard');
+  const tracer = spawn('fireRam', 0, -5);
+  a.step(1);
+  g.playerPos.x = 2;
+  a.step(53);
+  expect(g.actors.warnings.marks[0].material.uniforms.incendiary.value, 'Missing fire lane warning');
+  expect(tracer.state === 'windup' && !g.burnZones.length, 'Windup set the lane on fire');
+  a.step(44);
+  const trail = g.burnZones.filter((z) => z.ramFlame);
+  expect(
+    trail.length >= 12 && trail.length <= 16 && g.playerHp === 100,
+    'Missing ram wake or hit after sidestep',
+  );
+  expect(
+    trail.every(
+      (z, i) =>
+        Math.abs(z.x) < 0.001 &&
+        z.z >= -5 &&
+        z.z < tracer.pos.z &&
+        (!i || (z.z - trail[i - 1].z < z.r * 1.1 && z.t > trail[i - 1].t)),
+    ),
+    'Trail gap, overshoot or wrong fade order',
+  );
+  expect(tracer.hp === tracer.maxHp && !tracer.burnT, 'Ram ignited itself');
+  const tail = trail[0],
+    head = trail.at(-1),
+    spot = trail[5];
+  g.damageEnemy(tracer, tracer.hp, 'player');
+  g.playerPos.set(spot.r + 0.01, 0, spot.z);
+  a.step(1);
+  expect(
+    g.playerHp === 100 && g.burnZones.length === trail.length,
+    'Fire outside wake or disappeared on kill',
+  );
+  g.playerPos.x = 0;
+  a.step(4);
+  expect(g.playerHp === 94, 'Overlapping fuel stacked or did not burn');
+  g.playerPos.x = 2;
+  a.step(Math.ceil(tail.t * 60) + 1);
+  expect(!g.burnZones.includes(tail) && g.burnZones.includes(head), 'Trail failed to cool tail first');
+  a.step(60);
+  expect(g.burnZones.length === 0 && g.playerHp === 94, 'Ram fire persisted');
+  reset();
+  g.obstacles = [{ x: 0, z: 0, r: 0.9 }];
+  const blocked = spawn('fireRam', 0, -5);
+  a.step(85);
+  expect(
+    blocked.state === 'stun' && g.burnZones.length > 0 && g.burnZones.every((z) => z.z + z.r <= -0.9),
+    'Ram ignited cover or its far side',
+  );
+  g.restartRoom();
+  expect(!g.burnZones.length, 'Wake leaked into retry');
+  result.ramTrail = trail.length;
+  for (const mode of ['normal', 'hard', 'nightmare']) {
+    reset(mode);
+    g.loadRoom(6, false);
+    expect(!g.enemies.some((e) => e.def.fireTrail), 'Early fire ram');
+    g.loadRoom(14, false);
+    const mix = () => g.enemies.filter((e) => e.def.behavior === 'charger').map((e) => e.def.id);
+    expect(
+      mix().filter((id) => id === 'fireRam').length === 1 && mix().filter((id) => id === 'ram').length >= 2,
+      'Missing ram mix on ' + mode,
+    );
+    g.restartRoom();
+    expect(mix()[1] === 'fireRam', 'Variant order changed on retry');
+    g.encounter.spawnWave(true);
+    expect(mix().filter((id) => id === 'fireRam').length === 1, 'Simultaneous fire rams');
+  }
 
   // An individual machine reaching half health combines its normal move with
   // a fixed strike. Its partner keeps circling, even after the initial slam.
@@ -265,14 +381,21 @@ export async function checkCombat() {
     a.step(1);
     const mark = g.hazards.strikes[0];
     expect(
-      mark?.source === lead && mark.damage > 0 && !mark.fireSeconds &&
-        lead.boss.attack === 'charge-warn' && !partner.boss.phase2 && partner.boss.attack === 'idle',
+      mark?.source === lead &&
+        mark.damage > 0 &&
+        !mark.fireSeconds &&
+        lead.boss.attack === 'charge-warn' &&
+        !partner.boss.phase2 &&
+        partner.boss.attack === 'idle',
       'Phase two rush or partner turn ' + mode,
     );
     a.step(46);
     expect(lead.boss.attack === 'charging' && mark.origin.z < lead.pos.z, 'Shell followed charging boss');
     a.step(54);
-    expect(!g.hazards.strikes.length && partner.boss.attack === 'idle', 'Rush shell stalled or turn overlapped');
+    expect(
+      !g.hazards.strikes.length && partner.boss.attack === 'idle',
+      'Rush shell stalled or turn overlapped',
+    );
   }
   const [partner, close] = foundry('hard');
   g.encounter.bossTurn = close;
@@ -281,7 +404,9 @@ export async function checkCombat() {
   close.hp = close.maxHp * 0.42;
   a.step(1);
   expect(
-    close.boss.attack === 'slam-warn' && g.hazards.strikes[0]?.source === close && partner.boss.attack === 'idle',
+    close.boss.attack === 'slam-warn' &&
+      g.hazards.strikes[0]?.source === close &&
+      partner.boss.attack === 'idle',
     'Second boss did not combine slam and artillery',
   );
   a.step(50);
@@ -297,14 +422,22 @@ export async function checkCombat() {
     const group = g.enemies.slice(before);
     const ids = group.map((e) => e.def.id);
     expect(
-      before === 6 && group.length === 7 + wave && ids.includes('ram') && ids.includes('wretch') &&
-        ids.filter((id) => id === 'spitter').length === 2 && ids.includes('bulwark') === !!wave,
+      before === 6 &&
+        group.length === 7 + wave &&
+        ids.includes('ram') &&
+        ids.includes('wretch') &&
+        ids.filter((id) => id === 'spitter').length === 2 &&
+        ids.includes('bulwark') === !!wave,
       'Weak boss reinforcements ' + ids,
     );
     for (const e of group) {
-      expect(e.pos.distanceTo(g.playerPos) >= 6.29 && g.enemies.every((other) =>
-        other === e || e.pos.distanceTo(other.pos) >= e.radius + other.radius + 1.14),
-        'Overlapping reinforcements');
+      expect(
+        e.pos.distanceTo(g.playerPos) >= 6.29 &&
+          g.enemies.every(
+            (other) => other === e || e.pos.distanceTo(other.pos) >= e.radius + other.radius + 1.14,
+          ),
+        'Overlapping reinforcements',
+      );
     }
     result.escorts.push(group.length);
   }
@@ -312,19 +445,41 @@ export async function checkCombat() {
   // Perimeter indicators are only for out-of-view shooters.
   reset('hard');
   g.ai.update = () => {};
-  const ranged = ['spitter', 'polyp', 'bombardier', 'incendiary', 'wretch'].map((id, i) => spawn(id, i / 10, -14));
+  const ranged = ['spitter', 'polyp', 'bombardier', 'incendiary', 'wretch'].map((id, i) =>
+    spawn(id, i / 10, -14),
+  );
   spawn('husk', 1, -14);
   a.step(3);
   const contacts = () => [...document.querySelectorAll('#radar>div:not([hidden])')];
   expect(!document.getElementById('bombardier'), 'Legacy artillery label');
-  expect(contacts().map((d) => d.dataset.type).sort().join() === 'artillery,incendiary,ranged,shocker,turret', 'Radar types');
-  const xs = contacts().map((d) => d.getBoundingClientRect().x).sort((a, b) => a - b);
-  expect(xs.every((x, i) => !i || x > xs[i-1] + 16), 'Overlapping bearings');
+  expect(
+    contacts()
+      .map((d) => d.dataset.type)
+      .sort()
+      .join() === 'artillery,incendiary,ranged,shocker,turret',
+    'Radar types',
+  );
+  const xs = contacts()
+    .map((d) => d.getBoundingClientRect().x)
+    .sort((a, b) => a - b);
+  expect(
+    xs.every((x, i) => !i || x > xs[i - 1] + 16),
+    'Overlapping bearings',
+  );
   ranged[0].pos.copy(g.playerPos);
   g.damageEnemy(ranged[1], ranged[1].hp, 'player');
   a.step(2);
   expect(contacts().length === 3, 'Stale or visible radar markers');
   result.radar = true;
+
+  reset('hard');
+  const firstBoss = spawn('foreman', 0, 0),
+    otherBoss = spawn('foreman', 0, 0.1);
+  g.ultRunner.strikeImpact({ e: firstBoss, pos: firstBoss.pos.clone(), el: document.createElement('div') });
+  expect(
+    Math.abs(firstBoss.hp - firstBoss.maxHp * 0.7) < 1e-5 && otherBoss.hp === otherBoss.maxHp,
+    'Adjacent bosses took duplicate salvo hits',
+  );
 
   // Film time advances normally. World time, cooldowns and actors slow together.
   reset();
@@ -332,12 +487,36 @@ export async function checkCombat() {
   dummy.state = 'stun';
   dummy.stateT = 99;
   g.ultRunner.start('deadhand');
-  a.step(42); // 0.7 s scan, then 45 real-time ticks from marking to launch.
+  a.step(1);
+  const salvo = g.stage.salvo;
+  const launch = salvo.origins[0].clone();
+  const vent = g.actors.playerMesh.launchPoint(-1, launch.clone());
+  expect(
+    salvo.shells.count === 1 && launch.distanceTo(vent) < 1e-5 && launch.y > 1.3,
+    'Missile did not launch from backpack',
+  );
+  const y = salvo.shells.instanceMatrix.array[13];
+  salvo.sample(1 / 120);
+  expect(
+    salvo.shells.instanceMatrix.array[13] < y && salvo.shells.instanceMatrix.array[13] > launch.y,
+    'No subframe missile motion',
+  );
+  g.playerPos.x += 1;
+  a.step(11);
+  expect(
+    salvo.shells.instanceMatrix.array[13] > y + 5 && salvo.origins[0].equals(launch),
+    'Launch followed marine or did not rise',
+  );
+  a.step(30); // 0.7 s launch, then 45 real-time ticks from marking to inbound fire.
+  expect(!salvo.shells.visible && !salvo.plumes.visible, 'Stale rocket trail');
   const s = g.ultRunner;
-  expect(s.a.phase === 'lock' && a.sfx.strikeLocked && s.a.marks.length === 1, 'No orbital lock');
+  expect(s.a.phase === 'lock' && a.sfx.strikeLocked && s.a.marks.length === 1, 'No missile lock');
   const t = dummy.stateT;
   a.step(22);
-  expect(s.timeScale < 0.15 && t - dummy.stateT < 0.2 && a.sfx.strikeLocked && !s.a.fired, 'World not slowed');
+  expect(
+    s.timeScale < 0.15 && t - dummy.stateT < 0.2 && a.sfx.strikeLocked && !s.a.fired,
+    'World not slowed',
+  );
   const hold = s.a.t;
   key('Escape', true);
   key('Escape', false);
@@ -351,6 +530,16 @@ export async function checkCombat() {
   expect(s.timeScale === 1 && !a.sfx.strikeLocked && s.a.fired === 1, 'Missile or audio failed to return');
   a.step(16);
   expect(!s.active && dummy.hp <= 0, 'Missing impact');
+  reset();
+  for (let i = 0; i < 5; ++i) spawn('husk', i - 2, 0);
+  g.ultRunner.start('deadhand');
+  a.step(10);
+  expect(
+    salvo.shells.count >= 2 && salvo.origins[0].distanceTo(salvo.origins[1]) > 0.3,
+    'No alternating pack launches',
+  );
+  g.restartRoom();
+  expect(!salvo.shells.visible && !salvo.plumes.visible, 'Orphaned launch on retry');
   for (const reason of ['death', 'restart']) {
     reset();
     spawn('husk', 0, 0);
@@ -368,7 +557,7 @@ export async function checkCombat() {
   g.ultRunner.start('deadhand');
   a.step(44);
   expect(!g.ultActive && !a.sfx.strikeLocked, 'Empty room lock');
-  result.orbitalLock = true;
+  result.missileSalvo = true;
 
   // Collect two levels in one stream. Even at an open exit there must be
   // one ceremony, followed by two consecutive choices on a frozen clock.
@@ -376,7 +565,10 @@ export async function checkCombat() {
   let ceremonies = 0;
   const damage = g.stats.damage;
   const announce = g.events.onCeremony;
-  g.events.onCeremony = () => { ceremonies++; announce(); };
+  g.events.onCeremony = () => {
+    ceremonies++;
+    announce();
+  };
   g.roomCleared = true;
   for (const xp of [g.xpNext, 28]) g.rewards.drop({ def: { xp }, pos: g.playerPos });
   g.rewards.collect();
@@ -392,9 +584,15 @@ export async function checkCombat() {
   const first = document.querySelector('.wheel-card');
   for (const card of document.querySelectorAll('.wheel-card')) {
     const flip = card.querySelector('.card-flip');
-    expect(flip.querySelector('.card-back .crest') && flip.querySelector('.card-back svg + svg'), 'Missing card logo');
+    expect(
+      flip.querySelector('.card-back .crest') && flip.querySelector('.card-back svg + svg'),
+      'Missing card logo',
+    );
     expect(getComputedStyle(flip).transformStyle === 'preserve-3d', 'Flattened flip');
-    expect(getComputedStyle(flip.querySelector('.card-face')).backfaceVisibility === 'hidden', 'Mirrored text');
+    expect(
+      getComputedStyle(flip.querySelector('.card-face')).backfaceVisibility === 'hidden',
+      'Mirrored text',
+    );
   }
   first.click();
   first.click(); // a stale handler cannot grant another rank
@@ -408,14 +606,46 @@ export async function checkCombat() {
   a.step(90);
   expect(ceremonies === 1 && !g.rewards.pendingLevelUps, 'Repeated promotion');
   result.doubleLevel = { ceremonies, choices: ranks() };
+  reset();
+  g.roomCleared = true;
+  for (const [z, xp] of [
+    [5, 2],
+    [4, 2],
+    [2, 2],
+    [-7, 14],
+    [-10, 20],
+  ])
+    g.rewards.drop({ def: { xp }, pos: g.playerPos.clone().setZ(z) });
+  g.rewards.collect();
+  expect(!g.canExit, 'Draft bypassed at airlock');
+  for (let i = 0; i < 80 && a.mode === 'active'; i++) a.step(1);
+  expect(
+    a.mode === 'upgrade' && g.rewards.xpMotes.length === 2 && choice().includes('1 из 2'),
+    'Late pickup draft',
+  );
+  expect(g.level === 3 && g.xp === 0, 'Tail missing at selection');
+  for (let i = 0; i < 2; i++) document.querySelector('.wheel-card').click();
+  a.step(150);
+  expect(
+    a.mode === 'active' && g.level === 3 && !g.xp && g.canExit && !g.rewards.xpMotes.length,
+    'Duplicate tail XP',
+  );
+  result.midFlightDraft = true;
 
   // Check real projectile contacts, including a lethal hit from a different angle.
   reset();
-  for (const [x, z, lethal] of [[-4, 3, false], [0, -1, false], [4, -2, true]]) {
+  for (const [x, z, lethal] of [
+    [-4, 3, false],
+    [0, -1, false],
+    [4, -2, true],
+  ]) {
     g.gore.clear();
     const enemy = spawn('husk', 0, 0);
     const vel = g.playerPos.clone().set(x, 0, z);
-    shots.impact({ vel, hit: new Set(), fromPlayer: true, critical: true, damage: lethal ? 3 * enemy.hp : 1 }, enemy);
+    shots.impact(
+      { vel, hit: new Set(), fromPlayer: true, critical: true, damage: lethal ? 3 * enemy.hp : 1 },
+      enemy,
+    );
     const spray = g.gore.blood.drops;
     const impulse = spray.getAttribute('impulse');
     const forward = (dx, dz) => dx * x + dz * z > Math.hypot(dx, dz) * Math.hypot(x, z) * 0.9;
@@ -426,9 +656,10 @@ export async function checkCombat() {
     for (const piece of g.gore.gibs) {
       if (piece.active && piece.meat) expect(forward(piece.vel.x, piece.vel.z), 'Fragment flew sideways');
     }
-    if (!lethal) for (const d of g.gore.decals) {
-      if (d.active) expect(forward(d.x, d.z), 'Stain behind projectile origin');
-    }
+    if (!lethal)
+      for (const d of g.gore.decals) {
+        if (d.active) expect(forward(d.x, d.z), 'Stain behind projectile origin');
+      }
   }
 
   // The blood spray uses a fixed buffer. It should not consume oil,
@@ -529,6 +760,7 @@ export async function checkCombat() {
     }
     a.step(r.boss ? 138 : 132);
     const travel = r.pos.z - start;
+    expect(!g.burnZones.some((z) => z.ramFlame), id + ' inherited the incendiary trail');
     result[id] = { hp: r.maxHp, travel: round(travel), hit: 100 - g.playerHp };
     expect(
       Math.abs(travel - (r.boss ? 14.4 : 12.74)) < 0.01 && g.playerHp < 100,
@@ -677,6 +909,42 @@ export async function checkCombat() {
     'Pierce, ricochet, leech or burn ' + result.upgrades,
   );
 
+  for (const powered of [false, true]) {
+    reset();
+    grant('ricochet');
+    grant('pierce');
+    grant('burn');
+    const front = spawn('bulwark', 0, 4),
+      side = spawn('bulwark', 3, 4);
+    if (powered) g.ultRunner.start('overload');
+    shots.fireVolley(front);
+    const bolt = shots.projectiles[0],
+      damage = bolt.damage;
+    if (powered) g.endOverload();
+    for (let i = 0; i < 8 && shots.count === 1; i++) shots.update(1 / 60);
+    const branch = shots.projectiles[1];
+    expect(
+      shots.count === 2 &&
+        round(branch.damage) === round(0.6 * damage) &&
+        round(bolt.damage) === round(0.7 * damage),
+      'Lost independent bounce',
+    );
+    expect(
+      bolt.vel.x === 0 &&
+        branch.vel.x > 0 &&
+        !branch.pierceLeft &&
+        !branch.ricochetLeft &&
+        !bolt.ricochetLeft,
+      'Recursive bounce',
+    );
+    for (let i = 0; i < 16; i++) shots.update(1 / 60);
+    expect(
+      side.burnT > 0 && round(side.maxHp - side.hp) === round(0.6 * damage),
+      'Ricochet missed side target',
+    );
+    if (powered) expect(!g.ultCharge, 'Late split charged the next ability');
+  }
+  result.splitRicochet = true;
   for (const kind of ['fly', 'early', 'cap', 'restart']) {
     reset('hard');
     const rewards = g.rewards;
@@ -694,9 +962,9 @@ export async function checkCombat() {
     }
     if (kind === 'early') g.loadRoom(2);
     else {
-      a.step(30);
+      a.step(10);
       expect(!rewards.orbs[0].flying, 'Premature pickup');
-      a.step(30);
+      a.step(6);
       expect(rewards.orbs[0].flying && rewards.xpMotes[0].flying, 'Pickup timing');
       a.step(100);
       expect(!rewards.xpMotes.length, 'Unclaimed XP');

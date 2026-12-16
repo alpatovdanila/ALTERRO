@@ -1,3 +1,4 @@
+import { t, h, escapeText, onLanguage } from '../i18n';
 import { difficulties } from '../data/difficulty';
 import { FOREMEN } from '../data/enemies';
 import { sign } from './insignia';
@@ -8,10 +9,12 @@ import { zoneForRoom } from '../render/zones';
 import { sfx } from '../core/sfx';
 import { kbd, padBtn, hint } from './glyphs';
 
-const ULT_READY = 'СУПЕРСПОСОБНОСТЬ ГОТОВА';
-const ULT_HINT = hint(`${kbd('ПРОБЕЛ', true)} — АКТИВИРОВАТЬ`, `${padBtn('A')} — АКТИВИРОВАТЬ`, 'НАЖМИ НА ЗНАЧОК');
-/** lighter variant tucked under the small Dread ring */
-const RING_HINT = hint('ПРОБЕЛ — АКТИВИРОВАТЬ', `${padBtn('A')} — АКТИВИРОВАТЬ`);
+const ultimateHint = () =>
+  hint(
+    kbd(h('input.space'), true) + ' — ' + h('hud.activate'),
+    padBtn('A') + ' — ' + h('hud.activate'),
+    h('hud.tap'),
+  );
 
 // HUD: integrity, rite (level/xp), room, boss vitality, and the Dread ring.
 // The ring ignites when charged — low choir drone until spent (DESIGN.md §8).
@@ -33,7 +36,7 @@ export class Hud {
     row.style.setProperty('--lens', '#' + def.eyeColor.toString(16).padStart(6, '0'));
     row.textContent = def.name;
     const phase = document.createElement('span');
-    phase.textContent = 'Фаза 2';
+
     phase.hidden = true;
     row.append(phase);
     bar.className = 'boss-bar';
@@ -97,13 +100,23 @@ export class Hud {
   constructor() {
     this.exit.id = 'exit';
     this.exit.className = 'hidden';
-    this.exit.innerHTML = sign('down') + 'К шлюзу';
+
     this.root.appendChild(this.exit);
     document.getElementById('hp-label')!.insertAdjacentHTML('afterbegin', sign('vitality'));
     document.getElementById('revives')!.insertAdjacentHTML('afterbegin', sign('rebirth'));
     document.getElementById('xp-label')!.insertAdjacentHTML('afterbegin', sign('rank'));
-    // the ring hint reads ПРОБЕЛ on keyboard, (A) on a pad — CSS picks which
-    this.dreadHint.innerHTML = RING_HINT;
+    onLanguage(() => {
+      this.lastRoom = -1;
+      this.exit.innerHTML = sign('down') + h('hud.exit');
+      for (const { row, def, phase } of this.bosses) {
+        row.firstChild!.textContent = def.name;
+        phase.textContent = t('hud.phase');
+      }
+      this.dreadHint.innerHTML = hint(
+        h('input.space') + ' — ' + h('hud.activate'),
+        padBtn('A') + ' — ' + h('hud.activate'),
+      );
+    });
   }
 
   /** big center text, fades on its own — notification only. `sub` is optional
@@ -111,8 +124,8 @@ export class Hud {
   announce(text: string, sub?: string, promotion = false) {
     this.announceEl.classList.toggle('promotion', promotion);
     this.announceEl.innerHTML = sub
-      ? `<span class="ann-main">${text}</span><span class="ann-sub">${sub}</span>`
-      : `<span class="ann-main">${text}</span>`;
+      ? `<span class="ann-main">${escapeText(text)}</span><span class="ann-sub">${sub}</span>`
+      : `<span class="ann-main">${escapeText(text)}</span>`;
     this.banner.playbackRate = promotion ? 1.6 : 1;
     this.banner.currentTime = 0;
     this.banner.play();
@@ -122,14 +135,8 @@ export class Hud {
   /** the hall introduces itself as you step through the door — with a short hint for moving floors */
   announceRoom(n: number) {
     const tip =
-      n === 9
-        ? 'Турели движутся по периметру'
-        : n === 10
-          ? 'Боковые ленты меняют направление'
-          : n === 11
-            ? 'Бирюзовые ленты ведут к проходам между трубами'
-            : undefined;
-    this.announce(n === FINAL_ROOM ? 'ЛИТЕЙНЫЙ ДОК' : zoneForRoom(n).name.toUpperCase(), tip);
+      n === 9 ? h('hud.belt9') : n === 10 ? h('hud.belt10') : n === 11 ? h('hud.belt11') : undefined;
+    this.announce(zoneForRoom(n).name.toUpperCase(), tip);
   }
 
   warmCharge() {
@@ -137,7 +144,7 @@ export class Hud {
     this.dreadHint.classList.remove('hidden');
     this.dreadFill.style.strokeDashoffset = '0';
     this.lastDash = -1;
-    this.announce(ULT_READY, ULT_HINT);
+    this.announce(t('hud.ready'), ultimateHint());
   }
 
   show(visible: boolean) {
@@ -186,13 +193,12 @@ export class Hud {
     }
     if (g.room !== this.lastRoom) {
       document.getElementById('room-count')!.textContent =
-        difficulties[g.difficulty].label + ' · ' +
-        'Сектор ' +
-        String(g.room).padStart(2, '0') +
+        difficulties[g.difficulty].label +
+        ' · ' +
+        t('hud.sector', { room: String(g.room).padStart(2, '0') }) +
         ' / ' +
         FINAL_ROOM;
-      this.roomLabel.textContent =
-        g.room === FINAL_ROOM ? 'ЛИТЕЙНЫЙ ДОК' : zoneForRoom(g.room).name.toUpperCase();
+      this.roomLabel.textContent = zoneForRoom(g.room).name.toUpperCase();
       this.lastRoom = g.room;
     }
 
@@ -226,7 +232,7 @@ export class Hud {
     if (charged && !this.wasCharged) {
       sfx.ready();
       sfx.setDrone(true);
-      this.announce(ULT_READY, ULT_HINT);
+      this.announce(t('hud.ready'), ultimateHint());
     } else if (!charged && this.wasCharged) {
       sfx.setDrone(false);
     }
@@ -235,7 +241,7 @@ export class Hud {
     // ONLY when the banner area has been idle 3s, so it never stomps a room-name,
     // level-up, or "no targets" announcement sharing the same element (silent)
     if (charged && !g.ultActive && !g.paused && !g.over && performance.now() - this.lastAnnounceAt >= 3000) {
-      this.announce(ULT_READY, ULT_HINT);
+      this.announce(t('hud.ready'), ultimateHint());
     }
 
     // Overcharge's last 5 seconds: a big ticking countdown, notification-style

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="216" height="32" viewBox="0 0 222 32" fill="none">
+  <defs>
+    <path id="lettering" d="
+      M4 22 3 8q5-2 12-1l.5 15
+      M22 7l1.5 22 M23 10q5-6 10-3c7 5-1 16-9 13
+      M43 15q13-2 10-7c-5-7-16 7-9 13q4 3 10-1
+      M60 21q4-6 5-14l8-.5 2 15 M58 25v-4h19v4
+      M94 8c-5-5-13 2-11 10q2 6 11 2
+      M99 8q6-2 13-1 M105 8l1 14
+      M130 10c-1-8-13-3-13 8 0 8 11 2 13-8l1 12
+      M138 8l1 14 M139 8c12-6 15 3 1 6 16-4 14 9 0 8
+      M155 22q4-3 6-14l5-1 3 15
+      M186 22l-1-15c-10-2-17 10-1 9 M181 16l-7 6
+      M192 16q13-2 10-8c-5-6-15 7-8 13q4 2 9-1
+      M207 8l13-1 M213 8l.5 13"/>
+  </defs>
+  <g stroke="white" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(-1 0) skewX(1)">
+    <use href="#lettering"/>
+    <use href="#lettering" opacity=".53" transform="translate(.55 -.67)"/>
+  </g>
+</svg>

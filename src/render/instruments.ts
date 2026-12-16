@@ -24,7 +24,7 @@ export function instrument(color: number, type: 'monitor' | 'slag' | 'core' | 'p
     vertexShader: `
       varying vec2 coord;
       varying vec3 pos;
-      varying vec3 flowNormal;
+      varying vec2 orb;
       void main(){
         coord=uv;
         vec4 local=vec4(position,1.);
@@ -33,23 +33,34 @@ export function instrument(color: number, type: 'monitor' | 'slag' | 'core' | 'p
         #endif
         vec4 world=modelMatrix*local;
         pos=world.xyz;
-        flowNormal=normalMatrix*normal;
-        gl_Position=projectionMatrix*viewMatrix*world;
+        ${type==='plasma' ? `
+        vec4 center=modelViewMatrix[3];
+        float radius=length(modelViewMatrix[0].xyz);
+        orb=vec2(center.z,radius);
+        center.xy+=position.xy*radius;
+        gl_Position=projectionMatrix*center;
+        ` : 'gl_Position=projectionMatrix*viewMatrix*world;'}
       }`,
     fragmentShader: `
+      ${type === 'plasma' ? 'uniform mat4 projectionMatrix;' : ''}
       uniform float clock;
       uniform vec3 ink;
       uniform sampler2D field;
       varying vec2 coord;
       varying vec3 pos;
-      varying vec3 flowNormal;
+      varying vec2 orb;
       void main(){
         ${
           type === 'plasma'
             ? `
           // Filaments and a hotter centre give incoming shots depth while
           // preserving a continuous rim at their actual gameplay radius.
-          vec3 n=normalize(flowNormal);
+          vec2 xy=2.*coord-1.;
+          float r2=dot(xy,xy);
+          if(r2>1.) discard;
+          vec3 n=vec3(xy,sqrt(1.-r2));
+          vec4 surface=projectionMatrix*vec4(0.,0.,orb.x+orb.y*n.z,1.);
+          gl_FragDepth=.5+.5*surface.z/surface.w;
           float t=clock*1.72;
           vec2 uv=n.xy*.39;
           float eddy=texture2D(field,uv*.86+vec2(.13,-.28)*t).r;

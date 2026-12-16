@@ -472,11 +472,23 @@ h2 b {
   background: linear-gradient(#2c2d2b, #1d1d1c);
   color: #898980;
 }
-:is(.btn:enabled, .card, .levels button):is(:hover, .gp-focus, :focus-visible) {
+:is(.btn:enabled, .card, .levels button, .edit-texts):focus-visible,
+body:not(.using-gamepad) :is(.btn:enabled, .card, .levels button):hover,
+.using-gamepad #screen :is(button, .edit-texts, input):focus {
   outline: 2px solid #ffc071;
   outline-offset: -2px;
   filter: brightness(1.2);
   z-index: 1;
+}
+.using-gamepad #screen :is(button, .edit-texts, input):focus {
+  outline: max(2px, .16em) solid #ffdc8d;
+  box-shadow: inset 0 0 0 .28em #57341e, inset 0 0 1.8em #ffa63052;
+}
+.using-gamepad .channel:focus-within {
+  background: #663b206b;
+}
+.using-gamepad .cheat-toggle:focus-within {
+  color: #ffdc8d;
 }
 .cheat-toggle {
   position: absolute;
@@ -529,9 +541,16 @@ h2 b {
   font-size: 0.88em;
   border: 1px solid var(--rail);
 }
-.preferences .primary {
-  margin-top: 1.4em;
+#settings-back {
+  width: auto;
+  min-height: 36px;
+  color: #ffda9d;
+  --ink: var(--gold);
+  border: 1px solid var(--rail);
+  font-size: .96em;
 }
+.btn[data-back] { gap: .45em; }
+.btn[data-back] .sign { color: currentColor; }
 .preferences .setting,
 .preferences .channel {
   font-size: 1.03em;
@@ -603,12 +622,6 @@ h2 b {
 }
 .setting b {
   color: #ffd7a3;
-}
-#perf-btn[aria-pressed='true'] b::after {
-  content: 'Вкл';
-}
-#perf-btn[aria-pressed='false'] b::after {
-  content: 'Выкл';
 }
 .end .crest {
   width: 9em;
@@ -815,6 +828,7 @@ h2 b {
   40% { transform: scaleX(1); opacity: 0.9; }
   100% { transform: scaleX(1.05); opacity: 0; }
 }
+.using-gamepad .wheel-card:focus::after,
 .wheel-card:focus-visible::after {
   content: '';
   position: absolute;
@@ -1221,4 +1235,17 @@ h2 b {
   .ship-scan::after {
     animation: none;
   }
+}
+
+.armoury #language-btn {
+  display:flex; flex:0 0 auto; align-items:center; gap:.3em; padding:.66em .72em;
+  width:auto; color:#938e86; margin-left:auto; font-size:.94em;
+}
+#language-btn .active {color:#ffd7a3}
+.armoury #settings-btn {margin-left:0}
+.edit-texts {margin-left:auto;color:var(--gold);font:500 1em Oswald,sans-serif}
+@media (max-width:620px){
+ .armoury {gap:.6em}
+ .loadout .armoury .crest {display:none}
+ .loadout .armoury #language-btn,.loadout .armoury #settings-btn {padding:.58em .65em;min-height:36px}
 }

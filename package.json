@@ -13,7 +13,10 @@
     "review:art": "node tools/art-review.mjs",
     "test:effects": "node tools/check-effects.mjs",
     "test:audio": "node tools/check-audio.mjs",
+    "test:texts": "node tools/check-texts.mjs",
     "test:touch": "node tools/check-touch.mjs",
+    "test:gamepad": "node tools/check-gamepad.mjs",
+    "test:geometry": "node tools/check-geometry.mjs",
     "test:profile": "node tools/profile.mjs",
     "test:performance": "node tools/performance.mjs"
   },

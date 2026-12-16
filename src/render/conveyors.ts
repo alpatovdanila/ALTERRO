@@ -170,8 +170,8 @@ function terminal(kit: T.Group, belt: Belt) {
     bright = metal(0x9ea5a6, 0.36, 0.84);
   const dark = metal(0x22262b, 0.68, 0.58),
     edge = metal(0x95602c, 0.48, 0.66);
-  const plate = casting('Deck'),
-    shaft = casting('Spindle'),
+  const plate = casting('Trim'),
+    shaft = casting('Stem'),
     lug = casting('Hatch');
   part(kit, lug, dark, x - dir * 0.57, 0.21, z, 0.64, 0.42, 2.1);
   part(kit, shaft, bright, x - dir * 0.12, 0.008, z, 0.29, 1.53, 0.29).rotation.x = Math.PI / 2;

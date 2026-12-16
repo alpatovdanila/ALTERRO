@@ -1,6 +1,8 @@
+import { rift } from './rift';
 import { Bolts } from './bolts';
 import { fitConveyors } from './conveyors';
 import { Ascension } from './ascension';
+import { Salvo } from './salvo';
 import { Detonations } from './detonations';
 import { setAperture } from './skylight';
 import { assignPool, rigFor, supply } from './lighting';
@@ -14,7 +16,7 @@ import { gardenPlayer } from './orangery';
 import { Hangar } from './hangar';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { Pipeline, FX_LAYER } from './pipeline';
+import { Pipeline, FX_LAYER, type AntiAlias } from './pipeline';
 import { deckMist } from './atmosphere';
 import { Effects } from './effects';
 export { FX_LAYER } from './pipeline';
@@ -82,7 +84,9 @@ export class Stage {
   camera: THREE.PerspectiveCamera;
   private pipeline: Pipeline;
   private preset = 'performance';
-  private antialias = false;
+  private antialias: AntiAlias = 'off';
+
+  get aaMode() { return this.antialias; }
   private readyColor = new THREE.Color();
 
   get worldSize() {
@@ -99,8 +103,12 @@ export class Stage {
     // native-size HDR output pass. Keep the HUD at CSS resolution in all modes.
     const ratio = Math.min(devicePixelRatio, 2, light ? Math.sqrt((1920 * 1080) / (w * h)) : Infinity);
     const canvas = this.renderer.domElement;
-    if (canvas.width !== Math.floor(w * ratio) || canvas.height !== Math.floor(h * ratio) ||
-        this.renderer.getPixelRatio() !== ratio) this.renderer.setDrawingBufferSize(w, h, ratio);
+    if (
+      canvas.width !== Math.floor(w * ratio) ||
+      canvas.height !== Math.floor(h * ratio) ||
+      this.renderer.getPixelRatio() !== ratio
+    )
+      this.renderer.setDrawingBufferSize(w, h, ratio);
     const shadow = this.key.shadow;
     const size = light ? 1024 : 2048;
     if (shadow.mapSize.x !== size) {
@@ -121,6 +129,7 @@ export class Stage {
   private effects: Effects;
   private blasts: Detonations;
   private ascension: Ascension;
+  readonly salvo: Salvo;
   private bolts: Bolts;
   private elapsed = 0;
   private effectClock = { value: 0 };
@@ -262,6 +271,9 @@ export class Stage {
 
   constructor(host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    // A frame spans shadows, the world, FX and several fullscreen passes.
+    // Three otherwise resets its counters on each render, even after shadows.
+    this.renderer.info.autoReset = false;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     // hidden/embedded documents can report 0×0 at boot — never size to zero
     this.renderer.setSize(Math.max(window.innerWidth, 1), Math.max(window.innerHeight, 1));
@@ -271,7 +283,7 @@ export class Stage {
     this.renderer.toneMappingExposure = 1.32;
     host.appendChild(this.renderer.domElement);
 
-    // The HDR render targets already use 4x MSAA. The default framebuffer
+    // Only the HDR world target uses optional MSAA. The default framebuffer
     // receives just a fullscreen triangle. Update the world once for the
     // shadow, opaque, AO and transparent passes.
     this.scene = new THREE.Scene();
@@ -349,6 +361,7 @@ export class Stage {
 
     this.pipeline = new Pipeline(this.renderer, this.scene, this.camera, this.effects.backdrop);
     this.ascension = new Ascension(this.scene, this.effectClock);
+    this.salvo = new Salvo(this.scene);
     this.tagLightsForFx();
 
     window.addEventListener('resize', () => {
@@ -398,11 +411,7 @@ export class Stage {
     });
     this.wallMat = wallMat;
 
-    // dusty ground skirt for outdoor rooms — the world doesn't end at the
-    // arena edge. Texture clones with repeat/offset chosen so the pattern is
-    // PHASE-ALIGNED with the 24×30 floor (same texel density, matching phase
-    // at the shared origin): ground floor repeat (3.2, 4.0) on 24×30 ⇒
-    // skirt 72×84 needs (9.6, 11.2) with offset (0.8, 0.4).
+    // The UVs of the outer shelf match the 24 x 30 floor at its rim.
     const gt = this.floorSets.ground;
     const skirtMaps = [gt.map.clone(), gt.roughnessMap.clone(), gt.normalMap.clone()];
     for (const t of skirtMaps) {
@@ -411,6 +420,7 @@ export class Stage {
       t.needsUpdate = true;
     }
     this.skirtMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
       map: skirtMaps[0],
       roughnessMap: skirtMaps[1],
       normalMap: skirtMaps[2],
@@ -442,13 +452,9 @@ export class Stage {
     const HW = ARENA_W / 2;
 
     if (zone.outdoor) {
-      // -------- open world: no artificial walls --------
-      // out-of-bounds terrain matches the room exactly — no artificial darkening
       this.skirtMat.normalScale.setScalar(0.61);
       this.skirtMat.color.setHex(zone.floorTint).multiplyScalar(1.32);
-      const skirt = new THREE.Mesh(Stage.skirtGeo, this.skirtMat);
-      skirt.rotation.x = -Math.PI / 2;
-      skirt.position.y = -0.02;
+      const skirt = new THREE.Mesh(Stage.rifts[zone.doorStyle === 'airlock' ? 1 : 0], this.skirtMat);
       skirt.receiveShadow = true;
       g.add(skirt);
 
@@ -485,16 +491,16 @@ export class Stage {
         let x = 0;
         let z = 0;
         if (side === 0) {
-          x = -HW - rng.range(0.8, 3.5);
+          x = -HW - rng.range(3.6, 5.1);
           z = rng.range(-HD - 2, HD + 2);
         } else if (side === 1) {
-          x = HW + rng.range(0.8, 3.5);
+          x = HW + rng.range(3.6, 5.1);
           z = rng.range(-HD - 2, HD + 2);
         } else if (side === 2) {
-          z = HD + rng.range(0.9, 3.5);
+          z = HD + rng.range(3.6, 5.1);
           x = rng.range(-HW - 2, HW + 2);
         } else {
-          z = -HD - rng.range(0.9, 3);
+          z = -HD - rng.range(3.6, 4.8);
           x = rng.range(-HW - 2, HW + 2);
           if (Math.abs(x) < 3.4) continue;
         }
@@ -502,9 +508,9 @@ export class Stage {
       }
       for (let i = 0; i < 8; i++) {
         const side = rng.chance(0.5) ? -1 : 1;
-        placeTree(side * (HW + rng.range(1.2, 4)), rng.range(-HD, HD));
+        placeTree(side * (HW + rng.range(1.92, 4)), rng.range(-HD, HD));
       }
-      for (let i = 0; i < 3; i++) placeTree(rng.range(-HW, HW), HD + rng.range(1.5, 4));
+      for (let i = 0; i < 3; i++) placeTree(rng.range(-HW, HW), HD + rng.range(1.92, 4));
 
       // no artificial light fixtures outdoors — the burning wrecks and the
       // ship's glow carry the scene
@@ -527,7 +533,7 @@ export class Stage {
     mkWall((ARENA_W - doorW) / 2 + t, t, -(doorW / 2 + (ARENA_W - doorW) / 4 + t / 2), -HD - t / 2);
     mkWall((ARENA_W - doorW) / 2 + t, t, doorW / 2 + (ARENA_W - doorW) / 4 + t / 2, -HD - t / 2);
     mkWall(ARENA_W + t * 2, t, 0, HD + t / 2);
-    if (zone.name === 'Пробоина') {
+    if (zone.hullBreach) {
       mkWall(t, 9 + t, -HW - t / 2, -10.5 - t / 2);
       mkWall(t, 15 + t, -HW - t / 2, 7.5 + t / 2);
     } else mkWall(t, ARENA_D + t * 2, -HW - t / 2, 0);
@@ -836,7 +842,7 @@ export class Stage {
         const s = rng.range(1.6, 3.2) - i * 0.3;
         const rk = new THREE.Mesh(rockGeo(rng.int(0, 5)), rockMat);
         rk.scale.set(s, s * rng.range(0.8, 1.3), s);
-        rk.position.set(sx * (doorW / 2 + 2.1 + i * 2.2), s * 0.45, -HD - rng.range(0.4, 1.4));
+        rk.position.set(sx * (doorW / 2 + 2.1 + i * 2.2), s * 0.45, -HD - s * 1.21 - rng.range(0.73, 1.4));
         rk.rotation.set(rng.next() * 3, rng.next() * 3, rng.next() * 3);
         rk.castShadow = true;
         rk.receiveShadow = true;
@@ -1107,7 +1113,7 @@ export class Stage {
     this.mood = { color: new THREE.Color(color), amb: ambScale, t: dur };
   }
 
-  private static skirtGeo = floorGrid(72, 84);
+  private static readonly rifts = [rift(false), rift(true)];
 
   burn(zones: Parameters<Effects['burn']>[0]) {
     this.effects.burn(zones);
@@ -1144,6 +1150,7 @@ export class Stage {
 
   resetEffects() {
     this.ascension.clear();
+    this.salvo.clear();
     this.blasts.clear();
     this.effects.clear();
     this.trauma = this.camLift = this.camLiftTarget = this.muzzleT = this.muzzle.intensity = 0;
@@ -1329,11 +1336,13 @@ export class Stage {
 
   render(delay = 0) {
     this.effectClock.value = this.elapsed - delay;
+    this.salvo.sample(delay);
     if (this.belts) for (const belt of this.belts) belt.draw(delay);
     this.matchLights();
     this.scene.updateMatrixWorld();
     this.key.shadow.needsUpdate = !this.hangar.root.parent;
     this.bolts.draw(this.camera);
+    this.renderer.info.reset();
     this.pipeline.render(this.trauma);
   }
 }

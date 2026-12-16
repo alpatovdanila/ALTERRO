@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { orangery } from './orangery';
 import { Belt, machineryBelts } from '../game/conveyors';
 import { salvage } from './salvage';
@@ -62,6 +63,7 @@ export type DoorStyle = 'pass' | 'airlock' | 'bulkhead' | 'blast' | 'containment
 
 export interface ZoneDef {
   name: string;
+  hullBreach?: boolean;
   floorTex: 'ground' | 'deck' | 'tile';
   wallTex: 'rock' | 'panel';
   /** open horizon bounded by rocks/dead trees instead of walls */
@@ -241,7 +243,7 @@ function chair(g: THREE.Group, x: number, z: number, ry: number) {
 
 // ------------------------------------------------------------- zones
 const crashSite = (heavy: boolean): ZoneDef => ({
-  name: heavy ? 'Поле обломков' : 'Место крушения',
+  get name(){ return t(heavy ? 'zone.02' : 'zone.01') },
   outdoor: true,
   doorStyle: (heavy ? 'airlock' : 'pass') as DoorStyle,
   floorTex: 'ground',
@@ -361,10 +363,10 @@ const crashSite = (heavy: boolean): ZoneDef => ({
       for (const side of [-1, 1]) {
         for (let i = 0; i < 7; i++) {
           const cz3 = -14 + i * 4.6 + rng.range(-0.8, 0.8);
-          const ch = rng.range(4.5, 8);
+          const ch = rng.range(3.2, 5.18);
           const crag = new THREE.Mesh(rockGeo(rng.int(0, 5)), cliff);
           crag.scale.set(rng.range(2.2, 3.4), ch, rng.range(2.4, 3.6));
-          crag.position.set(side * (AW / 2 + rng.range(1.4, 2.6)), ch * 0.32, cz3);
+          crag.position.set(side * (AW / 2 + rng.range(5.61, 6.46)), ch * 0.32, cz3);
           crag.rotation.y = rng.next() * 3;
           crag.castShadow = true;
           crag.receiveShadow = true;
@@ -430,7 +432,8 @@ const crashSite = (heavy: boolean): ZoneDef => ({
 });
 
 const hullBreach: ZoneDef = {
-  name: 'Пробоина',
+  hullBreach:true,
+  get name(){ return t('zone.03') },
   doorStyle: 'bulkhead',
   floorTex: 'deck',
   wallTex: 'panel',
@@ -527,7 +530,7 @@ const hullBreach: ZoneDef = {
 };
 
 const cargoHold = (ruptured: boolean): ZoneDef => ({
-  name: ruptured ? 'Аварийный трюм' : 'Грузовой трюм',
+  get name(){ return t(ruptured ? 'zone.05' : 'zone.04') },
   doorStyle: 'blast',
   floorTex: 'deck',
   wallTex: 'panel',
@@ -670,7 +673,7 @@ const cargoHold = (ruptured: boolean): ZoneDef => ({
 });
 
 const quarters: ZoneDef = {
-  name: 'Жилой отсек',
+  get name(){ return t('zone.06') },
   doorStyle: 'crew',
   floorTex: 'tile',
   wallTex: 'panel',
@@ -842,7 +845,7 @@ const quarters: ZoneDef = {
 };
 
 const messHall: ZoneDef = {
-  name: 'Столовая',
+  get name(){ return t('zone.07') },
   doorStyle: 'crew',
   floorTex: 'tile',
   wallTex: 'panel',
@@ -947,7 +950,7 @@ const messHall: ZoneDef = {
 };
 
 const hydroponics: ZoneDef = {
-  name: 'Гидропоника',
+  get name(){ return t('zone.08') },
   doorStyle: 'crew',
   floorTex: 'tile',
   wallTex: 'panel',
@@ -1078,7 +1081,7 @@ const hydroponics: ZoneDef = {
 };
 
 const machinery = (deep: boolean): ZoneDef => ({
-  name: deep ? 'Турбинный отсек' : 'Машинное отделение',
+  get name(){ return t(deep ? 'zone.10' : 'zone.09') },
   doorStyle: 'bulkhead',
   floorTex: 'deck',
   wallTex: 'panel',
@@ -1210,7 +1213,7 @@ const machinery = (deep: boolean): ZoneDef => ({
 });
 
 const coolantDucts: ZoneDef = {
-  name: 'Контур охлаждения',
+  get name(){ return t('zone.11') },
   doorStyle: 'containment',
   floorTex: 'deck',
   wallTex: 'panel',
@@ -1335,7 +1338,7 @@ const coolantDucts: ZoneDef = {
 };
 
 const reactor: ZoneDef = {
-  name: 'Реакторный зал',
+  get name(){ return t('zone.12') },
   doorStyle: 'containment',
   floorTex: 'deck',
   wallTex: 'panel',
@@ -1427,7 +1430,7 @@ const reactor: ZoneDef = {
 };
 
 const controlDeck: ZoneDef = {
-  name: 'Мостик',
+  get name(){ return t('zone.13') },
   doorStyle: 'bulkhead',
   floorTex: 'tile',
   wallTex: 'panel',
@@ -1566,7 +1569,7 @@ const controlDeck: ZoneDef = {
 };
 
 const fireControl: ZoneDef = {
-  name: 'Пост управления огнём',
+  get name(){ return t('zone.14') },
   doorStyle: 'blast',
   floorTex: 'deck',
   wallTex: 'panel',
@@ -1664,7 +1667,7 @@ const fireControl: ZoneDef = {
 };
 
 const foundry: ZoneDef = {
-  name: 'Литейный док',
+  get name(){ return t('zone.15') },
   doorStyle: 'blast',
   floorTex: 'deck',
   wallTex: 'panel',

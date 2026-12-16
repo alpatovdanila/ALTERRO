@@ -56,7 +56,7 @@ class Surface {
       this.point(p, shade, 0.86 + 0.14 * Math.cos(a * 3));
     });
   }
-  spin(center: Point, profile: [number, number][], color: number, segments = 40) {
+  spin(center: Point, profile: [number, number][], color: number, segments = 32) {
     const shade = new T.Color(color);
     this.grid(segments, profile.length - 1, (i, j) => {
       const [radius, y] = profile[j];
@@ -69,8 +69,9 @@ class Surface {
       );
     });
   }
-  attach(root: T.Group, material: T.Material, cast = true) {
+  attach(root: T.Group, material: T.Material, name: string, cast = true) {
     const geometry = new T.BufferGeometry();
+    geometry.name = name;
     geometry.setAttribute('position', new T.Float32BufferAttribute(this.xyz, 3));
     geometry.setAttribute('color', new T.Float32BufferAttribute(this.rgb, 3));
     geometry.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2));
@@ -84,11 +85,40 @@ class Surface {
   }
 }
 
+// One shared mipmapped cutout for every leaf, including its shadow pass.
+// The texture carries the serrated outline, midrib, folded edges and veins.
+function leafTexture() {
+  const size = 96;
+  const pixels = new Uint8Array(size * size * 4);
+  for (let j = 0; j < size; j++) {
+    const t = (j + 0.5) / size;
+    const arc = Math.sin(t * pi) ** 0.72;
+    for (let i = 0; i < size; i++) {
+      const x = (2 * i + 1) / size - 1;
+      const d = Math.abs(x);
+      const vein = Math.cos((t - 0.21 * d) * 64);
+      const edge = arc * (0.956 + 0.029 * vein);
+      const tone = 0.86 - 0.17 * d + 0.067 * vein + 0.25 * Math.exp(-d * 34) + 0.085 * x;
+      const k = 4 * (j * size + i);
+      pixels[k] = pixels[k + 1] = pixels[k + 2] = Math.min(255, tone * 240);
+      pixels[k + 3] = d <= edge ? 255 : 0;
+    }
+  }
+  const texture = new T.DataTexture(pixels, size, size);
+  texture.generateMipmaps = true;
+  texture.magFilter = T.LinearFilter;
+  texture.minFilter = T.LinearMipmapLinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 // Feather the canopy only where the marine is actually behind the foliage.
 export const gardenPlayer = { value: vec(0, -100, 0) };
 function finish(leaf = false, metal = false) {
   const mat = new T.MeshStandardMaterial({
     vertexColors: true,
+    map: leaf ? leafTexture() : null,
+    alphaTest: leaf ? 0.43 : 0,
     side: T.DoubleSide,
     roughness: metal ? 0.36 : 0.68,
     metalness: metal ? 0.73 : 0.01,
@@ -98,7 +128,7 @@ function finish(leaf = false, metal = false) {
     projectSkylight(s);
     s.uniforms.gardenPlayer = gardenPlayer;
     s.uniforms.clock = instrumentClock;
-    const varying = 'varying vec2 plantUv; varying vec3 centre;\n';
+    const varying = 'varying vec3 centre;\n';
     s.vertexShader =
       varying +
       'uniform vec3 gardenPlayer; uniform float clock;\n' +
@@ -106,7 +136,6 @@ function finish(leaf = false, metal = false) {
         '#include <begin_vertex>',
         `
       #include <begin_vertex>
-      plantUv=uv;
       centre=-(viewMatrix*vec4(gardenPlayer,1.)).xyz;
       ${
         leaf
@@ -132,10 +161,6 @@ function finish(leaf = false, metal = false) {
       ${
         leaf
           ? `
-        float x=abs(plantUv.x);
-        float veins=sin((plantUv.y-.22*x)*65.);
-        float rib=1.-smoothstep(.01,.08+fwidth(x),x);
-        diffuseColor.rgb*=.93+rib*.35+.09*veins*(1.-smoothstep(.015,.074,fwidth(plantUv.y)));
         totalEmissiveRadiance+=diffuseColor.rgb*(gl_FrontFacing?.045:.085);
       `
           : ''
@@ -184,10 +209,12 @@ export function orangery(root: T.Group, fx: FxReg, colliders: Collider[], vents:
   const rand = new Rng(81262),
     rr = (a: number, b: number) => rand.range(a, b);
   const wood = new Surface(),
-    leaves = new Surface(),
+    canopy = new Surface(),
+    walls: Surface[] = [],
     frame = new Surface(),
     glass = new Surface(),
     lamps = new Surface();
+  let leaves = canopy;
   const deep = [0x235f40, 0x285735, 0x398145, 0x629a3a, 0x67912d];
   const citrus = [0x437824, 0x638d2d, 0x829e28, 0x34632c, 0x7ea746];
   const lime = [0x78a536, 0x8dbb3c, 0x478143, 0x8fa733];
@@ -205,14 +232,16 @@ export function orangery(root: T.Group, fx: FxReg, colliders: Collider[], vents:
     const shade = new T.Color(color).multiplyScalar(rr(0.5, 1.12));
     const roll = rr(-0.5, 0.5),
       twist = rr(-0.42, 0.42);
-    leaves.grid(2, steps, (i, j) => {
+    // A single card per leaf. Only tall fronds need an extra bend.
+    steps = steps === 5 && Math.abs(bend) > 0.21 && base.y < 3 ? 2 : 1;
+    leaves.grid(1, steps, (i, j) => {
       const t = j / steps,
-        s = i - 1,
+        s = i * 2 - 1,
         arch = Math.sin(t * pi);
-      const w = s * width * (0.015 + 0.985 * Math.pow(arch, 0.72));
-      const p = radial(base, a, len * t, h * t + bend * arch);
-      const v = radial(p, a + pi * 0.5, w + t * t * twist * width, w * roll - Math.abs(w) * 0.36);
-      leaves.point(v, shade, (0.53 + 0.66 * t) * (s ? 0.94 : 1.17), s, t);
+      const w = s * width;
+      const p = radial(base, a, len * t, h * t + bend * (steps === 1 ? 0.72 * t : arch));
+      const v = radial(p, a + pi * 0.5, w + t * t * twist * width, w * roll);
+      leaves.point(v, shade, 0.73 + 0.76 * t, i, t);
     });
   }
   function fan(base: Point, r: number, height: number, count: number, colors = deep) {
@@ -243,22 +272,31 @@ export function orangery(root: T.Group, fx: FxReg, colliders: Collider[], vents:
         blade(p, a + side * 1.03, len, 0.21 * len, 0.023, 0.24 * len, rand.pick(lime), 2);
       }
     }
-    wood.stem(pts, 0.012, 0.003, 0xa0ae42, 3);
+    // The thin central rib is a two-sided strip running through the leaflets.
+    const shade = new T.Color(0xa0ae42);
+    wood.grid(1, 5, (i, j) => {
+      const halfWidth = T.MathUtils.lerp(0.012, 0.003, j / 5);
+      wood.point(radial(pts[2 * j], a + pi / 2, i ? halfWidth : -halfWidth), shade);
+    });
   }
   function fruit(p: Point, r: number, peel: number) {
     const q = radial(p, rr(0, turn), 0.019, -r * 1.17);
-    wood.spin(
-      q,
-      [
-        [0.02 * r, -r],
-        [0.78 * r, -0.68 * r],
-        [r, 0],
-        [0.8 * r, 0.64 * r],
-        [0.1 * r, 0.97 * r],
-      ],
-      peel,
-      8,
-    );
+    // Two staggered rings with shared poles. Avoid almost coincident
+    // vertices and sliver faces at both ends of each small fruit.
+    const shade = new T.Color(peel);
+    const k = wood.xyz.length / 3;
+    wood.point(vec(q.x, q.y - r, q.z), shade, 0.64);
+    for (let i = 0; i < 6; i++) {
+      const a = (i * turn) / 6;
+      wood.point(radial(q, a, r * 0.92, -r * 0.42), shade, 0.84);
+      wood.point(radial(q, a + pi / 6, r * 0.92, r * 0.42), shade);
+    }
+    wood.point(vec(q.x, q.y + r, q.z), shade, 1.12);
+    for (let i = 0; i < 6; i++) {
+      const a = k + 1 + i * 2,
+        b = k + 1 + ((i + 1) % 6) * 2;
+      wood.faces.push(k, a, b, a, a + 1, b, b, a + 1, b + 1, k + 13, b + 1, a + 1);
+    }
     blade(p, rr(0, turn), r * 1.36, r * 0.53, -0.043, 0.045, 0x57831e, 3);
   }
   function orangeTree(o: Point, r: number, h: number, type: number) {
@@ -270,7 +308,7 @@ export function orangery(root: T.Group, fx: FxReg, colliders: Collider[], vents:
       radial(o, phi + 3, 0.103 * r, h * 0.54),
       radial(o, phi + 1, 0.07 * r, h * 0.77),
     ];
-    wood.stem(trunk, r * 0.116, r * 0.029, bark, 10);
+    wood.stem(trunk, r * 0.116, r * 0.029, bark, 8);
     for (let i = 0; i < 8; i++) {
       const a = i * 2.4;
       wood.stem(
@@ -300,13 +338,13 @@ export function orangery(root: T.Group, fx: FxReg, colliders: Collider[], vents:
         r * (0.043 - 0.024 * t),
         0.021,
         bark,
-        7,
+        5,
       );
       for (let j = -1; j <= 1; j++) {
         const yaw = a + j * 1.8;
         const end = radial(tip, yaw, r * rr(0.08, 0.14), 0.049 * h);
         const mid = tip.clone().lerp(end, 0.58).addScaledVector(up, -0.09);
-        wood.stem([tip, mid, end], 0.022, 0.008, 0x62412a);
+        wood.stem([tip, mid, end], 0.022, 0.008, 0x62412a, 3);
         const count = type === 1 ? 10 : 12;
         for (let l = 0; l < count; l++) {
           const length = rr(0.108, 0.204) * r;
@@ -371,11 +409,11 @@ export function orangery(root: T.Group, fx: FxReg, colliders: Collider[], vents:
       [r - 0.052, base],
       [r - 0.052, knee],
     ];
-    for (let i = 1; i <= 12; i++) {
-      const a = (i * 1.473) / 12;
+    for (let i = 1; i <= 8; i++) {
+      const a = (i * 1.473) / 8;
       arc.push([(r - 0.052) * Math.cos(a), knee + (h - knee) * Math.sin(a)]);
     }
-    glass.spin(o, arc, 0xffffff, 72);
+    glass.spin(o, arc, 0xffffff, 45);
     for (let i = 0; i < 9; i++) {
       const a = (turn * i) / 9 + type * 0.7;
       frame.stem(
@@ -383,14 +421,14 @@ export function orangery(root: T.Group, fx: FxReg, colliders: Collider[], vents:
         0.037,
         0.019,
         brass,
-        6,
+        4,
       );
       const foot = [0.2, 0.3, 0.51, 0.69].map((y, j) =>
         radial(o, a, r + (j === 0 ? 0.04 : j === 3 ? -0.054 : 0), y),
       );
-      frame.stem(foot, 0.081, 0.037, iron, 7);
+      frame.stem(foot, 0.081, 0.037, iron, 4);
     }
-    for (const [radius, y] of [arc[1], arc[7]]) {
+    for (const [radius, y] of [arc[1], arc[5]]) {
       frame.spin(
         o,
         [
@@ -411,6 +449,7 @@ export function orangery(root: T.Group, fx: FxReg, colliders: Collider[], vents:
         [0.008, h + 0.118],
       ],
       brass,
+      16,
     );
     lamps.spin(
       o,
@@ -466,11 +505,20 @@ export function orangery(root: T.Group, fx: FxReg, colliders: Collider[], vents:
       blade(p, side, size, size * 0.46, -size * rr(0.37, 1.24), 0.07, rand.pick(deep), 3);
       if (i % 4 === 0) blade(p, side + 1.12, size * 0.87, size * 0.32, -0.18, 0.08, rand.pick(lime), 3);
     }
-    wood.stem(path, 0.017, 0.004, 0x726534, 4);
+    wood.stem(
+      path.filter((_, i) => i % 6 === 0 || i === steps),
+      0.017,
+      0.004,
+      0x726534,
+      3,
+    );
   }
   for (const s of [-1, 1]) {
     for (const [k, z] of [-11.2, -4.2, 1.4, 8.5, 12.7].entries()) {
       if (s > 0 && k === 1) continue;
+      // Separate irrigation rails so off-camera walls can be culled
+      // without changing the plants visible in the play area.
+      walls.push((leaves = new Surface()));
       const origin = vec(s * 11.51, 3.8, z + s * rr(-0.48, 0.48));
       const len = rr(0.71, 1.52);
       const rail = [radial(origin, pi / 2, -len), origin, radial(origin, pi / 2, len)];
@@ -483,12 +531,14 @@ export function orangery(root: T.Group, fx: FxReg, colliders: Collider[], vents:
       }
     }
     for (let j = 0; j < 27; j++) {
+      if (j % 9 === 0) walls.push((leaves = new Surface()));
       const p = vec(s * (2.58 + j * 0.31), 3.88, -14.49);
       fan(p, 0.64, rr(0.46, 0.93), 8);
       vine(p, 0.67 + rr(0.6, 2.52) * Math.abs(Math.cos(j * 0.17 + s * 0.8)), 0);
     }
   }
 
+  leaves = canopy;
   return {
     bed(x: number, z: number, length: number, yaw: number) {
       const row = (distance: number, height: number, side: number) =>
@@ -544,8 +594,10 @@ export function orangery(root: T.Group, fx: FxReg, colliders: Collider[], vents:
       }
     },
     build() {
-      wood.attach(root, finish());
-      frame.attach(root, finish(false, true));
+      // The dense canopy and frame cast the shadow of each dome. Twigs
+      // inside it already receive this shadow and baked vertex shading.
+      wood.attach(root, finish(), 'Branches', false);
+      frame.attach(root, finish(false, true), 'Dome ribs');
       lamps.attach(
         root,
         new T.MeshBasicMaterial({
@@ -553,10 +605,15 @@ export function orangery(root: T.Group, fx: FxReg, colliders: Collider[], vents:
           side: T.DoubleSide,
           color: new T.Color(2.2, 2.2, 2.2),
         }),
+        'Grow lights',
         false,
       );
-      leaves.attach(root, finish(true));
-      glass.attach(root, glazing(), false);
+      const foliage = finish(true);
+      canopy.attach(root, foliage, 'Foliage');
+      // Wall vines sit against the bulkhead. Keep the shadowed canopy
+      // over the deck and glass, and share its cutout atlas on the walls.
+      for (const vines of walls) vines.attach(root, foliage, 'Wall vines', false);
+      glass.attach(root, glazing(), 'Glazing', false);
     },
   };
 }

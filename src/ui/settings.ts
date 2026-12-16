@@ -1,55 +1,58 @@
+import { t, h } from '../i18n';
 import { sfx, type Channel } from '../core/sfx';
 import type { diagnostics } from './diagnostics';
 import { sign } from './insignia';
 
 export type Monitor = ReturnType<typeof diagnostics>;
 
-const channels = {
-  music: 'Музыка',
-  effects: 'Эффекты',
-  ambience: 'Окружение',
-};
-const mixer = (Object.keys(channels) as Channel[])
-  .map(
-    (key) => `<div class="channel">
-    <button class="btn" id="${key}-btn" title="Включить или выключить звук">
-      ${sign('sound')}${sign('mute')}${channels[key]}
-    </button>
-    <input type="range" min="0" max="100" step="1" id="${key}-level" aria-label="Громкость · ${channels[key]}">
-    <output for="${key}-level"></output>
-  </div>`,
-  )
-  .join('');
-
 // Both panels drive the same renderer and mixer; switching screens never
 // resets the live settings or starts a second copy of the music.
 export function mountSettings(panel: HTMLElement, monitor: Monitor) {
+  const channels = {
+    music: h('settings.music'),
+    effects: h('settings.effects'),
+    ambience: h('settings.ambience'),
+  };
+  const mixer = (Object.keys(channels) as Channel[])
+    .map(
+      (key) => `<div class="channel">
+    <button class="btn" id="${key}-btn" title="${h('settings.mute')}">
+      ${sign('sound')}${sign('mute')}${channels[key]}
+    </button>
+    <input type="range" min="0" max="100" step="1" id="${key}-level" aria-label="${h('settings.volume')} · ${channels[key]}">
+    <output for="${key}-level"></output>
+  </div>`,
+    )
+    .join('');
   panel.innerHTML = `
-    <h2><b>01</b>Графика</h2>
-    <button class="btn setting" id="graphics-btn">Качество <b></b></button>
-    <button class="btn setting" id="aa-btn">Сглаживание <b></b></button>
-    <button class="btn setting" id="perf-btn" aria-pressed="${monitor.enabled}">Монитор FPS <b></b></button>
-    <h2><b>02</b>Звук</h2>
+    <h2><b>01</b>${h('settings.graphics')}</h2>
+    <button class="btn setting" id="graphics-btn">${h('settings.quality')} <b></b></button>
+    <button class="btn setting" id="aa-btn">${h('settings.aa')} <b></b></button>
+    <button class="btn setting" id="perf-btn" aria-pressed="${monitor.enabled}">${h('settings.perf')} <b></b></button>
+    <h2><b>02</b>${h('settings.sound')}</h2>
     ${mixer}`;
   const button = (id: string) => panel.querySelector<HTMLButtonElement>('#' + id + '-btn')!;
   const graphics = button('graphics');
   const aa = button('aa');
   const refresh = () => {
+    button('perf').querySelector('b')!.textContent = t(monitor.enabled ? 'settings.on' : 'settings.off');
     graphics.querySelector('b')!.textContent = monitor.graphics;
-    aa.querySelector('b')!.textContent = monitor.antialias ? 'MSAA 4×' : 'Выкл';
-    aa.setAttribute('aria-pressed', String(monitor.antialias));
+    aa.querySelector('b')!.textContent = monitor.antialias;
+    aa.setAttribute('aria-pressed', String(monitor.hasAA));
   };
   refresh();
-  graphics.onclick = () => {
-    sfx.uiSelect();
-    monitor.cycleGraphics();
-    refresh();
-  };
-  aa.onclick = () => {
-    sfx.uiSelect();
-    monitor.toggleAA();
-    refresh();
-  };
+  for (const [control, cycle] of [
+    [graphics, monitor.cycleGraphics],
+    [aa, monitor.cycleAA],
+  ] as const) {
+    const change = (step: number) => {
+      sfx.uiSelect();
+      cycle(step);
+      refresh();
+    };
+    control.onclick = () => change(1);
+    control.addEventListener('adjust', (e) => change((e as CustomEvent<number>).detail));
+  }
   button('perf').onclick = () => {
     sfx.uiSelect();
     monitor.toggle('F3');
@@ -81,7 +84,12 @@ export function mountSettings(panel: HTMLElement, monitor: Monitor) {
 
 // A controller navigates rows vertically. Left/right also work when the
 // speaker button has focus, so each channel needs only one navigation stop.
-export function adjustVolume(direction: number) {
+export function adjustSetting(direction: number) {
+  const active = document.activeElement;
+  if (active?.matches('#graphics-btn, #aa-btn')) {
+    active.dispatchEvent(new CustomEvent('adjust', { detail: direction }));
+    return true;
+  }
   const row = document.activeElement?.closest('.channel');
   const slider = row?.querySelector('input');
   if (!slider) return false;
