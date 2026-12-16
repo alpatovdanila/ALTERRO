@@ -113,11 +113,13 @@ export class Actors {
 
     // Overcharge shield: solid blue glow while hot, hard flashing in the final 3
     // seconds, gone the instant the ult ends
-    const glowOn = this.g.overloadT > 0;
+    const glowOn = this.g.overloadShield;
     this.overloadGlow.visible = glowOn;
     if (glowOn) {
       const gm = this.overloadGlow.material as THREE.MeshBasicMaterial;
-      if (this.g.overloadT <= 3) {
+      if (this.g.ultWindupT > 0) {
+        gm.opacity = 0.72 + 0.24 * Math.cos((OVERCHARGE.startup - this.g.ultWindupT) * 7);
+      } else if (this.g.overloadT <= 3) {
         // warning flash — square-ish blink, accelerating as it runs out
         const rate = 8 + (3 - this.g.overloadT) * 4;
         gm.opacity = Math.sin(this.g.worldTime * rate) > 0 ? 0.78 : 0.14;
@@ -155,12 +157,7 @@ export class Actors {
     if (this.fx.chance(dt * 0.8)) {
       this.g.particles.puff(back.clone().setY(1.5), 1, { size: 0.4, life: 0.9 }); // exhaust stacks breathe
     }
-    if (this.g.ultWindupT > 0) {
-      pm.scale.setScalar(1 + Math.sin(this.g.ultWindupT * 40) * 0.04);
-      this.g.particles.electric(back, 1, this.g.ultDef.color);
-    } else {
-      pm.scale.setScalar(1);
-    }
+    if (this.g.ultWindupT > 0) this.g.particles.electric(back, 1, this.g.ultDef.color);
 
     // enemies
     const time = this.g.worldTime;
@@ -186,6 +183,9 @@ export class Actors {
       }
       // windup telegraph: eyes flare white (≥0.5s readable, DESIGN.md §6.2)
       const winding = e.state === 'windup';
+      if (e.def.fireSeconds && e.state !== 'spawn' && this.fx.chance(dt * (winding ? 16 : 6))) {
+        this.g.particles.ember(back.copy(e.pos).setY(1.8), 1);
+      }
       for (const m of e.mesh.eyeMats) {
         if (e.frenzied) m.color.setHex(0xff1010);
         else if (winding) m.color.setHex(0xffffff);

@@ -81,19 +81,12 @@ export class Stage {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   private pipeline: Pipeline;
-  private preset = 'balanced';
-  private antialias = true;
+  private preset = 'performance';
+  private antialias = false;
   private readyColor = new THREE.Color();
 
   get worldSize() {
     return this.pipeline.worldSize;
-  }
-
-  get frameInterval() {
-    // Stay on a fixed, even divisor of the display rate. 90 on a 180 Hz
-    // display, 80 on 160, 72 on 144, 60 on 120 or 60. Allow for rounded
-    // rAF timestamps without alternating between short and long frames.
-    return this.preset === 'native' ? 0 : 1000 / 90 - 0.45;
   }
 
   setPreset(name: string, antialias = this.antialias) {
@@ -254,7 +247,8 @@ export class Stage {
   private baseAmbColor = new THREE.Color(0x3a3d46);
   private readonly AMB_BASE = 0.41;
   private keyStrength = 3.2;
-  private camBase = new THREE.Vector3(0, 15.18, 14.38);
+  // A little more sight past the thumb and the lower HUD on phones.
+  private camBase = new THREE.Vector3(0, matchMedia('(pointer: coarse)').matches ? 17.55 : 15.18, 14.38);
   /** menu close-up: when set, the camera dollies in on the hero instead */
   readonly hangar = new Hangar();
   /** smoothed camera focus — follows the player down the long rooms */
@@ -1145,7 +1139,7 @@ export class Stage {
   }
 
   levelRing(at: THREE.Vector3) {
-    this.ascension.rise(at, this.elapsed, this.lendLight(0x3695ff, 0, 7.5));
+    return this.ascension.rise(at, this.elapsed, this.lendLight(0x3695ff, 0, 7.5));
   }
 
   resetEffects() {

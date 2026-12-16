@@ -175,6 +175,18 @@
 #perf:has(+ #gtao-panel:not(.hidden)) {
   bottom: 190px;
 }
+#app:has(.reliquary) #perf,
+.using-touch #perf {
+  right: auto;
+  left: 12px;
+}
+.using-touch #perf {
+  font-size: 9px;
+  padding: 5px;
+}
+.using-touch #app:has(#screen:not(:empty)) #perf {
+  display: none;
+}
 #gtao-panel {
   position: absolute;
   right: 12px;

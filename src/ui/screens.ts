@@ -5,7 +5,8 @@ import { ULTIMATES, type UltimateDef, chargeLabel } from '../data/ultimates';
 import { TRAITS, type TraitId } from '../data/traits';
 import { FINAL_ROOM, type RunStats } from '../game/game';
 import { hint, kbd, padBtn } from './glyphs';
-import { crest, logo, sign, socket } from './insignia';
+import { cardSeal, crest, logo, sign, socket } from './insignia';
+import { mountSettings, type Monitor } from './settings';
 
 const screen = document.getElementById('screen')!;
 const query = new URLSearchParams(location.search);
@@ -43,6 +44,7 @@ const navigation = hint(
 export function showStart(
   onBegin: (u: UltimateDef, t: TraitId, difficulty: Difficulty) => void,
   onChange: (u: UltimateDef | null, t: TraitId | null) => void,
+  monitor: Monitor,
 ) {
   const relics = ULTIMATES.filter((u) => !u.locked);
   let difficulty: Difficulty = 'normal';
@@ -67,12 +69,15 @@ export function showStart(
     'reliquary',
     `
     <header class="title-plate">${logo}
-        <div class="subtitle"><b>ДЕСАНТ</b><i></i>Вторжение на борт</div>
+        <div class="subtitle"><b>ДЕСАНТ</b><i></i>Зачистка последствий</div>
+        <p class="mission">Корабль «Альтерры» потерпел крушение. Экипаж мёртв, а корабль кишит врагами Системы. Пробейся к доку и зачисти территорию.</p>
     </header>
     <section class="loadout console">
-      <header class="armoury">${crest} <h1>Снаряжение</h1><i class="slots"></i></header>
+      <header class="armoury">${crest} <h1>Снаряжение</h1>
+        <button class="btn" id="settings-btn">${sign('settings')}Настройки</button>
+      </header>
       <section>
-        <h2><b>01</b>Боевой модуль</h2>
+        <h2><b>01</b>Суперспособность</h2>
         <div class="choices" id="ult-row">
           ${relics.map((u) => card(u.id, u.name, u.short, u.id === 'overload' ? '#77ccff' : '#ffb25e', chargeLabel(u))).join('')}
         </div>
@@ -89,21 +94,44 @@ export function showStart(
         <div class="risk-hint"></div>
       </section>
       <footer>
-        <button class="btn primary" id="begin-btn" disabled>${cheats.room === 1 ? 'Высадиться' : 'Сектор ' + String(cheats.room).padStart(2, '0')} ${sign('down')}</button>
+        <button class="btn primary" id="begin-btn" disabled>${cheats.room === 1 ? 'Начать операцию' : 'Сектор ' + String(cheats.room).padStart(2, '0')} ${sign('down')}</button>
         <div class="hint-line">${hint(
-          kbd('WASD') + ' Движение　' + kbd('ПРОБЕЛ', true) + ' Модуль　' + kbd('ESC') + ' Пауза',
-          'Стик — движение　' + padBtn() + ' / RT — модуль　 START — пауза',
+          kbd('WASD') + ' Движение　' + kbd('ПРОБЕЛ', true) + ' Суперспособность　' + kbd('ESC') + ' Пауза',
+          'Стик — движение　' + padBtn() + ' / RT — суперспособность　 START — пауза',
+          'Для движения веди пальцем внизу экрана. Для суперспособности коснись её значка.',
         )}</div>
       </footer>
     </section>
     ${
       debug
         ? `<label class="cheat-toggle" id="cheat-ult">
-      <input type="checkbox" ${cheats.fullUlt ? 'checked' : ''}/> Модуль всегда готов</label>`
+      <input type="checkbox" ${cheats.fullUlt ? 'checked' : ''}/> Суперспособность всегда готова</label>`
         : ''
     }
   `,
   );
+  const rack = screen.querySelector<HTMLElement>('.loadout')!;
+  const settings = screen.querySelector<HTMLButtonElement>('#settings-btn')!;
+  settings.onclick = () => {
+    sfx.uiSelect();
+    // Detach the rack intact so returning preserves the selected loadout,
+    // the difficulty and the hangar model.
+    const options = document.createElement('section');
+    options.className = 'loadout console preferences';
+    options.innerHTML = `
+      <header class="armoury">${crest}<h1>Настройки</h1><i class="slots"></i></header>
+      <div class="settings"></div>
+      <button class="btn primary" id="settings-back">К снаряжению</button>
+      <div class="hint-line">${hint(kbd('←') + ' ' + kbd('→') + ' Громкость　' + kbd('ESC') + ' Назад', 'Стик ← →　 Громкость　' + padBtn('B') + ' Назад')}</div>`;
+    mountSettings(options.querySelector('.settings')!, monitor);
+    rack.replaceWith(options);
+    options.querySelector<HTMLButtonElement>('#settings-back')!.onclick = () => {
+      sfx.uiSelect();
+      options.replaceWith(rack);
+      settings.focus({ preventScroll: true });
+    };
+    options.querySelector<HTMLButtonElement>('#graphics-btn')!.focus({ preventScroll: true });
+  };
   const begin = screen.querySelector<HTMLButtonElement>('#begin-btn')!;
   const update = () => {
     for (const button of screen.querySelectorAll<HTMLButtonElement>('[data-mode]')) {
@@ -162,21 +190,24 @@ function rank(c: CardDef, ranks: Record<string, number>) {
   return `<span class="rank">${ticks} Ранг ${count + 1} / ${c.cap}</span>`;
 }
 
-function drawWheel(cards: CardDef[], ranks: Record<string, number> = {}) {
+function drawWheel(cards: CardDef[], ranks: Record<string, number> = {}, pick = 1, count = 1) {
+  const title = count > 1 ? `Выбор ${pick} из ${count}` : 'Новый уровень';
   openPanel(
     'modal',
     `<section class="wheel">
-    <div class="kicker">Новый уровень　 /　 +${LEVEL_DAMAGE} к базовому урону</div><h1>Выбери улучшение</h1>
+    <div class="kicker">${title}　 /　 +${LEVEL_DAMAGE} к базовому урону</div><h1>Выбери улучшение</h1>
     <div id="wheel-row">${cards
       .map(
-        (c, i) => `<button class="card wheel-card r-${c.rarity}">
+        (c, i) => `<button class="card wheel-card r-${c.rarity}" style="--deal:${i * 65}ms">
+      <span class="card-flip">${cardSeal}<span class="card-face">
       <span class="corner-key">${hint(kbd(String(i + 1)), padBtn())}</span>
       ${socket(c.id)}<span class="c-rarity">${RARITY_LABEL[c.rarity]}</span>
       <span class="c-name">${c.name}</span><span class="c-desc">${c.desc}</span>${rank(c, ranks)}
+      </span></span>
     </button>`,
       )
       .join('')}</div>
-    <div class="hint-line">${hint(kbd('1') + ' ' + kbd('2') + ' ' + kbd('3') + ' Выбор улучшения', padBtn() + ' Выбор　 Стик — навигация')}</div>
+    <div class="hint-line">${hint(kbd('1') + ' ' + kbd('2') + ' ' + kbd('3') + ' Выбор улучшения', padBtn() + ' Выбор　 Стик — навигация', 'Коснись карты для выбора')}</div>
   </section>`,
   );
 }
@@ -188,12 +219,19 @@ export function warmWheel() {
   screen.inert = true;
 }
 
-export function showWheel(cards: CardDef[], onPick: (c: CardDef) => void, ranks: Record<string, number>) {
-  drawWheel(cards, ranks);
+export function showWheel(
+  cards: CardDef[],
+  onPick: (c: CardDef) => void,
+  ranks: Record<string, number>,
+  pick: number,
+  count: number,
+) {
+  drawWheel(cards, ranks, pick, count);
   const buttons = screen.querySelectorAll<HTMLButtonElement>('.wheel-card');
   buttons.forEach(
     (b, i) =>
       (b.onclick = () => {
+        if (!b.isConnected) return;
         sfx.uiSelect();
         clearScreen();
         onPick(cards[i]);
@@ -211,63 +249,24 @@ export function showWheel(cards: CardDef[], onPick: (c: CardDef) => void, ranks:
 }
 
 export function showPause(
-  musicOn: boolean,
-  toggle: () => boolean,
   restart: () => void,
   resume: () => void,
   quit: () => void,
-  monitor: {
-    readonly enabled: boolean;
-    toggle(code: string): void;
-    readonly graphics: string;
-    cycleGraphics(): void;
-    readonly antialias: boolean;
-    toggleAA(): void;
-  },
+  monitor: Monitor,
 ) {
-  const graphics = () => `Графика <b>${monitor.graphics}</b>`;
-  const smoothing = () => `Сглаживание <b>${monitor.antialias ? 'MSAA 4×' : 'Выкл'}</b>`;
-  const music = (on: boolean) => `Музыка <b>${on ? 'Вкл' : 'Выкл'}</b>`;
   openPanel(
     'modal paused',
     `<section class="pause console">
     <header class="armoury">${crest}<h1>Пауза</h1><i class="slots"></i></header>
     <button class="btn primary" id="resume-btn">Продолжить</button>
-    <h2>Параметры</h2>
-    <button class="btn setting" id="music-btn">${music(musicOn)}</button>
-    <button class="btn setting" id="graphics-btn">${graphics()}</button>
-    <button class="btn setting" id="aa-btn" aria-pressed="${monitor.antialias}">${smoothing()}</button>
-    <button class="btn setting" id="perf-btn" aria-pressed="${monitor.enabled}">Монитор FPS · F3 <b></b></button>
-    <h2>Операция</h2>
+    <div class="settings"></div>
+    <h2><b>03</b>Операция</h2>
     <button class="btn" id="restart-btn">Начать сектор заново</button>
     <button class="btn" id="quit-btn">В главное меню</button>
     <div class="hint-line">${navigation}</div>
   </section>`,
   );
-  bind('music-btn', () => {
-    sfx.uiSelect();
-    screen.querySelector('#music-btn')!.innerHTML = music(toggle());
-  });
-  const refreshAA = () => {
-    const button = screen.querySelector('#aa-btn')!;
-    button.innerHTML = smoothing();
-    button.setAttribute('aria-pressed', String(monitor.antialias));
-  };
-  bind('aa-btn', () => {
-    sfx.uiSelect();
-    monitor.toggleAA();
-    refreshAA();
-  });
-  bind('graphics-btn', () => {
-    sfx.uiSelect();
-    monitor.cycleGraphics();
-    refreshAA();
-    screen.querySelector('#graphics-btn')!.innerHTML = graphics();
-  });
-  bind('perf-btn', () => {
-    sfx.uiSelect();
-    monitor.toggle('F3');
-  });
+  mountSettings(screen.querySelector('.settings')!, monitor);
   bind('resume-btn', resume);
   bind('restart-btn', restart);
   bind('quit-btn', quit);
@@ -316,7 +315,7 @@ export function showVictory(stats: RunStats, restart: () => void, choose: () => 
   results(
     stats,
     true,
-    `<button class="btn primary" id="restart-btn">Повторить высадку</button>
+    `<button class="btn primary" id="restart-btn">Повторить операцию</button>
     <button class="btn" id="relic-btn">К снаряжению</button>`,
   );
   bind('restart-btn', restart);

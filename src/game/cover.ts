@@ -43,6 +43,7 @@ export class Cover {
       for (let a = 0; a < 25; a++) {
         const x = this.g.rng.range(-HALF_W + 2, HALF_W - 2);
         const z = this.g.rng.range(-HALF_D + 2.5, HALF_D - 7);
+        if (room === 8 && Math.abs(x) > 9.3) continue; // outer aisles behind the benches
         if (Math.abs(x) < 2.64 && (z < -10 || z > 6.7)) continue;
         if (this.g.belts.some((b) => b.overlaps(x, z, 0.68))) continue;
         if (floorCups.some((c) => Math.hypot(c.x - x, c.z - z) < 0.93)) continue;

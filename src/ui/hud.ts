@@ -1,15 +1,15 @@
 import { difficulties } from '../data/difficulty';
 import { FOREMEN } from '../data/enemies';
 import { sign } from './insignia';
+import { Radar } from './radar';
 import type { Game } from '../game/game';
 import { FINAL_ROOM } from '../game/game';
 import { zoneForRoom } from '../render/zones';
 import { sfx } from '../core/sfx';
 import { kbd, padBtn, hint } from './glyphs';
 
-/** "press this to fire the ult", under the big МОДУЛЬ ГОТОВ banner: the
- * keyboard variant is a full space-bar cap; the gamepad variant a circled A */
-const ULT_HINT = hint(`${kbd('ПРОБЕЛ', true)} — АКТИВИРОВАТЬ`, `${padBtn('A')} — АКТИВИРОВАТЬ`);
+const ULT_READY = 'СУПЕРСПОСОБНОСТЬ ГОТОВА';
+const ULT_HINT = hint(`${kbd('ПРОБЕЛ', true)} — АКТИВИРОВАТЬ`, `${padBtn('A')} — АКТИВИРОВАТЬ`, 'НАЖМИ НА ЗНАЧОК');
 /** lighter variant tucked under the small Dread ring */
 const RING_HINT = hint('ПРОБЕЛ — АКТИВИРОВАТЬ', `${padBtn('A')} — АКТИВИРОВАТЬ`);
 
@@ -32,12 +32,16 @@ export class Hud {
     row.className = 'foreman';
     row.style.setProperty('--lens', '#' + def.eyeColor.toString(16).padStart(6, '0'));
     row.textContent = def.name;
+    const phase = document.createElement('span');
+    phase.textContent = 'Фаза 2';
+    phase.hidden = true;
+    row.append(phase);
     bar.className = 'boss-bar';
     fill.className = 'boss-fill';
     bar.append(fill);
     row.append(bar);
     this.bossWrap.append(row);
-    return { def, row, fill, lastHp: -1 };
+    return { def, row, fill, phase, lastHp: -1 };
   });
   private dreadWrap = document.getElementById('dread-wrap')!;
   private dreadFill = document.getElementById('dread-fill') as unknown as SVGCircleElement;
@@ -88,18 +92,13 @@ export class Hud {
   private xpNum = document.getElementById('xp-num')!;
   private chargeNum = document.getElementById('charge-num')!;
   private exit = document.createElement('div');
-  private nest = document.createElement('div');
-  private nestHp = document.createElement('i');
+  readonly radar = new Radar(this.root);
 
   constructor() {
     this.exit.id = 'exit';
     this.exit.className = 'hidden';
     this.exit.innerHTML = sign('down') + 'К шлюзу';
     this.root.appendChild(this.exit);
-    this.nest.id = 'bombardier';
-    this.nest.hidden = true;
-    this.nest.append('Бомбардир', this.nestHp);
-    this.root.appendChild(this.nest);
     document.getElementById('hp-label')!.insertAdjacentHTML('afterbegin', sign('vitality'));
     document.getElementById('revives')!.insertAdjacentHTML('afterbegin', sign('rebirth'));
     document.getElementById('xp-label')!.insertAdjacentHTML('afterbegin', sign('rank'));
@@ -114,6 +113,7 @@ export class Hud {
     this.announceEl.innerHTML = sub
       ? `<span class="ann-main">${text}</span><span class="ann-sub">${sub}</span>`
       : `<span class="ann-main">${text}</span>`;
+    this.banner.playbackRate = promotion ? 1.6 : 1;
     this.banner.currentTime = 0;
     this.banner.play();
     this.lastAnnounceAt = performance.now();
@@ -137,12 +137,13 @@ export class Hud {
     this.dreadHint.classList.remove('hidden');
     this.dreadFill.style.strokeDashoffset = '0';
     this.lastDash = -1;
-    this.announce('МОДУЛЬ ГОТОВ', ULT_HINT);
+    this.announce(ULT_READY, ULT_HINT);
   }
 
   show(visible: boolean) {
     this.root.classList.toggle('hidden', !visible);
     if (!visible) {
+      this.radar.clear();
       sfx.setDrone(false);
       this.wasCharged = false;
       this.dreadWrap.classList.remove('charged');
@@ -162,22 +163,7 @@ export class Hud {
   }
 
   update(g: Game) {
-    const source = g.enemies.find((e) => e.def.behavior === 'artillery' && e.state !== 'spawn');
-    const hidden = !source || g.over;
-    if (this.nest.hidden !== hidden) this.nest.hidden = hidden;
-    if (source && !g.over) {
-      const { x, y } = g.stage.toScreen(source.pos.x, 2.12, source.pos.z);
-      const left = Math.max(67, Math.min(innerWidth - 67, x));
-      const top = Math.max(98, Math.min(innerHeight - 44, y));
-      this.nest.style.translate = Math.round(left) + 'px ' + Math.round(top) + 'px';
-      this.nest.style.setProperty('--bearing', Math.atan2(left - x, y - top || 1) + 'rad');
-      this.nest.classList.toggle('armed', source.state === 'windup' && !source.frenzied);
-      this.nestHp.style.transform = 'scaleX(' + Math.max(0, source.hp / source.maxHp) + ')';
-    }
-    this.exit.classList.toggle(
-      'hidden',
-      !g.roomCleared || g.over || g.paused || g.rewards.pendingLevelUps > 0,
-    );
+    this.exit.classList.toggle('hidden', !g.canExit || g.over || g.paused);
     const hpText = Math.ceil(g.playerHp) + ' / ' + g.stats.maxHp;
     const xpText = g.xp + ' / ' + g.xpNext;
     const returns = '×' + g.revivesLeft;
@@ -200,7 +186,7 @@ export class Hud {
     }
     if (g.room !== this.lastRoom) {
       document.getElementById('room-count')!.textContent =
-        (g.difficulty === 'normal' ? '' : difficulties[g.difficulty].label + ' · ') +
+        difficulties[g.difficulty].label + ' · ' +
         'Сектор ' +
         String(g.room).padStart(2, '0') +
         ' / ' +
@@ -221,6 +207,8 @@ export class Hud {
           gauge.fill.style.transform = 'scaleX(' + hp / 100 + ')';
           gauge.lastHp = hp;
         }
+        const phase2 = !!boss?.boss?.phase2;
+        if (gauge.phase.hidden === phase2) gauge.phase.hidden = !phase2;
         gauge.row.classList.toggle('lead', g.encounter.bossTurn === boss);
       }
     }
@@ -238,7 +226,7 @@ export class Hud {
     if (charged && !this.wasCharged) {
       sfx.ready();
       sfx.setDrone(true);
-      this.announce('МОДУЛЬ ГОТОВ', ULT_HINT);
+      this.announce(ULT_READY, ULT_HINT);
     } else if (!charged && this.wasCharged) {
       sfx.setDrone(false);
     }
@@ -247,7 +235,7 @@ export class Hud {
     // ONLY when the banner area has been idle 3s, so it never stomps a room-name,
     // level-up, or "no targets" announcement sharing the same element (silent)
     if (charged && !g.ultActive && !g.paused && !g.over && performance.now() - this.lastAnnounceAt >= 3000) {
-      this.announce('МОДУЛЬ ГОТОВ', ULT_HINT);
+      this.announce(ULT_READY, ULT_HINT);
     }
 
     // Overcharge's last 5 seconds: a big ticking countdown, notification-style

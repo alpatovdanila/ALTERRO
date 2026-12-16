@@ -53,18 +53,17 @@ async function opus(file, rate) {
   return stdout;
 }
 
-async function audio() {
-  const loops = [
-    ['menu.mp3', 80],
-    ['decaying-machinery.mp3', 96],
-    ['ambience.wav', 80],
-  ];
+async function music() {
+  const rates = { main_menu: 80, main_battle_theme: 96, boss_fight: 96 };
   await Promise.all(
-    loops.map(async ([name, rate]) => {
-      await save('audio/' + name.split('.')[0] + '.ogg', await opus(name, rate));
+    Object.entries(rates).map(async ([name, rate]) => {
+      await save('audio/' + name + '.ogg', await opus(name + '.mp3', rate));
     }),
   );
+}
 
+async function audio() {
+  await save('audio/ambience.ogg', await opus('ambience.wav', 80));
   // One request for all effects. Keep complete Ogg streams separate for
   // Web Audio so pitch, simultaneous hits and the spell loop work as before.
   const ignored = new Set(['ambience.wav', 'iceball.wav', 'rifle.wav', 'shotgun.wav']);
@@ -209,6 +208,6 @@ async function models() {
   }
 }
 
-const jobs = { audio, textures, sprites, models, interiors: () => interiors(save) };
+const jobs = { audio, music, textures, sprites, models, interiors: () => interiors(save) };
 const selected = process.argv.slice(2);
 await Promise.all((selected.length ? selected : Object.keys(jobs)).map((key) => jobs[key]()));

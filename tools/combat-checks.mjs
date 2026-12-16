@@ -97,19 +97,72 @@ export async function checkCombat() {
   grant('whetted');
   grant('whetted');
   g.ultCharge = g.ultChargeNeed;
+  expect(g.ultChargeNeed === 950, 'Overcharge cost');
+  const target = spawn('husk', 0, 0);
+  target.state = 'stun';
+  target.stateT = 99;
+  target.hp = target.maxHp = 1e5;
+  g.fireCd = 0;
   a.input.ultimatePressed = true;
-  a.step(30);
-  expect(g.overloadT > 0 && !g.ultCharge, 'No Overcharge');
+  a.step(1);
+  expect(g.overloadShield && g.actors.overloadGlow.visible && !shots.projectiles.length, 'Late activation shield');
+  shots.fireMortar(target, g.playerPos);
+  shots.projectiles[0].pos.z = g.playerPos.z - 1.12;
+  a.step(1);
+  expect(g.shieldHitT > 0 && !shots.projectiles.length, 'No interception during startup');
+  a.step(28);
+  expect(g.ultRunner.timeScale < 0.14 && g.worldTime < 0.18 && !a.sfx.strikeLocked, 'No activation slowdown');
+  a.step(29);
+  expect(!shots.projectiles.length && !g.overloadT && g.ultWindupT > 0, 'Early gunfire');
+  a.step(1);
+  expect(g.ultRunner.timeScale === 1 && g.overloadT > 12.97 && !g.ultCharge, 'No Overcharge');
   g.addDread(9999);
   expect(!g.ultCharge, 'Active module self-charged');
+  a.step(1);
+  expect(shots.projectiles.length === 1 && shots.projectiles[0].duringUltimate, 'First boosted shot delayed');
+  g.fireCd = 90;
   a.step(Math.ceil(g.overloadT * 60 - 1e-6));
   expect(!g.ultActive, 'Overcharge still active');
   g.addDread(9999);
-  a.step(600);
-  expect(!g.ultReady && g.chargeFraction > 0.98, 'No recharge limit');
-  a.step(6);
+  a.step(774);
+  expect(!g.ultReady && g.chargeFraction > 0.99, 'No recharge limit');
+  a.step(1);
   expect(g.ultReady, 'Banked charge not released');
   result.charge = true;
+  reset();
+  g.ultRunner.start('overload');
+  const firstWave = spawn('husk', 0, 0);
+  g.damageEnemy(firstWave, firstWave.hp, 'player');
+  expect(!g.roomCleared && g.overloadT > 0 && !g.ultCharge, 'Lost shield or gained charge between waves');
+  g.encounter.remaining = g.encounter.entrance = 0;
+  const lastWave = spawn('husk', 0, 0);
+  g.damageEnemy(lastWave, lastWave.hp, 'player');
+  expect(g.roomCleared && !g.overloadT && !g.ultActive, 'Overcharge survived room clear');
+  g.addDread(9999);
+  a.input.ultimatePressed = true;
+  a.step(30);
+  expect(!g.ultWindupT && !g.ultActive, 'Overcharge started in an empty room');
+
+  // A bolt fired under either ultimate may land after the timer expires.
+  for (const ult of ['overload', 'deadhand']) {
+    reset();
+    g.ultRunner.start(ult);
+    const target = spawn('husk', 0, 0);
+    target.state = 'stun';
+    target.stateT = 20;
+    target.hp = 1;
+    shots.fireVolley(target);
+    g.ultRunner.abort();
+    g.endOverload();
+    a.step(36);
+    expect(target.hp <= 0 && g.ultCharge === 0, 'Late hit self-charged ' + ult);
+    const regular = spawn('husk', 0, 0);
+    regular.state = 'stun';
+    regular.stateT = 20;
+    shots.fireVolley(regular);
+    a.step(36);
+    expect(g.ultCharge > 0, 'Recycled projectile still blocked charge');
+  }
   reset('nightmare');
   grant('guard');
   grant('guard');
@@ -137,18 +190,154 @@ export async function checkCombat() {
   a.step(145);
   expect(g.hazards.strikes.length && g.playerHp < 100, 'Bombardier did not repeat');
 
+  reset('hard');
+  g.encounter.remaining = g.encounter.entrance = 0;
+  const launcher = spawn('bombardier', 0, -1);
+  g.hazards.arm(launcher, g.playerPos);
+  a.step(33);
+  const shell = g.hazards.strikes[0];
+  const origin = shell.origin.clone();
+  expect(shell.time < shell.flight, 'No launch');
+  g.damageEnemy(launcher, launcher.hp, 'player');
+  launcher.pos.x = 9;
+  a.step(1);
+  expect(g.roomCleared && !g.canExit && shell.origin.equals(origin), 'Unresolved shell lost its origin');
+  expect(g.actors.warnings.spore.visible && g.actors.warnings.count === 1, 'Missing airborne warning');
+  a.step(48);
+  expect(g.playerHp === 100 && g.hazards.strikes[0] === shell, 'Shell landed too early');
+  a.step(1);
+  expect(!g.hazards.strikes.length && g.canExit && g.playerHp === 100 - g.rules.artilleryDamage, 'Missing impact');
+  a.step(40);
+  expect(g.playerHp === 100 - g.rules.artilleryDamage && !g.actors.warnings.spore.visible, 'Repeated impact');
+  result.airborneStrike = true;
+
+  expect(!g.burnZones.length, 'Regular mortar started a fire');
+  reset('hard');
+  g.encounter.remaining = g.encounter.entrance = 0;
+  const fireBomber = spawn('incendiary', 0, -2);
+  g.hazards.arm(fireBomber, g.playerPos);
+  a.step(33);
+  expect(g.actors.warnings.marks[0].material.uniforms.incendiary.value, 'No incendiary marking');
+  g.damageEnemy(fireBomber, fireBomber.hp, 'player');
+  g.playerPos.x = g.rules.radius + 0.02;
+  a.step(50);
+  const patch = g.burnZones[0];
+  expect(
+    g.playerHp === 100 && patch?.hurtsPlayer && patch.incendiary && patch.t > 3.95 &&
+      patch.x === 0 && patch.z === 6 && patch.r === g.rules.radius,
+    'Missing incendiary patch, or hit outside the marked radius',
+  );
+  g.playerPos.x = 0;
+  a.step(1);
+  expect(g.playerHp === 94, 'Patch did not burn on re-entry');
+  const heat = patch.t;
+  key('Escape', true);
+  key('Escape', false);
+  a.step(60);
+  expect(patch.t === heat, 'Fire advanced during pause');
+  key('Escape', true);
+  key('Escape', false);
+  g.playerPos.x = 3;
+  a.step(240);
+  g.playerPos.x = 0;
+  a.step(1);
+  expect(!g.burnZones.length && g.playerHp === 94, 'Fire or damage persisted after expiration');
+  result.incendiary = true;
+
+  // An individual machine reaching half health combines its normal move with
+  // a fixed strike. Its partner keeps circling, even after the initial slam.
+  function foundry(mode) {
+    reset(mode);
+    g.loadRoom(15, false);
+    g.fireCd = g.invulnT = 90;
+    g.playerPos.set(0, 0, 4);
+    for (const e of g.enemies) {
+      e.state = e.boss ? 'chase' : 'stun';
+      e.stateT = 99;
+    }
+    return g.enemies.filter((e) => e.boss);
+  }
+  for (const mode of ['normal', 'hard', 'nightmare']) {
+    const [lead, partner] = foundry(mode);
+    lead.pos.set(0, 0, -6);
+    lead.boss.cooldown = 0;
+    lead.hp = lead.maxHp / 2;
+    a.step(1);
+    const mark = g.hazards.strikes[0];
+    expect(
+      mark?.source === lead && mark.damage > 0 && !mark.fireSeconds &&
+        lead.boss.attack === 'charge-warn' && !partner.boss.phase2 && partner.boss.attack === 'idle',
+      'Phase two rush or partner turn ' + mode,
+    );
+    a.step(46);
+    expect(lead.boss.attack === 'charging' && mark.origin.z < lead.pos.z, 'Shell followed charging boss');
+    a.step(54);
+    expect(!g.hazards.strikes.length && partner.boss.attack === 'idle', 'Rush shell stalled or turn overlapped');
+  }
+  const [partner, close] = foundry('hard');
+  g.encounter.bossTurn = close;
+  close.pos.set(0, 0, 1.3);
+  close.boss.cooldown = 0;
+  close.hp = close.maxHp * 0.42;
+  a.step(1);
+  expect(
+    close.boss.attack === 'slam-warn' && g.hazards.strikes[0]?.source === close && partner.boss.attack === 'idle',
+    'Second boss did not combine slam and artillery',
+  );
+  a.step(50);
+  expect(close.boss.attack === 'idle' && g.hazards.strikes.length === 1, 'Slam canceled airborne strike');
+  a.step(35);
+  expect(!g.hazards.strikes.length && g.encounter.bossTurn === partner, 'Lost boss turn');
+  result.escorts = [];
+  for (const wave of [0, 1]) {
+    foundry('hard');
+    g.playerPos.set(0, 0, 0);
+    const before = g.enemies.length;
+    g.ai.spawnBossAdds(wave);
+    const group = g.enemies.slice(before);
+    const ids = group.map((e) => e.def.id);
+    expect(
+      before === 6 && group.length === 7 + wave && ids.includes('ram') && ids.includes('wretch') &&
+        ids.filter((id) => id === 'spitter').length === 2 && ids.includes('bulwark') === !!wave,
+      'Weak boss reinforcements ' + ids,
+    );
+    for (const e of group) {
+      expect(e.pos.distanceTo(g.playerPos) >= 6.29 && g.enemies.every((other) =>
+        other === e || e.pos.distanceTo(other.pos) >= e.radius + other.radius + 1.14),
+        'Overlapping reinforcements');
+    }
+    result.escorts.push(group.length);
+  }
+
+  // Perimeter indicators are only for out-of-view shooters.
+  reset('hard');
+  g.ai.update = () => {};
+  const ranged = ['spitter', 'polyp', 'bombardier', 'incendiary', 'wretch'].map((id, i) => spawn(id, i / 10, -14));
+  spawn('husk', 1, -14);
+  a.step(3);
+  const contacts = () => [...document.querySelectorAll('#radar>div:not([hidden])')];
+  expect(!document.getElementById('bombardier'), 'Legacy artillery label');
+  expect(contacts().map((d) => d.dataset.type).sort().join() === 'artillery,incendiary,ranged,shocker,turret', 'Radar types');
+  const xs = contacts().map((d) => d.getBoundingClientRect().x).sort((a, b) => a - b);
+  expect(xs.every((x, i) => !i || x > xs[i-1] + 16), 'Overlapping bearings');
+  ranged[0].pos.copy(g.playerPos);
+  g.damageEnemy(ranged[1], ranged[1].hp, 'player');
+  a.step(2);
+  expect(contacts().length === 3, 'Stale or visible radar markers');
+  result.radar = true;
+
   // Film time advances normally. World time, cooldowns and actors slow together.
   reset();
   const dummy = spawn('husk', 0, 0);
   dummy.state = 'stun';
   dummy.stateT = 99;
   g.ultRunner.start('deadhand');
-  a.step(44);
+  a.step(42); // 0.7 s scan, then 45 real-time ticks from marking to launch.
   const s = g.ultRunner;
   expect(s.a.phase === 'lock' && a.sfx.strikeLocked && s.a.marks.length === 1, 'No orbital lock');
   const t = dummy.stateT;
-  a.step(61);
-  expect(s.timeScale < 0.15 && t - dummy.stateT < 0.3 && !s.a.fired, 'World not slowed');
+  a.step(22);
+  expect(s.timeScale < 0.15 && t - dummy.stateT < 0.2 && a.sfx.strikeLocked && !s.a.fired, 'World not slowed');
   const hold = s.a.t;
   key('Escape', true);
   key('Escape', false);
@@ -156,9 +345,9 @@ export async function checkCombat() {
   expect(s.a.t === hold, 'Paused lock expired');
   key('Escape', true);
   key('Escape', false);
-  a.step(53);
+  a.step(22);
   expect(!s.a.fired && s.a.phase === 'lock', 'Early strike');
-  a.step(7);
+  a.step(1);
   expect(s.timeScale === 1 && !a.sfx.strikeLocked && s.a.fired === 1, 'Missile or audio failed to return');
   a.step(16);
   expect(!s.active && dummy.hp <= 0, 'Missing impact');
@@ -180,6 +369,100 @@ export async function checkCombat() {
   a.step(44);
   expect(!g.ultActive && !a.sfx.strikeLocked, 'Empty room lock');
   result.orbitalLock = true;
+
+  // Collect two levels in one stream. Even at an open exit there must be
+  // one ceremony, followed by two consecutive choices on a frozen clock.
+  reset();
+  let ceremonies = 0;
+  const damage = g.stats.damage;
+  const announce = g.events.onCeremony;
+  g.events.onCeremony = () => { ceremonies++; announce(); };
+  g.roomCleared = true;
+  for (const xp of [g.xpNext, 28]) g.rewards.drop({ def: { xp }, pos: g.playerPos });
+  g.rewards.collect();
+  a.step(66);
+  expect(g.level === 3 && g.stats.damage === damage + 2, 'Lost a level in the pickup stream');
+  g.playerPos.set(0, 0, -14.31);
+  a.step(79);
+  expect(a.mode === 'upgrade' && g.paused && ceremonies === 1, 'Expected one promotion');
+  const choice = () => document.querySelector('.wheel .kicker')?.textContent;
+  const ranks = () => Object.values(g.cardRanks).reduce((a, b) => a + b, 0);
+  const time = g.worldTime;
+  expect(choice().includes('1 из 2'), 'Missing first choice');
+  const first = document.querySelector('.wheel-card');
+  for (const card of document.querySelectorAll('.wheel-card')) {
+    const flip = card.querySelector('.card-flip');
+    expect(flip.querySelector('.card-back .crest') && flip.querySelector('.card-back svg + svg'), 'Missing card logo');
+    expect(getComputedStyle(flip).transformStyle === 'preserve-3d', 'Flattened flip');
+    expect(getComputedStyle(flip.querySelector('.card-face')).backfaceVisibility === 'hidden', 'Mirrored text');
+  }
+  first.click();
+  first.click(); // a stale handler cannot grant another rank
+  expect(a.mode === 'upgrade' && g.paused && choice().includes('2 из 2') && ranks() === 1, 'Split draft');
+  a.step(30);
+  expect(g.worldTime === time && ceremonies === 1, 'Game resumed between choices');
+  key('Digit2', true);
+  key('Digit2', false);
+  expect(a.mode === 'active' && !g.paused && ranks() === 2, 'Second choice did not apply');
+  g.playerPos.set(0, 0, 6);
+  a.step(90);
+  expect(ceremonies === 1 && !g.rewards.pendingLevelUps, 'Repeated promotion');
+  result.doubleLevel = { ceremonies, choices: ranks() };
+
+  // Check real projectile contacts, including a lethal hit from a different angle.
+  reset();
+  for (const [x, z, lethal] of [[-4, 3, false], [0, -1, false], [4, -2, true]]) {
+    g.gore.clear();
+    const enemy = spawn('husk', 0, 0);
+    const vel = g.playerPos.clone().set(x, 0, z);
+    shots.impact({ vel, hit: new Set(), fromPlayer: true, critical: true, damage: lethal ? 3 * enemy.hp : 1 }, enemy);
+    const spray = g.gore.blood.drops;
+    const impulse = spray.getAttribute('impulse');
+    const forward = (dx, dz) => dx * x + dz * z > Math.hypot(dx, dz) * Math.hypot(x, z) * 0.9;
+    expect(spray.instanceCount > 0, 'No blood at projectile contact');
+    for (let i = 0; i < spray.instanceCount; i++) {
+      expect(forward(impulse.getX(i), impulse.getZ(i)), 'Drop flew back at shooter');
+    }
+    for (const piece of g.gore.gibs) {
+      if (piece.active && piece.meat) expect(forward(piece.vel.x, piece.vel.z), 'Fragment flew sideways');
+    }
+    if (!lethal) for (const d of g.gore.decals) {
+      if (d.active) expect(forward(d.x, d.z), 'Stain behind projectile origin');
+    }
+  }
+
+  // The blood spray uses a fixed buffer. It should not consume oil,
+  // follow a paused clock, or outlive the room.
+  reset();
+  const { gore } = g;
+  const { drops } = gore.blood;
+  const capacity = drops.getAttribute('origin').count;
+  const at = g.playerPos.clone().setY(0.8);
+  gore.burst(at, () => 0.5, 5, 0.65, 'metal');
+  gore.pool(at.x, at.z, 1, true);
+  expect(!drops.instanceCount && gore.oilMesh.count === 1, 'Metal impact bled');
+  gore.burst(at, () => 0.5, 5, 0.65, 'meat');
+  gore.pool(at.x, at.z);
+  expect(drops.instanceCount >= 10 && gore.decalMesh.count, 'Missing spray or blood pool');
+  const oil = gore.igniteOilNear(at.x, at.z, 0.2);
+  expect(oil.length === 1 && gore.igniteOilNear(at.x, at.z, 0.2).length === 0, 'Blood affected oil ignition');
+  for (let i = 0; i < 20; i++) gore.blood.jet(at, 95, 1.2);
+  a.step(1);
+  expect(drops.instanceCount === capacity, 'Spray budget exceeded');
+  const clock = gore.blood.clock.value;
+  key('Escape', true);
+  key('Escape', false);
+  a.step(60);
+  expect(gore.blood.clock.value === clock, 'Spray advanced while paused');
+  key('Escape', true);
+  key('Escape', false);
+  a.step(90);
+  expect(!drops.instanceCount && gore.decalMesh.count > 0, 'Drops or stains have wrong lifetime');
+  gore.blood.jet(at, 10, 0.8);
+  g.restartRoom();
+  expect(!drops.instanceCount && !gore.decalMesh.count && !gore.oilMesh.count, 'Gore survived a retry');
+  result.sprayCapacity = capacity;
+
   reset();
   // Single globs retain the original timing, speed and aim at release.
   const single = spawn('spitter', 0, -1);
@@ -299,7 +582,7 @@ export async function checkCombat() {
   spitter.state = 'stun';
   spitter.stateT = 90;
   g.ultRunner.start('overload');
-  expect(g.overloadT === 13 && g.ultDef.name === 'Overcharge', 'Ultimate name or duration');
+  expect(g.overloadT === 13 && g.ultDef.name === 'Перегрузка вооружений', 'Ultimate name or duration');
   shots.fireBile(spitter, g.playerPos);
   shots.fireMortar(mortar, g.playerPos);
   a.step(40);

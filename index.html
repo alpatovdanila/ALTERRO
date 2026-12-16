@@ -10,8 +10,8 @@
     <link rel="preload" href="/models/forge.draco.glb" as="fetch" crossorigin />
     <link rel="preload" href="/models/marine.draco.glb" as="fetch" crossorigin />
     <link rel="preload" href="/models/salvage.draco.glb" as="fetch" crossorigin />
-    <link rel="preload" href="/models/grafted.draco.glb" as="fetch" crossorigin />
-    <title>ALTERRO — Вторжение на борт</title>
+    <link rel="preload" href="/models/grafted.draco.glb?rev=2" as="fetch" crossorigin />
+    <title>ALTERRO — Зачистка последствий</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -47,6 +47,8 @@
           </div>
         </div>
         <div id="boss-wrap" class="hidden"></div>
+        <div id="joystick" hidden aria-hidden="true"><i></i></div>
+        <button id="touch-pause" type="button" aria-label="Пауза"></button>
         <div id="dread-wrap">
           <svg id="dread-ring" viewBox="0 0 100 100">
             <circle class="ring-bg" cx="50" cy="50" r="42" />
@@ -68,15 +70,13 @@
       <!-- boot loader: visible from the first painted frame until warmup ends -->
       <div id="loader">
         <div class="briefing console">
-          <div class="brief-head"><div id="loader-title">ALTERRO</div><span>Космическая пехота</span></div>
+          <div class="brief-head"><div id="loader-title">ALTERRO</div></div>
           <div class="ship-scan" aria-hidden="true">
-            <div class="ship-hull"></div><div class="beacon"></div>
+            <div class="ship-hull"></div>
           </div>
-          <div class="kicker">Сигнал бедствия</div>
-          <h1>Вторжение на борт</h1>
-          <p>Корабль потерпел крушение. Экипаж не отвечает.<br />Пробейся к доку и зачисти корабль от пришельцев.</p>
+          <h1>Зачистка последствий</h1>
           <div class="boot-status">
-            <span id="loader-text" role="status">Подготовка к высадке</span>
+            <span id="loader-text" role="status">Подготовка к операции</span>
             <b id="loader-count">•••</b>
           </div>
           <div id="loader-bar"><div id="loader-fill"></div></div>

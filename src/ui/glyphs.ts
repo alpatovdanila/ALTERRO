@@ -12,7 +12,8 @@ export function padBtn(letter: 'A' | 'B' | 'X' | 'Y' = 'A'): string {
   return `<span class="gp-btn gp-${letter.toLowerCase()}">${letter}</span>`;
 }
 
-/** pair a keyboard variant with a gamepad variant; CSS shows the live one */
-export function hint(kbHtml: string, gpHtml: string): string {
-  return `<span class="kb-only">${kbHtml}</span><span class="gp-only">${gpHtml}</span>`;
+/** CSS shows the hint for the active input device. */
+export function hint(kbHtml: string, gpHtml: string, touch = ''): string {
+  return `<span class="kb-only">${kbHtml}</span><span class="gp-only">${gpHtml}</span>` +
+    (touch ? `<span class="touch-only">${touch}</span>` : '');
 }

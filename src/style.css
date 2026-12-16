@@ -33,6 +33,7 @@ body,
 }
 #canvas-host,
 #canvas-host canvas {
+  touch-action: none;
   position: absolute;
   inset: 0;
   width: 100% !important;
@@ -51,9 +52,13 @@ button:disabled {
 .hidden,
 #screen:empty,
 .gp-only,
+.touch-only,
+.using-touch .kb-only,
+.using-touch .hint-line:not(:has(.touch-only)),
 .using-gamepad .kb-only {
   display: none !important;
 }
+.using-touch .touch-only,
 .using-gamepad .gp-only {
   display: inline !important;
 }
@@ -103,12 +108,12 @@ button:disabled {
 .reliquary {
   display: flex;
   background:
-    linear-gradient(0deg, #050708fc 0%, #040708bc 11%, transparent 33%),
+    linear-gradient(0deg, #050708fc 0%, #040708d1 14%, transparent 35%),
     linear-gradient(90deg, transparent 30%, #0809093d 43%, #090b0dd1 54%, #080807e6 100%);
 }
 .title-plate {
   position: absolute;
-  bottom: 7.8%;
+  bottom: 4%;
   left: 25%;
   width: min(39vw, 77vh);
   transform: translateX(-50%);
@@ -147,6 +152,14 @@ h2,
   width: 8%;
   height: 1px;
   background: currentColor;
+}
+.mission {
+  margin: 0.9em auto 0;
+  color: #cecac1;
+  font-size: min(1.15vw, 2.1vh);
+  line-height: 1.35;
+  text-wrap: balance;
+  text-shadow: 0 2px 3px #000;
 }
 .console {
   position: relative;
@@ -501,7 +514,87 @@ h2 b {
   margin: 0;
 }
 .pause .armoury {
-  margin-bottom: 1.55em;
+  margin-bottom: 0.8em;
+}
+.modal .pause {
+  font-size: min(1em, 2.12vh);
+  width: min(95vw, 29em);
+  padding: 1.45em 2em;
+}
+#settings-btn {
+  --ink: var(--gold);
+  width: auto;
+  margin-left: auto;
+  padding: 0.66em 0.86em;
+  font-size: 0.88em;
+  border: 1px solid var(--rail);
+}
+.preferences .primary {
+  margin-top: 1.4em;
+}
+.preferences .setting,
+.preferences .channel {
+  font-size: 1.03em;
+  min-height: 3.3em;
+  margin-top: 0.3em;
+}
+.preferences .settings h2 {
+  margin-top: 1.6em;
+}
+.channel {
+  display: grid;
+  grid-template-columns: 39% 1fr 3em;
+  gap: 0.6em;
+  align-items: center;
+  background: #07090bc9;
+  padding-right: 0.8em;
+  box-shadow: inset 0 0 0 1px #beaa8538;
+}
+.channel + .channel {
+  margin-top: 0.24em;
+}
+.channel .btn {
+  --ink: var(--gold);
+  font-size: 0.92em;
+  height: 100%;
+  justify-content: flex-start;
+  color: #d3d2c9;
+}
+.channel button[aria-pressed='false'] {
+  --ink: #e5674a;
+  color: #a4a39d;
+}
+.channel button[aria-pressed='true'] svg:last-of-type,
+.channel button[aria-pressed='false'] svg:first-of-type {
+  display: none;
+}
+.channel input {
+  width: 100%;
+  min-width: 0;
+  height: 2.35em;
+  font-size: inherit;
+  appearance: none;
+  cursor: pointer;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 calc(10% - 2px), #161615 0 10%) center / 100% 0.56em,
+    linear-gradient(90deg, #edaa58 var(--level), #44494b var(--level)) center / 100% 0.56em;
+  background-repeat: no-repeat;
+  accent-color: var(--gold);
+}
+.channel input::-webkit-slider-thumb {
+  appearance: none;
+  height: 1.3em;
+  width: 0.68em;
+  background: linear-gradient(100deg, #ffedc8, #a79579);
+  box-shadow: 0 0 0 1px #1a1713, 0 0 5px #000;
+}
+.channel output {
+  color: #ffd7a3;
+  font: 600 0.94em/1 var(--font-display);
+  text-align: right;
+}
+.preferences .setting b {
+  letter-spacing: 0.07em;
 }
 .setting {
   font-size: 0.98em;
@@ -577,31 +670,156 @@ h2 b {
   --ink: #88cdd6;
 }
 .r-consecrated {
-  --ink: #f7b755;
+  --ink: #c9e5ff;
+  --rim: #8496ac;
+  --burnish: #f1faff;
+  --shade: #374554;
 }
 .r-forbidden {
-  --ink: #ff7564;
+  --ink: #ffca65;
+  --rim: #c98b38;
+  --burnish: #fff1b1;
+  --shade: #603516;
 }
-.wheel-card {
+.card.wheel-card {
+  perspective: 50em;
+  background: none;
+  box-shadow: none;
+  min-width: 0;
+  isolation: isolate;
+}
+.card-flip {
+  position: relative;
+  display: block;
+  height: 100%;
+  transform-style: preserve-3d;
+  pointer-events: none;
+}
+.card-back,
+.card-face {
   clip-path: var(--cut);
+  backface-visibility: hidden;
+}
+.card-back {
+  position: absolute;
+  inset: 0;
+  transform: rotateY(180deg);
+  color: #d3b88a;
+  background:
+    radial-gradient(ellipse, #1d272de0, #0d1113ce 55%, #070809fa),
+    repeating-linear-gradient(45deg, #ddba7e3d 0 1px, transparent 1px 5px), var(--iron);
+  box-shadow:
+    inset 0 0 0 2px #947a54,
+    inset 0 0 0 0.39em #0d1010,
+    inset 0 0 0 0.47em #ae9063;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.84em;
+}
+.card-back::before,
+.card-back::after {
+  content: '';
+  width: 72%;
+  height: 0.42em;
+  background: linear-gradient(90deg, transparent, #ba9460, transparent);
+  clip-path: polygon(0 40%, 47% 40%, 50% 0, 53% 40%, 100% 40%, 100% 60%, 53% 60%, 50% 100%, 47% 60%, 0 60%);
+}
+.card-back .crest {
+  width: 48%;
+}
+.card-back svg:last-child {
+  width: 70%;
+}
+.card-face {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   padding: 1.45em 1.12em 1.28em;
   height: 21.7em;
-  background: linear-gradient(#101311d1, #141715eb 51%, #0d0f11db), var(--iron);
+  background: #171a1c;
   border-top: 3px solid var(--ink);
+}
+.card-face::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  clip-path: var(--cut);
+  z-index: -1;
+  background:
+    radial-gradient(ellipse 75% 55% at 50% 10%, color-mix(in srgb, var(--ink) 18%, transparent), transparent),
+    linear-gradient(#101311d1, #141715eb 51%, #0d0f11db), var(--iron);
   box-shadow:
     inset 0 0 0 2px #856f55,
     inset 0 0 0 0.42em #121313,
     inset 0 0 0 0.48em #c1b39950;
 }
-.wheel-card::before {
+:is(.r-consecrated, .r-forbidden) .card-face {
+  border-color: transparent;
+  background:
+    repeating-linear-gradient(114deg, transparent 0 2px, #ffffff24 2px 3px),
+    linear-gradient(142deg, var(--burnish), var(--rim) 13%, var(--shade) 28%, var(--burnish) 44%,
+      var(--rim) 49%, var(--shade) 65%, var(--rim) 85%, var(--burnish));
+}
+:is(.r-consecrated, .r-forbidden) .card-face::before {
+  inset: calc(0.31em - 3px) 0.31em 0.31em;
+  box-shadow: inset 0 0 0 0.13em #090b0d, inset 0 0 0 0.18em var(--rim), inset 0 0 1.6em #000;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wheel-card {
+    animation: arrive 105ms var(--deal) backwards;
+  }
+  .card-flip {
+    animation: deal 580ms var(--deal) backwards;
+  }
+  :is(.r-consecrated, .r-forbidden) .card-face::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(111deg, transparent 25%, var(--rim) 43%, var(--burnish) 48%, transparent 62%);
+    opacity: 0;
+    animation: glint 420ms ease-out calc(var(--deal) + 293ms);
+  }
+  :is(.r-consecrated, .r-forbidden)::before {
+    content: '';
+    position: absolute;
+    inset: 0.4em;
+    box-shadow: 0 0 1.45em 0.35em var(--rim);
+    opacity: 0;
+    animation: reveal 460ms ease-out calc(var(--deal) + 285ms);
+  }
+  .r-forbidden::before {
+    box-shadow: 0 0 1.4em 0.25em var(--burnish), 0 0 2.8em 0.65em var(--rim);
+  }
+}
+/* Keep opacity on the button. Fading the rotating element flattens its two faces. */
+@keyframes arrive {
+  from { opacity: 0; }
+}
+@keyframes deal {
+  0% { transform: translateY(1.15em) rotateY(-180deg) scale(0.94); }
+  21% { transform: translateY(0) rotateY(-180deg); animation-timing-function: ease-in; }
+  50% { transform: rotateY(-90deg); animation-timing-function: ease-out; }
+  87% { transform: rotateY(4deg); }
+  100% { transform: none; }
+}
+@keyframes glint {
+  0% { transform: translateX(-82%); opacity: 0; }
+  38% { opacity: 0.46; }
+  100% { transform: translateX(90%); opacity: 0; }
+}
+@keyframes reveal {
+  0% { transform: scaleX(0.02); opacity: 0; }
+  40% { transform: scaleX(1); opacity: 0.9; }
+  100% { transform: scaleX(1.05); opacity: 0; }
+}
+.wheel-card:focus-visible::after {
   content: '';
   position: absolute;
-  inset: 0;
-  background: radial-gradient(ellipse 75% 55% at 50% 10%, var(--ink), transparent);
-  opacity: 0.18;
+  inset: -0.22em;
+  border: 1px solid var(--bone);
 }
 .wheel-card .socket {
   font-size: 1.67em;
@@ -677,7 +895,7 @@ h2 b {
 @media (max-aspect-ratio: 11/10) {
   .reliquary {
     flex-direction: column;
-    background: linear-gradient(0deg, #050708fc 0%, #040708de 64%, transparent 82%);
+    background: linear-gradient(0deg, #050708fc 0%, #040708de 66%, transparent 82%);
   }
   .title-plate {
     position: relative;
@@ -685,10 +903,16 @@ h2 b {
     left: auto;
     transform: none;
     width: min(74vw, 34vh);
-    margin: 23vh auto 1.5vh;
+    margin: 21vh auto 1.5vh;
   }
   .subtitle {
     font-size: min(2.2vw, 1.08vh);
+  }
+  .mission {
+    font-size: min(3.05vw, 1.32vh);
+    width: min(91vw, 49vh);
+    margin-left: 50%;
+    transform: translateX(-50%);
   }
   .loadout {
     font-size: min(2.87vw, 1.55vh);
@@ -718,7 +942,16 @@ h2 b {
     width: min(94vw, 36em);
     gap: 0.68em;
   }
-  .wheel-card {
+  .card-back {
+    gap: 0.33em;
+  }
+  .card-back .crest {
+    width: 6.8em;
+  }
+  .card-back svg:last-child {
+    width: 12em;
+  }
+  .card-face {
     display: grid;
     grid-template-columns: 5em 1fr;
     text-align: left;
@@ -749,6 +982,101 @@ h2 b {
     left: auto;
     right: 1.1em;
     top: 0.72em;
+  }
+}
+/* On a landscape phone the available height would shrink the desktop
+   pause column to tiny buttons. Put video and audio side by side. */
+@media (pointer: coarse) and (min-aspect-ratio: 11/10) and (max-height: 540px) {
+  .loadout {
+    font-size: min(1.84vw, 2.82vh);
+    width: min(56vw, 109vh);
+    margin: auto 2.2vw auto auto;
+    padding: 1.06em 1.6em;
+  }
+  .loadout .armoury {
+    margin-bottom: 0.4em;
+  }
+  .loadout .armoury h1 {
+    font-size: 1.62em;
+  }
+  .loadout .choices .card {
+    padding: 0.26em 0.68em;
+    min-height: 3.64em;
+  }
+  .loadout .socket {
+    font-size: 0.88em;
+  }
+  .loadout .c-desc {
+    margin-top: 0.13em;
+  }
+  .loadout h2 {
+    margin: 0.42em 0 0.29em;
+  }
+  .preferences .settings h2 {
+    margin-top: 0.9em;
+  }
+  .loadout .hint-line,
+  .loadout .risk-hint {
+    margin: 0.4em 0;
+  }
+  .title-plate {
+    left: 21%;
+    width: 35vw;
+  }
+  .mission {
+    font-size: min(1.36vw, 2.6vh);
+  }
+  .cheat-toggle {
+    top: 0.4em;
+    bottom: auto;
+    font-size: 9px;
+  }
+  .paused {
+    justify-content: center;
+    padding: 0;
+  }
+  .modal .pause,
+  .pause .settings {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.42em 1.25em;
+  }
+  .modal .pause {
+    width: min(97vw, 54em);
+    font-size: min(1.92vw, 3.66vh);
+  }
+  .pause .settings {
+    grid-auto-flow: column;
+    grid-template-rows: auto repeat(3, 3em);
+  }
+  .pause .settings,
+  .pause > h2 {
+    grid-column: span 2;
+  }
+  .pause .armoury,
+  .pause h2,
+  .pause .btn + .btn,
+  .pause .channel + .channel {
+    margin: 0;
+  }
+  .pause h2 {
+    padding: 0.5em 0;
+  }
+  .modal .pause h1 {
+    font-size: 1.9em;
+  }
+  .using-touch #announce {
+    top: 26%;
+  }
+}
+@media (pointer: coarse) and (max-aspect-ratio: 11/10) {
+  .loadout.preferences {
+    font-size: min(3.43vw, 1.83vh);
+  }
+  #settings-btn,
+  .levels button,
+  #begin-btn {
+    min-height: 36px;
   }
 }
 #loader {
@@ -814,20 +1142,6 @@ h2 b {
   );
   animation: sensor 3.4s linear infinite;
 }
-.beacon {
-  position: absolute;
-  left: 55.918%;
-  top: 50%;
-  width: 3%;
-  aspect-ratio: 1;
-  translate: -50% -50%;
-  border-radius: 50%;
-  border: 1px solid #ff9a4f;
-  box-shadow:
-    0 0 0.45em #ff934f80,
-    inset 0 0 0.45em #ff954b88;
-  animation: distress 1.7s ease-out infinite;
-}
 @keyframes sensor {
   from {
     transform: translateX(-55%);
@@ -836,28 +1150,9 @@ h2 b {
     transform: translateX(65%);
   }
 }
-@keyframes distress {
-  from {
-    opacity: 1;
-    transform: scale(0.6);
-  }
-  to {
-    opacity: 0;
-    transform: scale(4);
-  }
-}
-.briefing .kicker {
-  letter-spacing: 0.3em;
-  color: #ffaf63;
-}
 .briefing h1 {
   margin: 0.3em 0 0.4em;
   font-size: 2.2em;
-}
-.briefing p {
-  font-size: 1.06em;
-  line-height: 1.42;
-  color: #cdd2d0;
 }
 .boot-status {
   margin-top: 2.1em;
@@ -914,9 +1209,6 @@ h2 b {
   .briefing h1 {
     font-size: 1.8em;
   }
-  .briefing p {
-    font-size: 1em;
-  }
   .ship-scan {
     margin: 1.5em -0.68em;
     aspect-ratio: 2.2;
@@ -924,13 +1216,9 @@ h2 b {
   .ship-hull {
     background-size: 120% auto;
   }
-  .beacon {
-    left: 57.1%;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ship-scan::after,
-  .beacon {
+  .ship-scan::after {
     animation: none;
   }
 }

@@ -39,6 +39,7 @@ function makeShot(kind: Kind): Shot {
     vel: new THREE.Vector3(),
     damage: 0,
     fromPlayer: typeof kind === 'number',
+    duringUltimate: false,
     targetEnemies: false,
     hit: new Set(),
     life: 0,
@@ -86,6 +87,7 @@ export class Projectiles {
     p.pos.set(x, 0, z);
     p.vel.copy(dir).multiplyScalar(speed);
     p.damage = damage;
+    p.duringUltimate = p.fromPlayer && this.g.ultActive;
     p.life = life;
     p.mesh.position.set(x, 0.85, z);
     this.g.stage.scene.add(p.mesh);
@@ -227,6 +229,7 @@ export class Projectiles {
     if (isCrit) this.g.stage.addShake(0.08); // big hits rumble
     this.g.damageEnemy(e, p.damage * (1 + bonus), p.fromPlayer ? 'player' : 'enemy', {
       dir: impactDir,
+      noCharge: p.duringUltimate,
       kbForce: isCrit ? 5.2 : 3.2, // crits shove HARD
     });
     if (p.burnDps > 0 && e.hp > 0) {
@@ -240,11 +243,11 @@ export class Projectiles {
       this.g.gore.splat(e.pos.x, e.pos.z, () => this.g.rng.next(), 1, 0.6, true);
     } else {
       // wet impact: meat chips off, mist hangs, spatter walks away from the wound
-      this.g.gore.burst(wound, () => this.g.rng.next(), 5, 0.65, 'meat', impactDir);
-      this.g.particles.mist(wound, 3);
-      this.g.gore.splat(e.pos.x, e.pos.z, () => this.g.rng.next(), 2, 0.7);
-      if (this.g.rng.chance(0.35)) {
-        this.g.gore.spray(e.pos.x, e.pos.z, impactDir.x, impactDir.z, 3, 0.6);
+      this.g.gore.burst(wound, () => this.g.rng.next(), 5, isCrit ? 1 : 0.65, 'meat', impactDir);
+      this.g.particles.mist(wound, 3, impactDir);
+      this.g.gore.splat(e.pos.x, e.pos.z, () => this.g.rng.next(), 2, isCrit ? 1.1 : 0.82, false, impactDir);
+      if (this.g.rng.chance(0.35) || isCrit) {
+        this.g.gore.spray(e.pos.x, e.pos.z, impactDir.x, impactDir.z, 3, isCrit ? 1.12 : 0.85);
       }
     }
   }
@@ -287,7 +290,7 @@ export class Projectiles {
         }
       }
     } else {
-      const reach = g.overloadT > 0 ? OVERCHARGE.radius : p.hitRadius;
+      const reach = g.overloadShield ? OVERCHARGE.radius : p.hitRadius;
       const t = sweep(x, z, dx, dz, g.playerPos.x, g.playerPos.z, reach);
       if (t < first) {
         first = t;
@@ -298,11 +301,11 @@ export class Projectiles {
     p.pos.addScaledVector(p.vel, dt * Math.min(first, 1));
     if (prop) g.damageDestructible(prop, p.damage);
     if (player) {
-      if (g.overloadT > 0) {
+      if (g.overloadShield) {
         g.shieldHitT = 0.16;
         p.mesh.position.set(p.pos.x, 0.85, p.pos.z);
         g.particles.electric(p.mesh.position, 6, 0x66dbff);
-      } else g.damagePlayer(p.damage);
+      } else g.damagePlayer(p.damage, p.vel.clone().setY(0).normalize());
     }
     if (enemy) {
       this.impact(p, enemy);

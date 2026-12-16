@@ -9,8 +9,7 @@ export class Loop {
   constructor(
     private tick: (interpolate: boolean) => void,
     private poll: () => void,
-    private draw: (start: number, ticks: number, alpha: number) => void,
-    private minInterval: () => number,
+    private draw: (start: number, ticks: number, alpha: number, elapsed: number) => void,
   ) {}
 
   start() {
@@ -19,24 +18,21 @@ export class Loop {
   }
 
   private frame = (now: number) => {
-    // Only skip whole refreshes. The next frame gets all elapsed time,
-    // keeping the simulation at 60 Hz and the interpolated camera in sync.
-    if (now - this.last < this.minInterval()) {
-      requestAnimationFrame(this.frame);
-      return;
-    }
+    // Draw on every browser frame. Fixed simulation ticks and interpolation
+    // keep the same movement, fire rate and physics at every refresh rate.
     const start = performance.now();
     this.poll();
-    this.carry += Math.max(0, Math.min(6 * STEP, (now - this.last) / 1000));
+    const elapsed = Math.max(0, Math.min(6 * STEP, (now - this.last) / 1000));
+    this.carry += elapsed;
     this.last = now;
     const steps = Math.floor(this.carry / STEP);
     this.carry -= steps * STEP;
-    this.advance(steps, start, this.carry / STEP);
+    this.advance(steps, start, this.carry / STEP, elapsed);
     requestAnimationFrame(this.frame);
   };
 
-  advance(steps: number, start = performance.now(), alpha = 1) {
+  advance(steps: number, start = performance.now(), alpha = 1, elapsed = steps * STEP) {
     for (let i = 0; i < steps; i++) this.tick(alpha < 1 && i === steps - 1);
-    this.draw(start, steps, alpha);
+    this.draw(start, steps, alpha, elapsed);
   }
 }

@@ -60,6 +60,8 @@ export interface Projectile {
   vel: THREE.Vector3;
   damage: number;
   fromPlayer: boolean;
+  /** A delayed impact or a ricochet must remember when this bolt was fired. */
+  duringUltimate: boolean;
   /** frenzy-fired enemy shots hurt other enemies */
   targetEnemies: boolean;
   critical: boolean;
@@ -105,11 +107,12 @@ export interface XpMote extends Orb {
 }
 
 export interface GameEvents {
-  onLevelUp(): void;
+  onLevelUp(count: number): void;
   /** the visible level-up moment, before the wheel appears */
   onCeremony(): void;
   onDeath(): void;
   onVictory(): void;
+  onRoomStart(room: number): void;
   onRoomExit(): void;
   /** a transient center banner from the sim (e.g. the strike found no targets) */
   onNotify(text: string, sub?: string): void;

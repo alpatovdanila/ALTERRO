@@ -84,7 +84,7 @@ export function corpse(
   site.add(crew);
   spill(site, 0.12, 0, 2.4, 1.56, 0.21);
   if (armored) spill(site, -0.84, 0.13, 2.48, 0.43, -0.22);
-  reservations(g).push({ x, z, r: 0.92 });
+  reservations(g).push({ x, z, r: 1 });
 }
 
 export function prop(g: T.Group, id: string, x: number, y: number, z: number, yaw = 0) {

@@ -227,7 +227,7 @@ async function installBots() {
       if (seekHealth && !regroup) goal = path(g, field, orbs[0]);
       else if (regroup || !target) goal = path(g, field, hunt.pos);
     }
-    const marks = g.hazards.strikes.filter((m) => expert || m.time < g.rules.warning - 0.24);
+    const marks = g.hazards.strikes.filter((m) => expert || m.time < m.warning - 0.24);
     const incoming = g.shots.projectiles.filter(
       (p) => !p.fromPlayer && !p.targetEnemies && distance(x, z, p.pos) < 8,
     );
@@ -281,7 +281,7 @@ async function installBots() {
       }
       for (const m of marks) {
         const lookAhead = Math.min(1, m.time / horizon);
-        const gap = distance(x + lookAhead * dx, z + lookAhead * dz, m.pos) - g.rules.radius;
+        const gap = distance(x + lookAhead * dx, z + lookAhead * dz, m.pos) - m.radius;
         score -= Math.max(0, (expert ? 0.52 : 0.18) - gap) * (expert ? 90 : 36);
       }
       for (const p of incoming) {
@@ -365,7 +365,7 @@ async function installBots() {
         recharge = [];
       if (attempt > 1) chargingSince = null;
       while (frame < limit * 60) {
-        if (api.mode === 'upgrade') cards.push(upgrade(g, bot, build));
+        while (api.mode === 'upgrade') cards.push(upgrade(g, bot, build));
         if (g.over) {
           if (g.ending?.result === 'victory') {
             if (room !== 15 || g.boss) throw Error('Victory without defeating both sentinels');

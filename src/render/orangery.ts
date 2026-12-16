@@ -443,7 +443,7 @@ export function orangery(root: T.Group, fx: FxReg, colliders: Collider[], vents:
   }
   dome(-7.23, -10.94, 2.13, 5.16, 0);
   dome(7.46, -10.57, 1.96, 4.87, 1);
-  dome(9.27, 6.99, 1.72, 4.32, 2);
+  dome(8.06, 6.99, 1.72, 4.32, 2);
 
   // An older sample bed has outgrown the broken nutrient tank.
   for (let i = 0; i < 16; i++) {

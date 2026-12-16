@@ -150,6 +150,13 @@
   letter-spacing: 0.16em;
   color: var(--lens);
 }
+.foreman span {
+  margin-left: 0.8em;
+  color: #ff8861;
+  font-size: 0.75em;
+  letter-spacing: 0.09em;
+  white-space: nowrap;
+}
 .foreman.lead::before {
   content: '▸';
   position: absolute;
@@ -301,39 +308,85 @@
   }
 }
 
-#bombardier {
+#radar {
   position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+#radar > div {
+  position: absolute;
+  --size: clamp(19px, min(3.6vh, 5.6vw), 54px);
+  width: var(--size);
+  height: var(--size);
+  top: calc(-0.5 * var(--size));
+  left: calc(-0.5 * var(--size));
+  will-change: transform;
+}
+#radar svg {
+  display: block;
+  filter: drop-shadow(0 1px 2px #000b);
+}
+#radar .lock {
+  opacity: 0;
+}
+#radar .armed .lock {
+  opacity: 1;
+}
+#touch-pause {
+  display: none;
+}
+.using-touch .controllable #touch-pause {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  right: max(8px, env(safe-area-inset-right));
+  top: max(8px, env(safe-area-inset-top));
+  width: 44px;
+  height: 44px;
+  pointer-events: auto;
+  touch-action: manipulation;
+  background: linear-gradient(120deg, #303130e6, #0d1014e6);
+  border: 1px solid #b49b70;
+  clip-path: var(--cut);
+}
+#touch-pause::after {
+  content: '';
+  width: 6px;
+  height: 16px;
+  border-inline: 4px solid #efdfc0;
+}
+.using-touch #hud-top {
+  padding-right: calc(53px + max(8px, env(safe-area-inset-right)));
+}
+.using-touch .controllable #dread-wrap {
+  left: auto;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  font-size: clamp(11px, 2.8vmin, 16px);
+  touch-action: none;
+  pointer-events: auto;
+}
+.using-touch #dread-hint {
+  display: none;
+}
+#joystick {
+  position: absolute;
+  z-index: 1;
   top: 0;
   left: 0;
-  transform: translate(-50%, -100%);
-  padding: 0.2em 0.55em 0.32em;
-  font-size: clamp(11px, 1.37vh, 16px);
-  letter-spacing: 0.12em;
-  color: #ffcc9a;
-  background: #100e0cd9;
-  will-change: translate;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #13161a99 61%, transparent 62%),
+    repeating-conic-gradient(#ebbc7955 0 2deg, transparent 2deg 15deg), #0c0e1077;
+  box-shadow: inset 0 0 0 2px #e6d3acaa, 0 0 0 2px #18161380;
+  pointer-events: none;
 }
-#bombardier.armed {
-  color: #fff3da;
-  background: #961f09f2;
-}
-#bombardier i {
+#joystick i {
   position: absolute;
-  inset: auto 0 0;
-  height: 2px;
-  background: #ff8739;
-  transform-origin: left;
-}
-#bombardier::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 0;
-  height: 0;
-  margin-left: -5px;
-  border: 5px solid transparent;
-  border-top: 7px solid #ff8739;
-  transform-origin: 50% 0;
-  transform: rotate(var(--bearing)) translateY(1.09em);
+  inset: 28%;
+  border: 2px solid #ffe4ab;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fbab56d4 10%, #33251bdb 80%);
+  box-shadow: 0 0 8px #0e0e0dcc;
 }

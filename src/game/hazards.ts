@@ -21,7 +21,18 @@ export class Hazards {
   private contact = new THREE.Vector3();
   constructor(private g: Game) {}
 
-  readonly strikes: { source: Enemy; pos: THREE.Vector3; readonly time: number; friendly: boolean }[] = [];
+  readonly strikes: {
+    source: Enemy;
+    origin: THREE.Vector3;
+    pos: THREE.Vector3;
+    time: number;
+    warning: number;
+    flight: number;
+    radius: number;
+    damage: number;
+    friendly: boolean;
+    fireSeconds: number;
+  }[] = [];
 
   reset() {
     this.stillTime = 0;
@@ -30,56 +41,84 @@ export class Hazards {
 
   arm(source: Enemy, target: THREE.Vector3) {
     const { rules } = this.g;
-    if (!rules.interval || this.strikes.length) return;
+    if (this.strikes.length || (source.boss ? !source.boss.phase2 : !rules.interval)) return;
+    // The foundry has artillery on Easy even though regular bombardiers
+    // are absent there. Each shell carries its own telegraph and damage.
+    const warning = rules.warning || 1.65;
     const pos = target.clone();
     if (target === this.g.playerPos && !this.easyTarget) pos.addScaledVector(this.g.playerVel, rules.lead * 0.53);
     pos.x = THREE.MathUtils.clamp(pos.x, -11.4, 11.4);
     pos.z = THREE.MathUtils.clamp(pos.z, -14.4, 14.4);
-    source.state = 'windup';
-    source.stateT = rules.warning;
-    source.attackCd = rules.interval / rules.cooldown;
+    // A Foreman's main attack runs in parallel on its own turn clock.
+    if (!source.boss) {
+      source.state = 'windup';
+      source.stateT = warning;
+      source.attackCd = rules.interval / rules.cooldown;
+    }
     this.strikes.push({
       source,
+      origin: source.pos.clone(),
       pos,
+      time: warning,
+      warning,
+      flight: warning * 0.78,
+      radius: rules.radius || 2.05,
+      damage: rules.artilleryDamage || 25,
       friendly: source.frenzied,
-      get time() {
-        return source.stateT;
-      },
+      fireSeconds: source.def.fireSeconds ?? 0,
     });
     sfx.mortarShot();
   }
 
   cancel(source: Enemy) {
-    if (this.strikes[0]?.source === source) this.reset();
+    const strike = this.strikes[0];
+    if (strike?.source === source && strike.time > strike.flight) this.reset();
   }
 
   private updateStrike(dt: number) {
     const strike = this.strikes[0];
     if (!strike) return;
-    const { source, pos, friendly } = strike;
-    const g = this.g,
-      r = g.rules;
-    if (source.hp <= 0 || source.state !== 'windup' || g.over || source.frenzied !== friendly) {
+    const { source, pos, friendly, radius, damage } = strike;
+    const g = this.g;
+    // The first 22% is the windup. Once airborne the shell owns its
+    // clock, origin, target and allegiance, even if the shooter dies.
+    const aiming = strike.time > strike.flight;
+    const channeling = source.hp > 0 && source.state === (source.boss ? 'chase' : 'windup');
+    if (g.over || (aiming && (!channeling || source.frenzied !== friendly))) {
       this.reset();
       if (source.state === 'windup') source.state = 'chase';
       return;
     }
     if (g.ultRunner.lockPlayer) return;
-    source.stateT -= dt;
-    if (source.stateT > 0) return;
+    if (aiming) strike.origin.copy(source.pos);
+    strike.time -= dt;
+    if (channeling && !source.boss) source.stateT = strike.time;
+    if (strike.time > 0) return;
     this.reset();
-    source.state = 'recover';
-    source.stateT = 0.82;
-    g.stage.ring(pos, r.radius, 0xff6421, 0.32);
+    if (channeling && !source.boss) {
+      source.state = 'recover';
+      source.stateT = 0.82;
+    }
+    g.stage.ring(pos, radius, 0xff6421, 0.32);
     g.particles.explosion(pos, 1.24);
     g.particles.sparks(pos, 13, undefined, 1.4);
     g.gore.scorch(pos.x, pos.z, () => g.rng.next(), 1.1);
-    g.gore.physics.blast(pos, r.radius, 6);
+    g.gore.physics.blast(pos, radius, 6);
     sfx.explosion();
-    if (!friendly && g.playerPos.distanceTo(pos) < r.radius) g.damagePlayer(r.artilleryDamage);
-    if (g.tauntPos && g.tauntPos.distanceTo(pos) < r.radius) g.tauntDamage(r.artilleryDamage);
+    if (strike.fireSeconds) {
+      // Repeated strikes on the same spot renew the fire without stacking damage.
+      const existing = g.burnZones.find((z) =>
+        z.incendiary && z.hurtsPlayer === !friendly && Math.hypot(z.x - pos.x, z.z - pos.z) < 0.15,
+      );
+      if (existing) existing.t = strike.fireSeconds;
+      else g.burnZones.push({
+        x: pos.x, z: pos.z, r: radius, t: strike.fireSeconds, dps: 8, hurtsPlayer: !friendly, incendiary: true,
+      });
+    }
+    if (!friendly && g.playerPos.distanceTo(pos) < radius) g.damagePlayer(damage);
+    if (g.tauntPos && g.tauntPos.distanceTo(pos) < radius) g.tauntDamage(damage);
     for (const e of [...g.enemies])
-      if (e !== source && e.pos.distanceTo(pos) < r.radius && !e.boss) g.damageEnemy(e, 30, 'enemy');
+      if (e !== source && e.pos.distanceTo(pos) < radius && !e.boss) g.damageEnemy(e, 30, 'enemy');
   }
 
   update(dt: number) {
@@ -166,14 +205,12 @@ export class Hazards {
         this.g.burnZones.splice(i, 1);
         continue;
       }
-      if (this.g.rng.chance(dt * 3.2)) {
-        const a = this.g.rng.range(0, Math.PI * 2);
-        const r = this.g.rng.range(0, z.r * 0.83);
-        this.g.particles.fire(
-          new THREE.Vector3(z.x + Math.cos(a) * r, 0.05, z.z + Math.sin(a) * r),
-          1,
-          Math.min(1.34, z.r),
-        );
+      if (this.faults.chance(dt * (z.incendiary ? 11 : 3.2))) {
+        const a = this.faults.range(0, Math.PI * 2);
+        const r = this.faults.range(0, z.r * 0.83);
+        this.contact.set(z.x + Math.cos(a) * r, 0.05, z.z + Math.sin(a) * r);
+        this.g.particles.fire(this.contact, 1, Math.min(1.34, z.r, z.t * 3));
+        if (z.incendiary && this.faults.chance(0.35)) this.g.particles.ember(this.contact, 2);
       }
       for (const e of this.g.enemies) {
         if (e.state === 'spawn') continue;
@@ -182,10 +219,11 @@ export class Hazards {
           e.burnDps = Math.max(e.burnDps, z.dps);
         }
       }
-      // ignited oil doesn't care whose boots are in it
-      if (z.hurtsPlayer && Math.hypot(this.g.playerPos.x - z.x, this.g.playerPos.z - z.z) < z.r + 0.4) {
+      // The marked circle gives the exact safe boundary for an incendiary strike.
+      const reach = z.incendiary ? z.r : z.r + 0.4;
+      if (z.hurtsPlayer && Math.hypot(this.g.playerPos.x - z.x, this.g.playerPos.z - z.z) < reach) {
         this.g.damagePlayer(6); // hurt cooldown gates this to grazing ticks
-        if (this.g.rng.chance(dt * 18)) this.g.particles.fire(this.g.playerPos.clone().setY(0.9), 2, 0.9);
+        if (this.faults.chance(dt * 18)) this.g.particles.fire(this.g.playerPos.clone().setY(0.9), 2, 0.9);
       }
     }
   }

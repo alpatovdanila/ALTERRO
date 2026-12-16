@@ -8,6 +8,11 @@ import { sfx } from '../core/sfx';
 const chaseDir = new THREE.Vector3();
 const leadPoint = new THREE.Vector3();
 
+const escorts = [
+  [ENEMIES.ram, ENEMIES.spitter, ENEMIES.crawler, ENEMIES.wretch, ENEMIES.husk, ENEMIES.spitter, ENEMIES.crawler],
+  [ENEMIES.bulwark, ENEMIES.spitter, ENEMIES.husk, ENEMIES.ram, ENEMIES.spitter, ENEMIES.wretch, ENEMIES.crawler, ENEMIES.crawler],
+];
+
 export class Behavior {
   constructor(private g: Game) {}
 
@@ -119,7 +124,7 @@ export class Behavior {
           this.enemyChase(e, dt);
           break;
         case 'windup':
-          // Resolve the spore after impacts so a lethal hit can still stop it.
+          // Hazards owns the windup and the independent flight clock.
           if (e.def.behavior === 'artillery') break;
           // Track during growth. Once full, the orb and the volley share a locked heading.
           if (e.bileFan && e.stateT > BILE.hold) {
@@ -393,8 +398,8 @@ export class Behavior {
         e.lungeHit = true;
         const dirV = new THREE.Vector3().subVectors(t.pos, e.pos).setY(0).normalize();
         this.g.damageEnemy(t, dmg, 'enemy', { dir: dirV, kbForce: 4.5 });
-        this.g.gore.splat(t.pos.x, t.pos.z, () => this.g.rng.next(), 3, 0.9);
-        this.g.particles.mist(t.pos.clone().setY(0.6), 2);
+        this.g.gore.splat(t.pos.x, t.pos.z, () => this.g.rng.next(), 3, 0.9, false, dirV);
+        this.g.particles.mist(t.pos.clone().setY(0.6), 2, dirV);
       }
       return;
     }
@@ -422,9 +427,11 @@ export class Behavior {
       return;
     }
 
-    // phase 2: the machine stops pretending to follow safety regulations
-    if (!b.phase2 && e.hp < e.maxHp * 0.5) {
+    // Each Foreman enters phase two independently. Only the machine that
+    // owns the turn can combine its main attack with an artillery strike.
+    if (!b.phase2 && e.hp <= e.maxHp * 0.5) {
       b.phase2 = true;
+      b.cooldown = Math.min(b.cooldown, 0.55);
       sfx.bossRoar();
       this.g.stage.addShake(0.7);
     }
@@ -441,10 +448,11 @@ export class Behavior {
     const leading = (this.g.encounter.bossTurn ?? this.g.boss) === e;
     if (b.addsPending > 0 && leading) {
       b.addsDelayT += dt;
-      if (b.addsDelayT >= 2) {
+      if (b.addsDelayT >= 2 && this.g.enemies.length <= 7) {
         b.addsDelayT = 0;
         b.addsPending--;
-        this.spawnBossAdds();
+        // Crossing both thresholds at once still queues the lighter team first.
+        this.spawnBossAdds(b.addsSpawned[1] && !b.addsPending ? 1 : 0);
       }
     }
 
@@ -468,7 +476,8 @@ export class Behavior {
           break;
         }
         e.pos.addScaledVector(dir, stride);
-        if (b.cooldown <= 0) {
+        if (b.cooldown <= 0 && !this.g.hazards.strikes.length) {
+          if (b.phase2) this.g.hazards.arm(e, this.g.playerPos);
           if (dist > 4.5) {
             b.attack = 'charge-warn';
             b.attackT = BOSS_RUSH.windup;
@@ -540,13 +549,20 @@ export class Behavior {
     e.pos.z = THREE.MathUtils.clamp(e.pos.z, -HALF_D + e.radius, HALF_D - e.radius);
   }
 
-  private spawnBossAdds() {
-    for (const def of [ENEMIES.crawler, ENEMIES.crawler, ENEMIES.crawler, ENEMIES.husk]) {
-      for (let attempt = 0; attempt < 24; attempt++) {
-        const x = this.g.rng.range(-8, 8),
-          z = this.g.rng.range(-6, -2);
-        if (Math.hypot(this.g.playerPos.x - x, this.g.playerPos.z - z) < 3) continue;
-        if (this.g.enemies.some((e) => Math.hypot(e.pos.x - x, e.pos.z - z) < e.radius + def.radius + 0.25))
+  private spawnBossAdds(wave: number) {
+    // The open foundry has slag along its sides and crucibles in the rear
+    // corners. Fan out inside the clear floor, with space to read every spawn.
+    const { playerPos, rng, enemies } = this.g;
+    const group = escorts[wave];
+    const start = rng.range(0, Math.PI * 2);
+    for (const [i, def] of group.entries()) {
+      for (let attempt = 0; attempt < 48; attempt++) {
+        const a = start + (i * Math.PI * 2) / group.length + attempt * 2.4;
+        const distance = rng.range(6.3, 10.6);
+        const x = playerPos.x + Math.cos(a) * distance;
+        const z = playerPos.z + Math.sin(a) * distance;
+        if (Math.abs(x) > 10 - def.radius || Math.abs(z) > 12 - def.radius) continue;
+        if (enemies.some((e) => Math.hypot(e.pos.x - x, e.pos.z - z) < e.radius + def.radius + 1.15))
           continue;
         this.g.spawnEnemy(def, x, z);
         break;

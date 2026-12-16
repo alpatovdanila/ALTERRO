@@ -44,11 +44,20 @@ await play({ width: 1024, height: 576 }, true, async (p) => {
     s.blasts.ignite(a.game.playerPos, 1.6, 4);
     s.ascension.rise(a.game.playerPos, 4, null);
     const promotion = s.ascension.ring;
+    const { surface, position } = promotion.geometry.attributes;
+    const radii = new Map();
+    for (let i = 0; i < position.count; i++) {
+      const start = surface.getZ(i);
+      if (!radii.has(start)) radii.set(start, new Set());
+      radii.get(start).add(Math.hypot(position.getX(i), position.getZ(i)).toFixed(3));
+    }
+    const bands = [...radii.values()].map((values) => [...values].join('/'));
+    if (bands.length !== 4 || new Set(bands).size !== 1) throw Error('Expected four equal, staggered rings');
     const fields = meshes.map((m) => {
       scene.add(m);
       const still = pan(0, 0, 4.14),
         shifted = pan(80, 48, 4.14),
-        later = pan(0, 0, m === promotion ? 4.73 : 4.28);
+        later = pan(0, 0, m === promotion ? 4.87 : 4.28);
       let n = 0,
         error = 0,
         advance = 0;

@@ -89,8 +89,7 @@ export class Rewards {
         for (const o of this.orbs) o.flying = true;
       }
     }
-    // level-up sequence: motes stream in → the moment lands (riff, banner,
-    // rising halo) → only then the module choices appear
+    // All levels earned by a pickup stream share one ceremony.
     this.moteGraceT = Math.max(0, this.moteGraceT - dt);
     if (
       this.pendingLevelUps > 0 &&
@@ -98,16 +97,15 @@ export class Rewards {
       this.moteGraceT <= 0 &&
       this.ceremonyT <= 0
     ) {
-      this.ceremonyT = 1.35;
       sfx.levelUpRiff();
-      this.g.stage.levelRing(this.g.playerPos);
+      this.ceremonyT = this.g.stage.levelRing(this.g.playerPos);
       this.g.stage.addShake(0.13);
       this.g.particles.levelSparks(this.g.playerPos, 22);
       this.g.events.onCeremony();
     }
     if (this.ceremonyT > 0) {
       this.ceremonyT -= dt;
-      if (this.g.rng.chance(dt * 24)) this.g.particles.levelSparks(this.g.playerPos, 2);
+      if (this.ceremonyT > 0.4 && this.g.rng.chance(dt * 20)) this.g.particles.levelSparks(this.g.playerPos, 2);
       if (this.ceremonyT <= 0) this.consumeLevelUp();
     }
   }
@@ -128,8 +126,9 @@ export class Rewards {
 
   consumeLevelUp(): boolean {
     if (this.pendingLevelUps <= 0) return false;
-    this.pendingLevelUps--;
-    this.g.events.onLevelUp();
+    const count = this.pendingLevelUps;
+    this.pendingLevelUps = 0;
+    this.g.events.onLevelUp(count);
     return true;
   }
 
@@ -158,7 +157,7 @@ export class Rewards {
       if (this.home(m, dt)) {
         this.grantXp(m.xp);
         this.moteCombo++;
-        this.moteGraceT = 0.45;
+        this.moteGraceT = 0.26;
         sfx.mote(this.moteCombo);
         m.mesh.removeFromParent();
         motes.push(m);

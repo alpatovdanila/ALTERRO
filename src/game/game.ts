@@ -7,7 +7,7 @@ import type { Gore } from './gore';
 import type { PlayerStats, CardContext } from '../data/cards';
 import type { TraitId } from '../data/traits';
 import type { Destructible, Enemy, GameEvents, RunStats } from './entities';
-import { OVERCHARGE, type UltimateDef, TIER_MULT } from '../data/ultimates';
+import { OVERCHARGE, WINDUP_SECONDS, type UltimateDef, TIER_MULT } from '../data/ultimates';
 import { type EnemyDef, scaleDamage, scaleHp } from '../data/enemies';
 import { Rng } from '../core/rng';
 import { sfx } from '../core/sfx';
@@ -97,8 +97,15 @@ export class Game {
   over = false;
   tauntPos: THREE.Vector3 | null = null;
   tauntDamage: (amount: number) => void = () => {};
-  readonly burnZones: { x: number; z: number; r: number; t: number; dps: number; hurtsPlayer?: boolean }[] =
-    [];
+  readonly burnZones: {
+    x: number;
+    z: number;
+    r: number;
+    t: number;
+    dps: number;
+    hurtsPlayer?: boolean;
+    incendiary?: boolean;
+  }[] = [];
   readonly enemies: Enemy[] = [];
   readonly destructibles: Destructible[] = [];
   obstacles: Collider[] = [];
@@ -228,6 +235,7 @@ export class Game {
     this.refreshSolidObstacles();
     this.stage.snapCamera(this.playerPos.z);
     this.stage.setDoorOpen(false);
+    this.events.onRoomStart(n);
     this.encounter.start(n);
     this.actors.playerMesh.root.rotation.y = this.facing;
     this.actors.update(0);
@@ -257,6 +265,9 @@ export class Game {
   get boss() {
     return this.enemies.find((e) => e.boss) ?? null;
   }
+  get overloadShield() {
+    return this.overloadT > 0 || (this.ultDef.id === 'overload' && this.ultWindupT > 0);
+  }
   get ultActive() {
     return this.ultRunner.active || this.overloadT > 0;
   }
@@ -266,8 +277,8 @@ export class Game {
   }
 
   addDread(points: number) {
-    if (this.ultWindupT > 0) return;
-    const rate = (1 + this.stats.chargeRateBonus) * this.rules.charge * (this.ultActive ? 0 : 1);
+    if (this.ultWindupT > 0 || this.ultActive) return;
+    const rate = (1 + this.stats.chargeRateBonus) * this.rules.charge;
     this.ultCharge = Math.min(this.ultChargeNeed, this.ultCharge + points * rate);
   }
 
@@ -290,9 +301,20 @@ export class Game {
     return this.nearestEnemy(from, undefined, true);
   }
 
+  endOverload() {
+    if (this.ultDef.id !== 'overload') return;
+    this.ultWindupT = this.overloadT = this.shieldHitT = 0;
+    this.stage.setCamLift(0);
+  }
+
+  get canExit() {
+    return this.roomCleared && !this.rewards.pendingLevelUps && !this.hazards.strikes.length;
+  }
+
   finish(result: 'victory' | 'death') {
     if (this.over) return;
     this.over = true;
+    if (result === 'victory') this.endOverload();
     this.ultRunner.abortStrike();
     this.ending = { result, delay: result === 'victory' ? 1.4 : 1.2 };
   }
@@ -315,7 +337,8 @@ export class Game {
     this.invulnT = Math.max(0, this.invulnT - dt);
     this.hurtCdT = Math.max(0, this.hurtCdT - dt);
     if (!this.ultActive && this.ultWindupT <= 0 && this.recovered < 1) {
-      this.recovered = Math.min(1, this.recovered + (dt * (1 + this.stats.chargeRateBonus)) / 12.5);
+      const seconds = this.ultDef.recoverySeconds ?? 12.5;
+      this.recovered = Math.min(1, this.recovered + (dt * (1 + this.stats.chargeRateBonus)) / seconds);
     }
     if (this.cheatFullUlt && this.ultWindupT <= 0) {
       this.ultCharge = this.ultChargeNeed;
@@ -334,7 +357,7 @@ export class Game {
     }
     for (const belt of this.belts) belt.step(dt);
     for (const e of this.enemies) if (e.mount) e.mount.belt.sample(e.mount.start, e.pos);
-    this.updatePlayer(dt);
+    this.updatePlayer(dt, realDt);
     if (this.paused) return;
     this.ultRunner.update(dt, realDt);
     this.ai.update(dt);
@@ -364,16 +387,18 @@ export class Game {
       }
     }
     if (this.resShieldT > 0) this.resShieldT -= dt;
+    if (this.overloadShield) {
+      this.shieldHitT = Math.max(0, this.shieldHitT - dt);
+    }
     if (this.overloadT > 0) {
       this.overloadT = this.overloadT <= dt + 1e-8 ? 0 : this.overloadT - dt;
-      this.shieldHitT = Math.max(0, this.shieldHitT - dt);
       // ambient blue crackle around the crusader while the relic runs hot
       if (this.rng.chance(dt * 10)) {
         this.particles.electric(this.playerPos.clone().setY(0.9 + this.rng.next()), 1, 0x4aa0ff);
       }
     }
     // pull the camera up an extra 10m while Overcharge OR the orbital strike runs
-    this.stage.setCamLift(Math.max(this.overloadT > 0 ? 10 : 0, this.ultRunner.camLift));
+    this.stage.setCamLift(Math.max(this.overloadShield ? 10 : 0, this.ultRunner.camLift));
   }
 
   get cardCtx(): CardContext {
@@ -393,6 +418,7 @@ export class Game {
     return this.ultDef.chargeNeed;
   }
   get ultReady(): boolean {
+    if (this.roomCleared && this.ultDef.id === 'overload') return false;
     return this.chargeFraction >= 1 && !this.ultActive && this.ultWindupT <= 0;
   }
   spawnEnemy(def: EnemyDef, x: number, z: number): Enemy {
@@ -463,7 +489,7 @@ export class Game {
     sfx.levelUpRiff();
   }
 
-  damagePlayer(amount: number) {
+  damagePlayer(amount: number, dir?: THREE.Vector3) {
     if (this.invulnT > 0 || this.hurtCdT > 0 || this.over) return;
     if (++this.hitsInRoom <= this.stats.guardHits) amount *= 0.6;
     this.playerHp -= amount;
@@ -479,8 +505,10 @@ export class Game {
     this.hurtCdT = 0.45;
     this.addDread(Math.min(75, amount * 2));
     this.stage.addShake(0.35);
-    this.particles.mist(this.playerPos.clone().setY(0.9), 2);
-    this.gore.splat(this.playerPos.x, this.playerPos.z, () => this.rng.next(), 1, 0.6);
+    const wound = this.playerPos.clone().setY(0.9);
+    this.particles.mist(wound, 2, dir);
+    if (this.playerHp > 0) this.gore.blood.jet(wound, 14, 0.67, dir);
+    this.gore.splat(this.playerPos.x, this.playerPos.z, () => this.rng.next(), 1, 0.6, false, dir);
     sfx.hurt();
     document.getElementById('fx-red')!.style.opacity = '1';
     this.redTime = 0.3;
@@ -489,11 +517,11 @@ export class Game {
       this.finish('death');
       const p = this.playerPos.clone();
       p.y = 0.8;
-      this.gore.burst(p, () => this.rng.next(), 50, 2.0, 'meat');
-      this.gore.burst(p, () => this.rng.next(), 10, 1.6, 'bone');
-      this.gore.splat(p.x, p.z, () => this.rng.next(), 12, 2);
+      this.gore.burst(p, () => this.rng.next(), 50, 2.0, 'meat', dir);
+      this.gore.burst(p, () => this.rng.next(), 10, 1.6, 'bone', dir);
+      this.gore.splat(p.x, p.z, () => this.rng.next(), 12, 2, false, dir);
       this.gore.pool(p.x, p.z, 2.2);
-      this.particles.mist(p, 12);
+      this.particles.mist(p, 12, dir);
       this.actors.playerMesh.root.visible = false;
       sfx.splat(true);
       sfx.tear();
@@ -501,7 +529,13 @@ export class Game {
     }
   }
 
-  private updatePlayer(dt: number) {
+  private updatePlayer(dt: number, realDt: number) {
+    // Engage the field before resolving this tick's movement or automatic fire.
+    if (this.input.consumeUltimate() && this.ultReady) {
+      this.ultWindupT = this.ultDef.id === 'overload' ? OVERCHARGE.startup : WINDUP_SECONDS;
+      this.ultCharge = 0;
+      sfx.windup();
+    }
     const mv = this.input.move();
     const locked = this.ultRunner.lockPlayer || this.ultWindupT > 0 || this.resDropT > 0;
     this.moving = !locked && (mv.x !== 0 || mv.z !== 0);
@@ -549,27 +583,22 @@ export class Game {
       }
     }
 
-    // ultimate activation — the one sacred click
-    const clicked = this.input.consumeUltimate();
-    if (clicked && this.ultReady) {
-      this.ultWindupT = 0.4;
-      sfx.windup();
-    }
     if (this.ultWindupT > 0) {
-      this.ultWindupT -= dt;
+      // The shield is already up. Start the weapon clock after a real-time second.
+      this.ultWindupT -= realDt;
       this.invulnT = Math.max(this.invulnT, 0.1);
-      if (this.ultWindupT <= 0) {
+      if (this.ultWindupT <= 1e-8) {
         this.ultWindupT = 0;
-        this.ultCharge = 0;
         this.stats2.ultUses++;
         this.stage.addShake(0.35); // the relic answers
+        if (this.ultDef.id === 'overload') this.fireCd = 0;
         this.ultRunner.start(this.ultDef.id);
         if (this.ultActive) this.recovered = 0;
       }
     }
 
     // door exit
-    if (this.roomCleared && this.playerPos.z < -HALF_D + 1 && Math.abs(this.playerPos.x) < 1.6) {
+    if (this.canExit && this.playerPos.z < -HALF_D + 1 && Math.abs(this.playerPos.x) < 1.6) {
       this.events.onRoomExit();
     }
   }

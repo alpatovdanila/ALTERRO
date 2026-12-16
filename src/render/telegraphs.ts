@@ -17,7 +17,7 @@ const fragmentShader = `
 varying vec2 p,deck;
 uniform sampler2D grain;
 uniform float charge;
-uniform bool lane;
+uniform bool lane, incendiary;
 uniform float trail;
 uniform vec3 ink;
 void main(){
@@ -44,6 +44,10 @@ void main(){
   float wave=exp(-abs(sweep-charge)*42.);
   float mottling=clamp(.45+texture2D(grain,deck*.26).r*2.7,.58,1.);
   float a=fill*((.022+.091*charge)*mix(.64,1.22,falloff)+.29*stripes+.26*wave+.33*dashed)*mottling;
+  if(incendiary){
+    float teeth=smoothstep(.04,.3,cos(marks*.5));
+    a+=fill*teeth*.54*(1.-smoothstep(.012,.036+aa,abs(r-.73)));
+  }
   a+=rim*.89;
   // Composite an ink edge and a luminous core in the same draw. Pure
   // additive blending loses blue warnings against pale reflective tiles.
@@ -79,6 +83,7 @@ export class Telegraphs {
               charge: { value: 0 },
               ink: { value: new T.Color() },
               lane: { value: false },
+              incendiary: { value: false },
               trail: { value: 0 },
             },
             vertexShader,
@@ -100,6 +105,7 @@ export class Telegraphs {
     u.charge.value = progress;
     u.lane.value = !!dir;
     u.trail.value = 0;
+    u.incendiary.value = false;
     u.ink.value.setHex(color).multiplyScalar(1.48);
     m.visible = true;
     m.position.copy(pos).setY(0.094);
@@ -118,20 +124,23 @@ export class Telegraphs {
   update() {
     this.count = 0;
     this.spore.visible = false;
-    for (const { source, pos, time, friendly } of this.g.hazards.strikes) {
-      const progress = 1 - time / this.g.rules.warning;
-      const ink = friendly ? 0x7becb2 : 0xff5418;
-      const length = this.direction.subVectors(pos, source.pos).length() - this.g.rules.radius;
-      this.mark(pos, this.g.rules.radius, progress, friendly ? ink : 0xff3518);
-      this.mark(source.pos, source.radius + 0.32, progress, ink);
-      if (length > 0.3) {
-        const trail = this.mark(source.pos, 0.12, progress, ink, this.direction.normalize(), length);
-        trail.material.uniforms.trail.value = length * 1.5;
+    for (const { source, origin, pos, time, flight, warning, radius, friendly, fireSeconds } of this.g.hazards.strikes) {
+      const progress = 1 - time / warning;
+      const ink = friendly ? 0x7becb2 : fireSeconds ? 0xffad29 : 0xff5418;
+      const disk = this.mark(pos, radius, progress, friendly || fireSeconds ? ink : 0xff3518);
+      disk.material.uniforms.incendiary.value = !!fireSeconds;
+      if (source.hp > 0 && (!source.boss || time > flight)) {
+        this.mark(origin, source.radius + 0.32, progress, ink);
+        const length = this.direction.subVectors(pos, origin).length() - radius;
+        if (length > 0.3) {
+          const trail = this.mark(origin, 0.12, progress, ink, this.direction.normalize(), length);
+          trail.material.uniforms.trail.value = length * 1.5;
+        }
       }
-      const t = Math.max(0, (progress - 0.22) / 0.78);
+      const t = Math.max(0, 1 - time / flight);
       this.spore.visible = true;
-      this.spore.position.lerpVectors(source.pos, pos, t);
-      this.spore.position.y = 1.81 * (1 - t) + t * 0.16 + 9.6 * t * (1 - t);
+      this.spore.position.lerpVectors(origin, pos, t);
+      this.spore.position.y = (source.boss ? 2.85 : 1.81) * (1 - t) + t * 0.16 + 9.6 * t * (1 - t);
       this.spore.scale.setScalar(0.35 + Math.min(1, progress * 4.5) * 0.67);
     }
     for (const e of this.g.enemies) {

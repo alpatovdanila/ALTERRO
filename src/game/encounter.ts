@@ -26,11 +26,17 @@ export class Encounter {
     this.bossTurn = null;
     this.quiet = 0;
     this.entrance = room === 1 ? 3 : 0;
+    // Reserve waves follow the opening group.
     this.remaining = room === FINAL_ROOM ? 0 : room <= 2 ? 1 : room <= 9 ? 2 : 3;
+    if (room === 7) this.remaining += 2;
+    if (room === 9 || room === 10) this.remaining++;
     if (room === FINAL_ROOM) {
       this.bossTurn = this.g.spawnEnemy(FOREMEN[0], -4.8, -8.5);
       this.g.spawnEnemy(FOREMEN[1], 4.8, -8.5);
-      for (const x of [-4, 4]) this.g.spawnEnemy(ENEMIES.husk, x, -5);
+      for (const side of [-1, 1]) {
+        this.g.spawnEnemy(ENEMIES.husk, 4 * side, -5);
+        this.g.spawnEnemy(ENEMIES.spitter, 8 * side, 0);
+      }
       sfx.bossRoar();
       this.g.stage.addShake(0.5);
     } else if (!this.entrance) this.spawnWave(false);
@@ -211,7 +217,8 @@ export class Encounter {
         !reinforcement &&
         ([2, 4, 5, 8, 10, 11, 12, 14].includes(n) ||
           (difficulty === 'nightmare' && [3, 7, 9, 13].includes(n)));
-      picks.push(siege ? ENEMIES.bombardier : ENEMIES.spitter, n < 4 ? ENEMIES.polyp : ENEMIES.crawler);
+      const nest = n === 10 || n === 12 || n === 14 ? ENEMIES.incendiary : ENEMIES.bombardier;
+      picks.push(siege ? nest : ENEMIES.spitter, n < 4 ? ENEMIES.polyp : ENEMIES.crawler);
       if (difficulty === 'nightmare') picks.push(n % 2 ? ENEMIES.ram : ENEMIES.spitter);
       budget -= n <= 3 ? 0 : 2.5;
     }

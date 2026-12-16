@@ -1,4 +1,6 @@
-// Keyboard + gamepad. Ultimate fires on SPACE or on A / RT; Start pauses;
+import { TouchControls } from './touch';
+
+// Keyboard, touch and gamepad. Ultimate fires on SPACE or on A / RT; Start pauses;
 // menus navigate with the stick / d-pad and confirm with A.
 // The mouse does not aim and does not fire — see DESIGN.md §4.
 export class Input {
@@ -7,7 +9,8 @@ export class Input {
   ultimatePressed = false;
   /** which device the player last actually TOUCHED — drives which button
    * hints (keyboard vs gamepad) the UI shows. Starts on keyboard. */
-  lastInput: 'keyboard' | 'gamepad' = 'keyboard';
+  lastInput: 'keyboard' | 'gamepad' | 'touch' = matchMedia('(pointer: coarse)').matches ? 'touch' : 'keyboard';
+  readonly touch = new TouchControls(() => { this.ultimatePressed = true; });
 
   // gamepad state (polled once per frame from the main loop)
   private padMove = { x: 0, z: 0 };
@@ -40,10 +43,8 @@ export class Input {
       }
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-    window.addEventListener('blur', () => this.keys.clear());
-    // a mouse gesture on a menu counts as "playing on keyboard" — show kbd hints
-    window.addEventListener('pointerdown', () => {
-      this.lastInput = 'keyboard';
+    window.addEventListener('pointerdown', (event) => {
+      this.lastInput = event.pointerType === 'touch' ? 'touch' : 'keyboard';
     });
     // lock onto pads the browser announces (Chrome only lists a pad in
     // getGamepads() after this event has fired for it)
@@ -53,6 +54,14 @@ export class Input {
     window.addEventListener('gamepaddisconnected', (e) => {
       if (this.padIndex === (e as GamepadEvent).gamepad.index) this.padIndex = null;
     });
+  }
+
+  release() {
+    this.touch.reset();
+    this.keys.clear();
+    this.padMove.x = this.padMove.z = 0;
+    this.ultimatePressed = this.startPressed = this.confirmPressed = this.backPressed = false;
+    this.navEdge = null;
   }
 
   /** read the active pad — call once per rendered frame. Ghost receivers and
@@ -131,8 +140,8 @@ export class Input {
 
   /** movement vector, keyboard + analog stick combined (magnitude ≤ 1) */
   move(): { x: number; z: number } {
-    let x = this.padMove.x;
-    let z = this.padMove.z;
+    let x = this.padMove.x + this.touch.x;
+    let z = this.padMove.z + this.touch.z;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) x -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) x += 1;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) z -= 1;

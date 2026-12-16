@@ -19,7 +19,7 @@ export function orbitalTrace() {
   return mesh;
 }
 
-const LOCK_SECONDS = 2;
+const LOCK_SECONDS = 0.75;
 const scan = document.createElement('div');
 const brackets: HTMLDivElement[] = [];
 
@@ -79,8 +79,12 @@ export class UltimateRunner {
     this.g = game;
   }
 
-  // The target lock runs on the fixed real-time clock even as the world slows.
+  // Both activation cues use real time while the simulation slows.
   get timeScale(): number {
+    if (!this.g.over && this.g.ultDef.id === 'overload' && this.g.ultWindupT > 0) {
+      const t = this.g.ultWindupT;
+      return 1 - 0.88 * THREE.MathUtils.smoothstep(Math.min(t, OVERCHARGE.startup - t), 0, 0.15);
+    }
     const a = this.a;
     if (a?.kind !== 'deadhand' || a.phase !== 'lock') return 1;
     const edge = Math.min(LOCK_SECONDS - a.t, a.t);

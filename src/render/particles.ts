@@ -360,21 +360,27 @@ export class Particles {
   }
 
   /** blood mist at the wound */
-  mist(pos: THREE.Vector3, n: number) {
+  mist(pos: THREE.Vector3, n: number, dir?: THREE.Vector3) {
     for (let i = 0; i < n; i++) {
       const p = this.smoke.spawn('smoke');
       p.pos.copy(pos);
-      const a = this.rand() * Math.PI * 2;
-      p.vel.set(
-        Math.cos(a) * (0.5 + this.rand()),
-        0.4 + this.rand() * 0.8,
-        Math.sin(a) * (0.5 + this.rand()),
-      );
-      p.maxLife = p.life = 0.5 + this.rand() * 0.4;
-      p.size0 = 0.2;
-      p.size1 = 0.6 + this.rand() * 0.3;
-      p.c0.setHex(0x891c10);
-      p.c1.setHex(0x370c08);
+      if (dir) {
+        const forward = 2.3 + this.rand() * 2.9;
+        const side = (this.rand() - 0.5) * 1.6;
+        p.vel.set(dir.x * forward - dir.z * side, 0.25 + this.rand() * 0.8, dir.z * forward + dir.x * side);
+      } else {
+        const a = this.rand() * Math.PI * 2;
+        p.vel.set(
+          Math.cos(a) * (0.5 + this.rand()),
+          0.4 + this.rand() * 0.8,
+          Math.sin(a) * (0.5 + this.rand()),
+        );
+      }
+      p.maxLife = p.life = 0.32 + this.rand() * 0.33;
+      p.size0 = 0.36;
+      p.size1 = 1.05 + this.rand() * 0.5;
+      p.c0.setHex(0xb10b06);
+      p.c1.setHex(0x450404);
       p.drag = 2;
     }
   }
@@ -477,11 +483,11 @@ export class Particles {
     for (let i = 0; i < count; i++) {
       const p = this.add.spawn('firefly');
       const phi = this.rand() * Math.PI * 2;
-      const r = 1.18 + this.rand() * 0.16;
+      const r = 0.84 + this.rand() * 0.14;
       const x = Math.cos(phi), z = Math.sin(phi);
       p.pos.set(pos.x + r * x, 0.1 + this.rand() * 0.37, pos.z + r * z);
-      p.vel.set(x * 0.62 - z * 1.4, 2.1 + this.rand() * 3, z * 0.62 + x * 1.4);
-      p.maxLife = p.life = 0.42 + this.rand() * 0.73;
+      p.vel.set(-z * 0.56, 3.2 + this.rand() * 3, x * 0.56);
+      p.maxLife = p.life = 0.21 + this.rand() * 0.32;
       p.size0 = 0.045 + this.rand() * 0.055;
       p.size1 = 0.009;
       p.c0.setRGB(0.65, 2.7, 4);

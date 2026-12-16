@@ -47,8 +47,7 @@ await play({ width, height }, false, async (p) => {
       });
       if (PerformanceObserver.supportedEntryTypes.includes('long-animation-frame'))
         observer.observe({ type: 'long-animation-frame' });
-      // Measure actual render starts. A paced display may receive more
-      // requestAnimationFrame callbacks than the game submits to WebGL.
+      // Measure actual render starts, including frames between simulation ticks.
       let drawAt = 0;
       const render = s.render.bind(s);
       s.render = (...args) => {

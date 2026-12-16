@@ -27,6 +27,7 @@ export interface BuiltMesh {
 
 const prototypes = new Map<string, T.Object3D>();
 const skin = weather(new T.MeshStandardMaterial({ vertexColors: true, metalness: 0.2, roughness: 0.54 }));
+const uniform = weather(new T.MeshStandardMaterial({ vertexColors: true, metalness: 0.08, roughness: 0.74 }));
 const eye = new T.MeshBasicMaterial();
 const deadLens = new T.MeshBasicMaterial({ color: 0x30150e });
 
@@ -44,9 +45,10 @@ const joints = new Set(['head', 'torso', 'legL', 'legR', 'legL2', 'legR2', 'armL
 
 export const graftedReady = loadModel('grafted').then(({ scene }) => {
   for (const body of scene.children) {
+    const surface = body.name.startsWith('crew') ? uniform : skin;
     body.traverse((o) => {
       if (!(o instanceof T.Mesh)) return;
-      o.material = o.material.name === 'Iris' ? eye : skin;
+      o.material = o.material.name === 'Iris' ? eye : surface;
       o.castShadow = o.receiveShadow = true;
     });
     prototypes.set(body.name, body);

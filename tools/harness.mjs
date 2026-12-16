@@ -5,7 +5,7 @@ import { strict as assert } from 'node:assert';
 // Use the same game entry point as the player. A private Vite port prevents
 // a running editor session or hot reload from invalidating the measurements.
 export async function play(viewport, manual, inspect, viteOptions = {}) {
-  const { audio = false, entry = '', init, deviceScaleFactor = 1, ...serverOptions } = viteOptions;
+  const { audio = false, entry = '', init, deviceScaleFactor = 1, mobile = false, ...serverOptions } = viteOptions;
   const vite = await createServer({
     ...serverOptions,
     server: { host: '127.0.0.1', port: 0, strictPort: false, hmr: false },
@@ -18,7 +18,7 @@ export async function play(viewport, manual, inspect, viteOptions = {}) {
       ? { executablePath: process.env.CHROME_PATH }
       : { channel: 'chrome' };
     browser = await chromium.launch({ ...options, args: ['--enable-gpu', '--mute-audio'] });
-    const page = await browser.newPage({ viewport, deviceScaleFactor });
+    const page = await browser.newPage({ viewport, deviceScaleFactor, isMobile: mobile, hasTouch: mobile });
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
     page.on('console', (m) => {

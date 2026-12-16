@@ -181,7 +181,7 @@ export const CARDS: CardDef[] = [
   card('sabatons', 'support', 'common', 2, 'Сервоприводы', '+0,5 м/с к скорости движения.', (s) => {
     s.moveSpeed += 0.5;
   }),
-  card('whetted', 'support', 'honed', 2, 'Конденсатор', '+12% от базовой скорости зарядки модуля.', (s) => {
+  card('whetted', 'support', 'honed', 2, 'Конденсатор', '+12% к базовой скорости зарядки суперспособности.', (s) => {
     s.chargeRateBonus += 0.12;
   }),
   // The acquired rank itself is a ticket. Spending it survives room retries.

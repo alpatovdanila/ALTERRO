@@ -3,6 +3,7 @@ import { casting } from '../render/forge';
 import { DebrisWorld } from './debris';
 import * as THREE from 'three';
 import { spriteTex } from '../render/textures';
+import { Blood, Stain } from '../render/blood';
 
 // Violence with weight (DESIGN.md pillar 2, §6.2, §11).
 // Gibs: one InstancedMesh + a lightweight impulse tick (gravity, bounce, settle).
@@ -11,12 +12,6 @@ import { spriteTex } from '../render/textures';
 
 const MAX_GIBS = 1024;
 const MAX_DECALS = 1400;
-
-// splat alpha = a smoke sprite from the pack, linearly upscaled: an irregular
-// organic blob, endlessly varied by per-instance rotation/stretch
-function splatterTexture(): THREE.Texture {
-  return spriteTex('big_smoke_2');
-}
 
 interface Gib {
   active: boolean;
@@ -47,7 +42,7 @@ interface Decal {
   wall: number;
   /** wall 5 only: yaw of the surface normal in the ground plane */
   nAng: number;
-  /** oil renders in the glossy pool; blood/scorch dry matte */
+  /** Oil is a separate, flammable layer above blood and scorch marks. */
   oil: boolean;
 }
 
@@ -60,6 +55,7 @@ const WALL_ALIGN = [
   new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)),
   new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1)),
 ];
+const WALL_DOWN = [0, Math.PI / 2, -Math.PI / 2, 0, Math.PI];
 
 const tmpMat = new THREE.Matrix4();
 const tmpQuat = new THREE.Quaternion();
@@ -78,6 +74,7 @@ export class Gore {
   private oilMesh: THREE.InstancedMesh;
   private decals: Decal[] = [];
   readonly physics: DebrisWorld;
+  readonly blood: Blood;
   private decalCursor = 0;
   private decalLimit = 0;
   private gibCursor = 0;
@@ -99,20 +96,18 @@ export class Gore {
     this.gibMesh.frustumCulled = false;
     scene.add(this.gibMesh);
 
-    // organic splatter shape instead of a disc. Two pools: blood and scorch
-    // dry MATTE like everything else on this ship; machine oil alone keeps a
-    // greasy hydraulic sheen.
+    // Keep the soft mask for char and oil. Blood has its own coverage atlas
+    // and dries over time in the same instanced draw as the scorch marks.
     const decalGeo = new THREE.PlaneGeometry(1.35, 1.35);
     decalGeo.rotateX(-Math.PI / 2);
-    const splatAlpha = splatterTexture();
-    // Lambert, not Standard: dried blood is pure matte — no GGX, no IBL, no
-    // specular work on hundreds of full-screen-floor quads
+    const splatAlpha = spriteTex('big_smoke_2');
     const decalMat = new THREE.MeshLambertMaterial({
       transparent: true,
       alphaMap: splatAlpha,
       opacity: 0.94,
       depthWrite: false, // painter's order decides layering, never z-fights
     });
+    this.blood = new Blood(scene, decalGeo, decalMat, MAX_DECALS);
     this.decalMesh = new THREE.InstancedMesh(decalGeo, decalMat, MAX_DECALS);
     const oilMat = new THREE.MeshStandardMaterial({
       roughness: 0.12, // slick film — catches the practicals
@@ -176,8 +171,14 @@ export class Gore {
     changed(this.gibMesh.instanceMatrix, i);
   }
 
-  private paint(i: number) {
-    const oil = this.decals[i].oil;
+  private paint(i: number, kind: Stain) {
+    const d = this.decals[i];
+    const oil = d.oil;
+    if (!oil) {
+      this.blood.stamp(i, kind);
+      // The vertex shader spreads fresh blood. Its matrix only uploads once.
+      if (kind !== Stain.Char) d.scale = d.targetScale;
+    }
     const target = oil ? this.oilMesh : this.decalMesh;
     const other = oil ? this.decalMesh : this.oilMesh;
     target.count = Math.max(target.count, i + 1);
@@ -247,18 +248,27 @@ export class Gore {
       d.y = Math.max(0.25, y + (rand() - 0.5) * 0.8);
       if (wall <= 2) d.z = z + (rand() - 0.5) * 1.2;
       else d.x = x + (rand() - 0.5) * 1.2;
-      d.rotY = rand() * Math.PI * 2;
+      d.rotY = oil ? rand() * Math.PI * 2 : (WALL_DOWN[wall] ?? 0) + (rand() - 0.5) * 0.12;
       d.scale = 0.15;
       d.targetScale = (0.6 + rand() * 1.0) * sizeMult;
       d.aspect = 1;
       if (oil) tmpColor.setHSL(0.6, 0.12, 0.03 + rand() * 0.02);
-      else tmpColor.setHSL(0.99, 0.9, 0.14 + rand() * 0.07); // RED, not black-red
-      this.paint(i);
+      else tmpColor.setHSL(0.003, 0.975, 0.14 + rand() * 0.07);
+      this.paint(i, Stain.Wall);
     }
   }
 
-  /** blood (or oil) splash on the floor — pools and spreads over ~2s */
-  splat(x: number, z: number, rand: () => number, count = 3, sizeMult = 1, oil = false) {
+  /** Blood splashes out immediately. Oil keeps spreading for ~2 seconds. */
+  splat(
+    x: number,
+    z: number,
+    rand: () => number,
+    count = 3,
+    sizeMult = 1,
+    oil = false,
+    dir?: { x: number; z: number },
+  ) {
+    const heading = dir && !oil ? Math.atan2(dir.z, dir.x) : undefined;
     for (let n = 0; n < count; n++) {
       const i = this.decalCursor;
       this.decalCursor = (this.decalCursor + 1) % MAX_DECALS;
@@ -268,16 +278,28 @@ export class Gore {
       d.oil = oil;
       d.wall = 0;
       d.y = 0;
-      d.x = x + (rand() - 0.5) * 1.2 * sizeMult;
-      d.z = z + (rand() - 0.5) * 1.2 * sizeMult;
-      d.rotY = rand() * Math.PI * 2;
+      if (heading !== undefined) {
+        const a = heading + (rand() - 0.5) * 0.62;
+        const distance = (0.53 + rand() * 1.26) * sizeMult;
+        d.x = x + Math.cos(a) * distance;
+        d.z = z + Math.sin(a) * distance;
+        d.rotY = -a + (rand() - 0.5) * 0.16;
+        d.aspect = 1.72;
+      } else {
+        d.x = x + (rand() - 0.5) * 1.2 * sizeMult;
+        d.z = z + (rand() - 0.5) * 1.2 * sizeMult;
+        d.rotY = rand() * Math.PI * 2;
+        d.aspect = 1;
+      }
       d.scale = 0.15;
       d.targetScale = (0.7 + rand() * 1.2) * sizeMult;
-      d.aspect = 1;
       if (oil)
         tmpColor.setHSL(0.6, 0.12, 0.03 + rand() * 0.02); // near-black machine oil
-      else tmpColor.setHSL(0.99, 0.9, 0.14 + rand() * 0.07); // RED, not black-red // dark arterial reds
-      this.paint(i);
+      else {
+        d.targetScale *= 1.16;
+        tmpColor.setHSL(0.003, 0.98, 0.115 + rand() * 0.085);
+      }
+      this.paint(i, heading === undefined || n % 2 ? Stain.Splash : Stain.Streak);
     }
   }
 
@@ -298,8 +320,11 @@ export class Gore {
     d.targetScale = (1.9 + this.rand() * 1.0) * sizeMult;
     d.aspect = 1;
     if (oil) tmpColor.setHSL(0.6, 0.15, 0.025 + this.rand() * 0.015);
-    else tmpColor.setHSL(0.99, 0.9, 0.12 + this.rand() * 0.05); // deep but unmistakably red
-    this.paint(i);
+    else {
+      d.targetScale *= 1.27;
+      tmpColor.setHSL(0.002, 0.975, 0.075 + this.rand() * 0.045);
+    }
+    this.paint(i, Stain.Pool);
   }
 
   /** directional spray — a fan of elongated streaks along the kill vector */
@@ -318,13 +343,16 @@ export class Gore {
       d.y = 0;
       d.x = x + Math.sin(ang) * dist;
       d.z = z + Math.cos(ang) * dist;
-      d.rotY = ang + Math.PI / 2;
+      d.rotY = ang + (oil ? 1 : -1) * Math.PI / 2;
       d.scale = 0.1;
       d.targetScale = (0.55 - n * 0.05 + this.rand() * 0.25) * sizeMult;
-      d.aspect = 1.9;
+      d.aspect = oil ? 1.9 : 2.6;
       if (oil) tmpColor.setHSL(0.6, 0.12, 0.025 + this.rand() * 0.015);
-      else tmpColor.setHSL(0.99, 0.9, 0.13 + this.rand() * 0.06);
-      this.paint(i);
+      else {
+        d.targetScale *= 1.35;
+        tmpColor.setHSL(0.003, 0.98, 0.135 + this.rand() * 0.065);
+      }
+      this.paint(i, Stain.Streak);
     }
   }
 
@@ -346,7 +374,7 @@ export class Gore {
         if (Math.hypot(d.x - f.x, d.z - f.z) > f.r + dr) continue;
         d.oil = false; // burnt oil is spent: charred and matte
         tmpColor.setHSL(0.07, 0.25, 0.03);
-        this.paint(i);
+        this.paint(i, Stain.Char);
         const hit = { x: d.x, z: d.z, r: dr };
         out.push(hit);
         frontier.push(hit);
@@ -372,7 +400,7 @@ export class Gore {
     d.scale = 0.3;
     d.targetScale = (0.9 + rand() * 0.8) * sizeMult;
     tmpColor.setHSL(0.08, 0.2, 0.02 + rand() * 0.02);
-    this.paint(i);
+    this.paint(i, Stain.Char);
   }
 
   /**
@@ -387,6 +415,10 @@ export class Gore {
     kind: 'meat' | 'ash' | 'bone' | 'brass' | 'metal' = 'meat',
     dir?: { x: number; z: number },
   ) {
+    if (kind === 'meat') {
+      this.blood.jet(pos, Math.min(115, count * 4), Math.min(1.48, 0.48 + power * 0.66), dir);
+    }
+    const heading = dir && (kind === 'meat' || kind === 'bone') ? Math.atan2(dir.z, dir.x) : undefined;
     for (let n = 0; n < count; n++) {
       const full = this.gibMesh.count === MAX_GIBS;
       const i = full ? this.gibCursor : this.gibMesh.count++;
@@ -399,10 +431,11 @@ export class Gore {
         Math.max(0.3, pos.y) + rand() * 0.4,
         pos.z + (rand() - 0.5) * 0.3,
       );
-      const a = rand() * Math.PI * 2;
-      const sp = (2 + rand() * 4.5) * power;
-      g.vel.set(Math.cos(a) * sp, (3 + rand() * 5) * power, Math.sin(a) * sp);
-      if (dir) {
+      const a = heading === undefined ? rand() * Math.PI * 2 : heading + (rand() - 0.5) * 0.76;
+      const sp = ((heading === undefined ? 2 : 3.5) + rand() * 4.5) * power;
+      const up = heading === undefined ? (3 + rand() * 5) * power : (0.12 + rand() * 0.39) * sp;
+      g.vel.set(Math.cos(a) * sp, up, Math.sin(a) * sp);
+      if (dir && heading === undefined) {
         // carried by the momentum of the killing blow
         g.vel.x += dir.x * 4.5 * power;
         g.vel.z += dir.z * 4.5 * power;
@@ -430,10 +463,12 @@ export class Gore {
     for (let i = 0; i < this.decalLimit; i++) this.decals[i].active = false;
     this.decalLimit = this.decalCursor = this.gibCursor = 0;
     this.oilMesh.count = this.decalMesh.count = this.gibMesh.count = 0;
+    this.blood.clear();
     this.physics.clear();
   }
 
   update(dt: number) {
+    this.blood.update(dt);
     for (let i = 0; i < this.gibMesh.count; i++) {
       const g = this.gibs[i];
       if (!g.active) continue;

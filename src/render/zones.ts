@@ -1004,9 +1004,9 @@ const hydroponics: ZoneDef = {
     // planter troughs, overgrown with the wrong kind of growth
     for (const [x, tz, len, angle] of [
       [-3.55, -1.56, 7.8, 0.016],
-      [4.77, 0.62, 5.65, -0.22],
+      [4.13, 0.5, 5.65, -0.22],
       [-4.8, 8.56, 6.31, -0.23],
-      [4.66, 9.17, 4.39, 0.35],
+      [3.95, 9.76, 4.39, 0.21],
     ]) {
       garden.bed(x, tz, len, angle);
       const tray = group(g, x, 0, tz);
@@ -1042,11 +1042,11 @@ const hydroponics: ZoneDef = {
         panelPart(len * 0.22, 0.035, 0.092, light(0xadffad, 1.94), (i - 1) * len * 0.27, 1.92, -0.39, tray);
     }
     garden.build();
-    // work benches against the side walls — the lab died mid-experiment
+    // Keep a continuous outer aisle behind the lab benches on both sides.
     const bench2 = std(0x4a525a, 0.45, 0.75);
     for (const side of [-1, 1]) {
       for (const bz of [-6, 2.5]) {
-        const bx2 = side * (AW / 2 - 1.35);
+        const bx2 = side * (AW / 2 - 2.7);
         panelPart(1.1, 0.8, 2.6, bench2, bx2, 0.4, bz, g);
         barrier(colliders, bx2, bz, Math.PI / 2, 2.6, 0.61);
         // science clutter: vials, cans, a logbook, a terminal still sampling

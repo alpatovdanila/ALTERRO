@@ -221,7 +221,6 @@ export class Pipeline {
     composer.setPixelRatio(1);
     // FX and the final screen pass each swap once, so the next world
     // always starts in this buffer. Bloom stays on the single-sample side.
-    composer.readBuffer.samples = 4;
     composer.readBuffer.depthTexture = new THREE.DepthTexture(w, h);
     composer.addPass(new RenderPass(scene, camera));
     this.gtao = new HalfResGTAOPass(scene, camera, w, h, composer.readBuffer.depthTexture);
@@ -282,7 +281,7 @@ export class Pipeline {
     this.resize(w, h);
   }
 
-  resize(w: number, h: number, budget = Infinity, antialias = true, occlusion = true) {
+  resize(w: number, h: number, budget = Infinity, antialias = false, occlusion = true) {
     this.gtao.enabled = occlusion;
     const target = this.composer.readBuffer;
     const samples = antialias ? 4 : 0;

@@ -60,13 +60,37 @@ const LIB: Record<string, SoundDef> = {
   stepStone: { files: nums('stepdirt', 0, 4, '.wav'), vol: 0.7, rate: 0.75, rateVar: 0.1, throttle: 180 },
 };
 
-const TRACKS = { menu: 'menu.ogg', game: 'decaying-machinery.ogg' };
-const STREAMS = [...Object.values(TRACKS), 'ambience.ogg'];
+const TRACKS = { menu: 'main_menu.ogg', game: 'main_battle_theme.ogg', boss: 'boss_fight.ogg' };
+const MUSIC = new Set(Object.values(TRACKS));
+const STREAMS = [...MUSIC, 'ambience.ogg'];
+
+export type Channel = 'music' | 'effects' | 'ambience';
+
+function preferences() {
+  const values = {
+    music: { level: 100, on: true },
+    effects: { level: 100, on: true },
+    ambience: { level: 100, on: true },
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem('alterro-v3-audio') ?? '{}');
+    for (const key of Object.keys(values) as Channel[]) {
+      const row = saved[key];
+      if (row && typeof row.on === 'boolean' && Number.isFinite(row.level) && row.level > 0 && row.level <= 100)
+        values[key] = { level: row.level, on: row.on };
+    }
+  } catch {
+    // Storage is optional.
+  }
+  return values;
+}
 
 class SfxEngine {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private lowpass!: BiquadFilterNode;
+  private output?: GainNode;
+  private muted = false;
   private musicGain!: GainNode;
   private strikeGain!: GainNode;
   private strikeLocked = false;
@@ -80,7 +104,8 @@ class SfxEngine {
   private loading = false;
   /** music dynamics: swells in combat, settles between fights */
   private combat = false;
-  private musicOn = true;
+  private readonly mix = preferences();
+  private readonly channels = new Map<Channel, GainNode>();
   /** screen state: 'off' on death/pause, 'low' on victory, 'normal' otherwise */
   private musicMode: 'normal' | 'low' | 'off' = 'normal';
   /** whole-mix duck window (ultimate windup owns the soundstage) */
@@ -95,13 +120,22 @@ class SfxEngine {
         this.lowpass.frequency.value = 18000;
         this.master = this.ctx.createGain();
         this.master.gain.value = 0.85;
-        this.master.connect(this.lowpass);
-        this.lowpass.connect(this.ctx.destination);
+        // User levels are independent of ducking, the orbital lock and focus.
+        for (const key of Object.keys(this.mix) as Channel[]) {
+          const gain = this.ctx.createGain();
+          gain.gain.value = this.volume(key) / 100;
+          gain.connect(this.lowpass);
+          this.channels.set(key, gain);
+        }
+        this.master.connect(this.channels.get('effects')!);
+        this.output = this.ctx.createGain();
+        this.output.gain.value = this.muted ? 0 : 1;
+        this.lowpass.connect(this.output).connect(this.ctx.destination);
         this.musicGain = this.ctx.createGain();
-        this.musicGain.gain.value = 0.38; // louder base — tick() rides it from here
+        this.musicGain.gain.value = this.musicTarget();
         this.strikeGain = this.ctx.createGain();
         this.strikeGain.gain.value = this.strikeLocked ? 0.025 : 1;
-        this.musicGain.connect(this.strikeGain).connect(this.lowpass);
+        this.musicGain.connect(this.strikeGain).connect(this.channels.get('music')!);
       } catch {
         return null;
       }
@@ -125,10 +159,23 @@ class SfxEngine {
     if (!this.loading) void this.preload();
   }
 
+  // Music, ambience and effects use different gain envelopes. Silence them
+  // together at the destination without changing the player's music setting.
+  setMuted(muted: boolean) {
+    if (muted === this.muted) return;
+    this.muted = muted;
+    if (!this.output || !this.ctx) return;
+    const gain = this.output.gain;
+    const now = this.ctx.currentTime;
+    gain.cancelScheduledValues(now);
+    if (muted) gain.setValueAtTime(0, now);
+    else gain.setTargetAtTime(1, now, 0.012);
+  }
+
   private play(name: string, volMul = 1, rateMul = 1) {
     const ctx = this.ctx;
     const def = LIB[name];
-    if (!ctx || !def || !this.loaded) return;
+    if (this.muted || !ctx || !def || !this.loaded) return;
     const now = performance.now();
     if (def.throttle && now - (this.lastPlay.get(name) ?? -9999) < def.throttle) return;
     this.lastPlay.set(name, now);
@@ -168,7 +215,7 @@ class SfxEngine {
     return src;
   }
 
-  /** Switch from the menu loop to the gameplay loop.
+  /** Switch between the menu, regular combat and the final encounter.
    * Sweeps ALL music loops, not just the remembered one — a stop issued while
    * the context is still resuming from the first gesture can be dropped by
    * the browser, and no path may leak a second track. */
@@ -177,7 +224,7 @@ class SfxEngine {
     const file = TRACKS[track];
     let alreadyPlaying = false;
     for (const [src, f] of [...this.activeLoops.entries()]) {
-      if (f !== TRACKS.menu && f !== TRACKS.game) continue;
+      if (!MUSIC.has(f)) continue;
       if (f === file) {
         alreadyPlaying = true;
         continue;
@@ -191,7 +238,7 @@ class SfxEngine {
       this.musicStarted = true;
       const ambGain = this.ctx.createGain();
       ambGain.gain.value = 0.14;
-      ambGain.connect(this.lowpass);
+      ambGain.connect(this.channels.get('ambience')!);
       this.loop('ambience.ogg', ambGain);
     }
   }
@@ -286,8 +333,33 @@ class SfxEngine {
 
   /** combat state drives the music level: louder in the fight, quiet after */
   setCombat(on: boolean) { this.combat = on; }
-  setMusicEnabled(on: boolean) { this.musicOn = on; }
-  get musicEnabled(): boolean { return this.musicOn; }
+  volume(channel: Channel) {
+    const { level, on } = this.mix[channel];
+    return on ? level : 0;
+  }
+
+  setVolume(channel: Channel, level: number) {
+    const row = this.mix[channel];
+    row.on = level > 0;
+    if (row.on) row.level = Math.min(100, level);
+    const gain = this.channels.get(channel)?.gain;
+    if (gain && this.ctx) {
+      const t = this.ctx.currentTime;
+      gain.cancelScheduledValues(t);
+      gain.setValueAtTime(gain.value, t);
+      gain.linearRampToValueAtTime(this.volume(channel) / 100, t + 0.018);
+    }
+    try {
+      localStorage.setItem('alterro-v3-audio', JSON.stringify(this.mix));
+    } catch { /* session only */ }
+  }
+
+  toggleChannel(channel: Channel) {
+    const row = this.mix[channel];
+    this.setVolume(channel, row.on ? 0 : row.level);
+  }
+
+  get musicEnabled() { return this.mix.music.on; }
 
   // Independent of the pause/mute and combat envelopes. Keep playback in sync.
   setStrikeLock(locked: boolean) {
@@ -303,7 +375,7 @@ class SfxEngine {
   }
 
   private musicTarget(): number {
-    if (!this.musicOn || this.musicMode === 'off') return 0;
+    if (this.musicMode === 'off') return 0;
     let t = this.combat ? 0.48 : 0.28;
     if (this.musicMode === 'low') t *= 0.35;
     if (this.duckT > 0) t *= 0.35;
@@ -375,7 +447,7 @@ class SfxEngine {
     // catches stops the browser lost during a suspended-context transition
     if (this.currentTrack) {
       for (const [src, f] of this.activeLoops) {
-        if ((f === TRACKS.menu || f === TRACKS.game) && f !== this.currentTrack) {
+        if (f !== this.currentTrack && MUSIC.has(f)) {
           this.activeLoops.delete(src);
           try { src.stop(); } catch { /* already ended */ }
         }

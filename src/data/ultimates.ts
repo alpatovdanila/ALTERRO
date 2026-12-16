@@ -1,7 +1,8 @@
 // Ultimate definitions (DESIGN.md §5.5). Runtime behavior lives in game/ultimates.ts;
 // this module is pure data so the roster can grow without engine changes.
 
-export const OVERCHARGE = { duration: 13, radius: 1.15, rpm: 800, damageScale: 0.4 } as const;
+export const WINDUP_SECONDS = 0.4;
+export const OVERCHARGE = { startup: 1, duration: 13, radius: 1.15, rpm: 800, damageScale: 0.4 } as const;
 
 export type UltimateId =
   | 'overload'
@@ -23,6 +24,8 @@ export interface UltimateDef {
   short: string;
   /** charge needed for one activation */
   chargeNeed: number;
+  /** Minimum recovery after firing, before charge-rate upgrades. */
+  recoverySeconds?: number;
   /** relic glow + VFX identity color */
   color: number;
   cssColor: string;
@@ -39,11 +42,12 @@ export function chargeLabel(u: UltimateDef): string {
 export const ULTIMATES: UltimateDef[] = [
   {
     id: 'overload',
-    name: 'Overcharge',
+    name: 'Перегрузка вооружений',
     epithet: 'FULL AUTO',
     desc: `For ${OVERCHARGE.duration} seconds, fire at ${OVERCHARGE.rpm} base RPM at 40% damage per shot with all upgrades. The shield absorbs incoming projectiles.`,
-    short: `${OVERCHARGE.duration} сек. · ${OVERCHARGE.rpm} выстр./мин по 40% урона. Щит от снарядов.`,
-    chargeNeed: 700,
+    short: 'Временная неуязвимость и сумасшедшее усиление оружия.',
+    chargeNeed: 950,
+    recoverySeconds: 16,
     color: 0x4aa0ff,
     cssColor: '#4aa0ff',
     accent: 0x2f6096, // cobalt livery
@@ -86,10 +90,10 @@ export const ULTIMATES: UltimateDef[] = [
   },
   {
     id: 'deadhand',
-    name: 'Орбитальный удар',
+    name: 'Удар с орбиты',
     epithet: 'ORBITAL DELETION',
-    desc: 'A two-second target lock slows combat before a missile barrage. Each hit destroys its target or takes a quarter of a boss’s health.',
-    short: 'Замедляет время и обрушивает ракеты на все отмеченные цели.',
+    desc: 'Launch a missile at each marked target. A direct hit destroys the target or takes a quarter of a boss’s health.',
+    short: 'Запускает град из самонаводящихся ракет.',
     chargeNeed: 1200,
     color: 0xffe9a8,
     cssColor: '#ffe9a8',

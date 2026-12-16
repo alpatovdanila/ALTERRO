@@ -43,6 +43,7 @@ export async function warmup(
     onCeremony: noop,
     onNotify: noop,
     onLevelUp: noop,
+    onRoomStart: noop,
     onRoomExit: noop,
     onDeath: noop,
     onVictory: noop,
@@ -77,7 +78,8 @@ export async function warmup(
     polyp: 8,
     wretch: 12,
     bombardier: 1,
-    bulwark: 2,
+    incendiary: 1,
+    bulwark: 3,
   };
   const rigs = Object.values(ENEMIES).flatMap((def) =>
     def.behavior === 'boss'

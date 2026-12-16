@@ -9,15 +9,19 @@ export function diagnostics(stage: Stage, input: Input, invalidate: () => void) 
     { id: 'balanced', label: 'Баланс' },
     { id: 'performance', label: 'Скорость' },
     { id: 'light', label: 'Лёгкий' },
-    { id: 'native', label: 'Без лимита' },
   ];
-  let preset = 0;
+  let preset = 1; // Start in «Скорость» unless the player picked a profile.
   try {
     const saved = localStorage.getItem('alterro-v3-graphics');
-    preset = Math.max(
-      0,
-      presets.findIndex((entry) => entry.id === saved),
-    );
+    // "Без лимита" used exactly the same renderer as Balanced. Carry its
+    // per-preset AA preference over once when upgrading an existing browser.
+    if (saved === 'native') {
+      const previous = localStorage.getItem('alterro-v3-aa-native');
+      localStorage.setItem('alterro-v3-aa-balanced', previous === 'off' ? 'off' : 'on');
+      localStorage.setItem('alterro-v3-graphics', 'balanced');
+    }
+    const index = presets.findIndex((entry) => entry.id === (saved === 'native' ? 'balanced' : saved));
+    if (index >= 0) preset = index;
   } catch {
     /* session only */
   }
@@ -28,7 +32,7 @@ export function diagnostics(stage: Stage, input: Input, invalidate: () => void) 
     } catch {
       /* session only */
     }
-    return id !== 'light';
+    return id === 'balanced';
   });
   const apply = () => stage.setPreset(presets[preset].id, aa[preset]);
   apply();

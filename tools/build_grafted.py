@@ -267,10 +267,10 @@ def polyp():
     pipe(eye,(0,-.421,.214),(0,-.466,.232),.131,.108,n=24)
     joint(stalk,'head',(0,0,.612))
 
-def bombardier():
+def bombardier(incendiary=False):
     # A rooted colony with a luminous brood sac and an asymmetric crown of
     # recurved ribs. Its silhouette stays distinct from a forward-facing polyp.
-    root=node('bombardier')
+    root=node('incendiary' if incendiary else 'bombardier')
     for i in range(9):
         a=tau*i/9
         x,y=cos(a),sin(a)
@@ -294,7 +294,24 @@ def bombardier():
               [.096,.177,.129,.072,.002],9,.19,.79)
         sinew(bone,[(.523*x,.523*y,.106),(.644*x,.644*y,h*.54),b],[.038,.052,.007])
         tooth((.45*x,.45*y,.04),(.639*x,.639*y,.14),(.825*x,.825*y,.34),.097,chitin)
-    crest(blood,(0,0,.156),.476,.44,.431)
+    if incendiary:
+        # Split exhaust vanes around a bright fissure. Pulled outside the
+        # normal crown so the incendiary variant reads at gameplay scale.
+        for i in range(5):
+            a=tau*i/5+.19
+            x,y=cos(a),sin(a)
+            def vent(r,z,offset=0):
+                return (r*x-offset*y,r*y+offset*x,z)
+            h=.87+.145*cos(a*3)
+            for s in (-1,1):
+                sinew(ink,[vent(.31,.04),vent(.6,.21,s*.125),vent(.74,h*.54,s*.104),
+                           vent(.8,h*.92,s*.083),vent(.66,h+.18,s*.056)],
+                      [.116,.129,.117,.072,.003],8,.12,.76)
+            sinew(eye,[vent(.49,.11),vent(.69,.26),vent(.794,h*.61),vent(.79,h)],
+                  [.068,.077,.068,.011],7,.07,.63)
+        crest(amber,(0,0,.156),.478,.45,.439)
+    else:
+        crest(blood,(0,0,.156),.476,.44,.431)
     for i in range(9):
         a=tau*i/9
         x,y=cos(a),sin(a)
@@ -392,39 +409,12 @@ def foreman():
 
 
 def crew():
-    # Crumpled work suits with a sealed visor, service pack and knee pads.
+    from crew_suits import suit, wear
     for variant in range(3):
-        cloth=[iron,ochre,olive][variant]
         root=node('crew'+str(variant))
-        muscle(cloth,(-.232,0,.11),(.276,-.039,.137),.203,.8)
-        for i in range(4):
-            pipe(ink,(-.183+i*.066,-.15,.193),(-.183+i*.066,.151,.193),.026,n=7)
-        for s in sides:
-            panel(iron,(-.139,s*.139,.145),(.193,.086,.173),(0,.121,s*.21))
-            panel(copper,(-.117,s*.185,.159),(.061,.039,.127),(0,.121,s*.21))
-        panel(ink,(.045,0,.202),(.205,.27,.112))
-        for i in range(3):
-            panel(alum,(.045+i*.039,0,.262),(.021,.196,.016))
-        pipe(iron,(.204,0,.128),(.334,0,.128),.162,n=16)
-        crest(shell,(.413,-.019,.151),.155,.146,.143)
-        crest(glass,(.46,-.056,.18),.133,.138,.092)
-        for s in sides:
-            elbow=(.106+.153*variant,s*.388,.075)
-            wrist=((-.16,.493,-.044)[variant] if s<0 else .03+variant*.136,s*(.37 if variant==0 else .572),.059)
-            muscle(cloth,(.199,s*.109,.151),elbow,.092)
-            muscle(cloth,elbow,wrist,.067)
-            crest(ink,wrist,.073,.069,.056)
-            knee=(-.488,s*.119+.105*variant,.093)
-            ankle=(-.827,s*(.218 if variant!=1 else .141)+variant*.109,.075)
-            muscle(cloth,(-.171,s*.079,.091),knee,.111)
-            muscle(cloth,knee,ankle,.084)
-            crest(ink,knee,.113,.079,.095)
-            crest(iron,elbow,.116,.103,.071)
-            band=Vector(knee).lerp(Vector(ankle),.6)
-            pipe(iron,band,band+Vector((-.046,0,0)),.091,n=9)
-            crest(iron,(knee[0],knee[1],knee[2]+.057),.094,.073,.064)
-            panel(ink,ankle,(.164,.109,.137),(0,.22,s*.224))
-        joint(root,'body')
+        suit(variant)
+        anchor = joint(root,'body')
+        wear(variant,anchor.children[0].data)
 
 
 for archetype in ['husk','bulwark','wretch','spitter']:
@@ -433,6 +423,7 @@ quadruped(False)
 quadruped(True)
 polyp()
 bombardier()
+bombardier(True)
 foreman()
 crew()
 save('grafted',True)

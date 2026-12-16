@@ -8,7 +8,7 @@ export type EnemyBehavior =
   | 'swarm' // fast, weak, skittering
   | 'ranged' // kites and spits
   | 'turret' // rooted, lobs slow dodgeable mortars
-  | 'artillery' // rooted brood sac, ground attack ends if the source dies
+  | 'artillery' // rooted brood sac, fires a delayed ground strike
   | 'shocker' // approaches mid-range, channels an electric arc
   | 'charger' // winds up, rams across the room
   | 'elite'
@@ -29,6 +29,7 @@ export interface EnemyDef {
   cost: number;
   /** ranged only: preferred firing distance */
   range?: number;
+  fireSeconds?: number;
   bodyColor: number;
   eyeColor: number;
   scale: number;
@@ -53,6 +54,24 @@ export const SHOCK = { radius: 6.5, windup: 2.4 } as const;
 // Windup markers and movement use the same distance (speed × duration).
 export const RAM = { trigger: 12, windup: 0.9, speed: 9.8, duration: 1.3 } as const;
 export const BOSS_RUSH = { windup: 0.7, speed: 9, duration: 1.6 } as const;
+
+const bombardier: EnemyDef = {
+  id: 'bombardier',
+  dread: 60,
+  gore: 'meat',
+  name: 'Бомбардир',
+  behavior: 'artillery',
+  hp: 29,
+  speed: 0,
+  damage: 0,
+  radius: 0.69,
+  xp: 8,
+  cost: 2,
+  range: 13,
+  bodyColor: 0x943a26,
+  eyeColor: 0xff5418,
+  scale: 1.12,
+};
 
 export const ENEMIES: Record<string, EnemyDef> = {
   husk: {
@@ -122,22 +141,14 @@ export const ENEMIES: Record<string, EnemyDef> = {
     eyeColor: 0xff8038,
     scale: 1.1,
   },
-  bombardier: {
-    id: 'bombardier',
-    dread: 60,
-    gore: 'meat',
-    name: 'Бомбардир',
-    behavior: 'artillery',
-    hp: 29,
-    speed: 0,
-    damage: 0,
-    radius: 0.69,
-    xp: 8,
-    cost: 2,
-    range: 13,
-    bodyColor: 0x943a26,
-    eyeColor: 0xff5418,
-    scale: 1.12,
+  bombardier,
+  incendiary: {
+    ...bombardier,
+    id: 'incendiary',
+    name: 'Огненный бомбардир',
+    fireSeconds: 4,
+    bodyColor: 0x411907,
+    eyeColor: 0xffbd30,
   },
   wretch: {
     id: 'wretch',

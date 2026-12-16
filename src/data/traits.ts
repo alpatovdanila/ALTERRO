@@ -12,14 +12,14 @@ export interface TraitDef {
 export const TRAITS: TraitDef[] = [
   {
     id: 'runandgun',
-    name: 'Огонь на бегу',
-    short: 'Автоматический огонь в движении и с места.',
+    name: 'Стрельба на бегу',
+    short: 'Позволяет вести огонь в движении.',
     cssColor: '#e8a13c',
   },
   {
     id: 'twinbarrel',
-    name: 'Два ствола',
-    short: 'Два снаряда за выстрел. Для стрельбы нужно остановиться.',
+    name: 'Двойной ствол',
+    short: 'Два снаряда за выстрел.',
     cssColor: '#c8503c',
   },
 ];

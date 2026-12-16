@@ -1,7 +1,7 @@
 export const difficulties = {
   normal: {
-    label: 'Обычная',
-    hint: 'Одна реанимация на старте операции',
+    label: 'Лёгкая',
+    hint: 'Если ты слабак',
     speed: 1,
     shotSpeed: 1,
     cooldown: 1,
@@ -19,7 +19,7 @@ export const difficulties = {
   },
   hard: {
     label: 'Тяжёлая',
-    hint: 'Перекрёстный огонь · уничтожай бомбардиров',
+    hint: 'Если ты достоин своего звания',
     speed: 1.15,
     shotSpeed: 1.14,
     cooldown: 0.86,
@@ -37,7 +37,7 @@ export const difficulties = {
   },
   nightmare: {
     label: 'Кошмар',
-    hint: 'Два удара смертельны на старте · можно повторить сектор',
+    hint: 'Если ты одержим демонами',
     speed: 1.28,
     shotSpeed: 1.26,
     cooldown: 0.76,

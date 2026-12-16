@@ -4,6 +4,8 @@ shots/
 
 # source asset packs (2.5 GB) — only the staged copies in public/ ship
 resources/
+# Original soundtrack drops. Only packed Opus files go in public/audio.
+/*.mp3
 
 # local tooling/session config
 .claude/

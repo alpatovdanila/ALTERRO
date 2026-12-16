@@ -56,6 +56,25 @@ export async function checkDeck() {
   assert(impact?.z === c.z && !g.obstacles.includes(c) && !barrel.mesh.parent, 'Explosion at old location');
   g.particles.explosion = explosion;
 
+  // Traverse each outer aisle with held movement, including the path past
+  // the southern glass dome. Run the entire length in both directions.
+  results.aisles = 0;
+  for (const side of [-1, 1]) {
+    clear(8);
+    const x = side * 10.91;
+    assert(g.obstacles.every((o) => Math.abs(x - o.x) > o.r + 0.55), 'Blocked hydroponic aisle');
+    for (const code of ['KeyW', 'KeyS']) {
+      const direction = code === 'KeyW' ? -1 : 1;
+      g.playerPos.set(x, 0, -direction * 12);
+      g.playerVel.setScalar(0);
+      key(code, true);
+      a.step(300);
+      key(code, false);
+      assert(Math.abs(g.playerPos.x - x) < 0.01 && direction * g.playerPos.z > 12, 'Snag at a bench');
+      results.aisles++;
+    }
+  }
+
   const { losClear } = await import('/src/game/flowfield.ts');
   for (const n of [9, 10, 11]) {
     g.loadRoom(n, false);

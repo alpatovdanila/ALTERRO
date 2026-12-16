@@ -24,7 +24,6 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
           () => ticks++,
           () => {},
           () => draws++,
-          () => window.__alterro.stage.frameInterval,
         );
         loop.start();
         const start = performance.now();
@@ -37,7 +36,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     return rates;
   });
   for (const [hz, draws, ticks] of clocks) {
-    assert.equal(draws, (hz / Math.ceil(hz / 90)) * 10, 'Frame cadence at ' + hz);
+    assert.equal(draws, hz * 10, 'Frame cadence at ' + hz);
     assert(Math.abs(ticks - 600) <= 1, 'Simulation time at ' + hz);
   }
   console.log('Display Hz, rendered frames and simulation ticks over 10s', clocks);
@@ -49,6 +48,21 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   assert.equal(await p.locator('.trait-card').count(), 2);
   assert.equal(await p.locator('#begin-btn').isDisabled(), true);
   assert.equal(await p.locator('[data-mode]').count(), 3);
+  assert.deepEqual(await p.locator('.card .c-name').allTextContents(), [
+    'Перегрузка вооружений', 'Удар с орбиты', 'Стрельба на бегу', 'Двойной ствол',
+  ]);
+  assert.match(await p.locator('#begin-btn').textContent(), /Начать операцию/);
+  assert.match(await p.locator('.mission').textContent(), /Экипаж мёртв/);
+  for (const [mode, label, description] of [
+    ['normal', 'Лёгкая', 'Если ты слабак'],
+    ['hard', 'Тяжёлая', 'Если ты достоин своего звания'],
+    ['nightmare', 'Кошмар', 'Если ты одержим демонами'],
+  ]) {
+    const selector = '[data-mode="' + mode + '"]';
+    await click(selector);
+    assert.equal(await p.locator(selector).textContent(), label);
+    assert.equal(await p.locator('.risk-hint').textContent(), description);
+  }
   for (const [w, h] of [
     [1920, 1080],
     [1024, 768],
@@ -66,6 +80,24 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   await click('[data-id="overload"]');
   await click('[data-id="twinbarrel"]');
   await click('[data-mode="nightmare"]');
+  await click('#settings-btn');
+  assert.match(await p.locator('#graphics-btn').textContent(), /Скорость/);
+  assert.equal(await p.locator('#aa-btn').getAttribute('aria-pressed'), 'false');
+  assert.equal(await p.locator('.channel input').count(), 3);
+  assert.equal(await p.evaluate(() => window.__alterro.stage.worldSize.samples), 0);
+  await click('#graphics-btn');
+  await click('#graphics-btn');
+  assert.match(await p.locator('#graphics-btn').textContent(), /Баланс/);
+  await p.locator('#effects-btn').focus();
+  await p.keyboard.press('ArrowLeft');
+  assert.equal(await p.locator('#effects-level').inputValue(), '95');
+  await click('#effects-btn');
+  assert.equal(await p.locator('#effects-level').inputValue(), '0');
+  await p.keyboard.press('Escape');
+  assert.equal(await p.locator('[aria-pressed=true].card').count(), 2);
+  assert.equal(await p.locator('[data-mode="nightmare"]').getAttribute('aria-pressed'), 'true');
+  await click('#settings-btn');
+  await click('#settings-back');
   await click('#begin-btn');
   await step(150);
   assert.equal(await p.evaluate(() => window.__alterro.game.enemies.length), 0);
@@ -87,27 +119,24 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   assert.equal(await monitor.isVisible(), false);
   await step(300);
   assert.equal(await p.evaluate(() => window.__alterro.game.enemies.length), 0);
+  assert.equal(await p.locator('#effects-level').inputValue(), '0');
+  await click('#effects-btn');
+  assert.equal(await p.locator('#effects-level').inputValue(), '95');
   await click('#music-btn');
   await click('#music-btn');
   await click('#aa-btn');
   await step(1);
   assert.equal(await p.evaluate(() => window.__alterro.stage.worldSize.samples), 0);
-  for (const [preset, limited] of [
-    ['performance', true],
-    ['light', true],
-    ['native', false],
-    ['balanced', true],
-  ]) {
+  for (const preset of ['performance', 'light', 'balanced']) {
     await click('#graphics-btn');
     await step(1);
     const state = await p.evaluate(() => {
       const stage = window.__alterro.stage;
-      return [localStorage.getItem('alterro-v3-graphics'), stage.frameInterval > 0,
+      return [localStorage.getItem('alterro-v3-graphics'),
         stage.worldSize.samples, stage.gtao.enabled, stage.renderer.getContext().getError()];
     });
-    const samples = preset === 'light' || preset === 'balanced' ? 0 : 4;
-    assert.deepEqual(state, [preset, limited, samples, preset !== 'light', 0]);
-    assert.equal(await p.locator('#aa-btn').getAttribute('aria-pressed'), String(!!samples));
+    assert.deepEqual(state, [preset, 0, preset !== 'light', 0]);
+    assert.equal(await p.locator('#aa-btn').getAttribute('aria-pressed'), 'false');
   }
   await click('#aa-btn');
   await click('#resume-btn');
@@ -132,7 +161,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   await step(12);
   assert(await p.evaluate(() => window.__alterro.game.ultWindupT > 0));
   await p.keyboard.down('KeyW');
-  await step(30);
+  await step(66);
   assert(
     await p.evaluate(() => {
       const g = window.__alterro.game;
@@ -340,7 +369,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     caster.hitFlashT = 0.089;
     siege.actors.update(0);
     siege.damageEnemy(caster, caster.hp * 3, 'player', { execute: true });
-    require(!siege.hazards.strikes.length, 'Orphaned strike');
+    require(!siege.hazards.strikes.length, 'Killed during windup but still launched');
     require(head && !caster.mesh.rig.head, 'Missing dismemberment');
     head.traverse((part) => {
       if (part.isSprite) require(!part.visible, 'Halo left on remains');
@@ -406,7 +435,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
       a.step(52);
       g.ultCharge = g.ultChargeNeed;
       a.input.ultimatePressed = true;
-      a.step(32);
+      a.step(u.id === 'overload' ? 65 : 32);
       require(g.stats2.ultUses === 1, 'Activation failed ' + u.id);
       if (u.id === 'deadhand') a.step(98);
       g.loadRoom(4);
@@ -501,6 +530,12 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     run.invulnT = 1e4;
     let waves = 0,
       upgrades = 0;
+    const sectorWaves = { 7: 0, 9: 0, 10: 0 };
+    const spawnWave = run.encounter.spawnWave.bind(run.encounter);
+    run.encounter.spawnWave = (reinforcement) => {
+      if (run.room in sectorWaves) sectorWaves[run.room]++;
+      spawnWave(reinforcement);
+    };
     for (let n = 1; n <= 14; n++) {
       require(run.room === n, 'Incorrect room transition ' + n);
       let ticks = 0;
@@ -525,6 +560,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
       run.playerPos.set(0, 0, -14.31);
       a.step(39);
     }
+    require(sectorWaves[7] === 5 && sectorWaves[9] === 4 && sectorWaves[10] === 5, 'Reserve wave counts');
     const pair = run.enemies.filter((e) => e.boss);
     require(run.room === 15 && pair.length === 2, 'Foreman pair spawn');
     a.step(70);
@@ -546,6 +582,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     require(window.compiles === before, 'New shader compiled in combat');
     return {
       waves,
+      sectorWaves,
       upgrades,
       rooms: run.room,
       layouts: a.stage.layouts.size,

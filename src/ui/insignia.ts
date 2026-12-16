@@ -1,4 +1,7 @@
 const signs: Record<string, string> = {
+  settings: 'M6 11h20m10 0h6M6 24h6m10 0h20M6 37h20m10 0h6M26 6h10v10H26zM12 19h10v10H12zM26 32h10v10H26z',
+  sound: 'M5 18h8L24 8v32L13 30H5z M31 17q6 7 0 14M37 10q12 14 0 28',
+  mute: 'M5 18h8L24 8v32L13 30H5z M32 18l11 12m0-12L32 30',
   overload: 'M26 3 10 26h11l-4 19 21-27H26l5-15z M16 9 6 23m29 3-10 14',
   deadhand:
     'M24 5v10m0 18v10M5 24h10m18 0h10 M24 8a16 16 0 1 1-.01 0 M24 19a5 5 0 1 1-.01 0 M28 20 42 6l-7 1-7 7z',
@@ -32,12 +35,13 @@ export function sign(id: string) {
 }
 
 // The visor and split chevron echo the armour in the hangar.
-export const crest = `<svg class="crest" viewBox="0 0 174 68" fill="currentColor" aria-hidden="true">
-  <g id="wing">
+const wing = `
     <path d="M0 10h61l-4 9H11zm14 13h42l2 8H25zm15 12h30l3 7H39zm15 11h20l6 8H55z"/>
     <path d="M8 5h53v2H8zm53 15 7-11 13-6v8l-9 5-7 12z"/>
     <path d="M60 28h6l6 9v10l-5-4z"/>
-  </g><use href="#wing" transform="translate(174 0) scale(-1 1)"/>
+`;
+export const crest = `<svg class="crest" viewBox="0 0 174 68" fill="currentColor" aria-hidden="true">
+  ${wing}<g transform="translate(174 0) scale(-1 1)">${wing}</g>
   <path fill-rule="evenodd" d="M84 0h6v9l11 6 6 13-4 6-2 14-9 9v-9H82v9l-9-9-2-14-4-6 6-13 11-6zM72 23l4 9 10 4-2-8zm30 0-4 9-10 4 2-8zm-20 15-3 7h16l-3-7z"/>
   <path d="m84 51 3-2 3 2v12l-3 4-3-4z"/>
 </svg>`;
@@ -51,7 +55,20 @@ export function socket(id: string) {
     </svg>${sign(id)}</span>`;
 }
 
-// Single path wordmark, with negative cuts through the heavy strokes.
+// The same engraving is stamped in metal on the loadout and on each card back.
+const letterR = 'M279 75V1h55l11 11v26l-10 10 14 27h-23l-13-26h-8V33h19V18h-25v57z';
+const lettering = `
+<path d="M0 75 28 1H51L78 75H56L39 23 22 75Z"/>
+<path fill="var(--ember)" d="m31 66 8-23 8 23Z"/>
+<path d="M84 1h20v57h36v17H84zM132 1h65v17h-22v57h-21V18h-22z"/>
+<path d="M206 1h61v17h-41v12h34v15h-34v13h41v17h-61z"/>
+<path d="${letterR}"/><path transform="translate(79)" d="${letterR}"/>
+<path d="M435 13 447 1h53l12 12v50l-12 12h-53l-12-12zM456 21v34l3 3h29l3-3V21l-3-3h-29z"/>
+`;
+export const cardSeal = `<span class="card-back" aria-hidden="true">${crest}
+  <svg viewBox="0 0 512 76" fill="currentColor" fill-rule="evenodd">${lettering}</svg>
+</span>`;
+
 export const logo = `<svg class="wordmark" viewBox="0 0 512 76" role="img" aria-label="ALTERRO">
 <defs>
 <linearGradient id="stamp-metal" x2="0%" y2="100%">
@@ -64,12 +81,4 @@ export const logo = `<svg class="wordmark" viewBox="0 0 512 76" role="img" aria-
     preserveAspectRatio="xMidYMid slice" style="mix-blend-mode:overlay"/>
 </pattern>
 </defs>
-<g fill="url(#worn-stamp)" fill-rule="evenodd">
-<path d="M0 75 28 1H51L78 75H56L39 23 22 75Z"/>
-<path fill="var(--ember)" d="m31 66 8-23 8 23Z"/>
-<path d="M84 1h20v57h36v17H84zM132 1h65v17h-22v57h-21V18h-22z"/>
-<path d="M206 1h61v17h-41v12h34v15h-34v13h41v17h-61z"/>
-<path id="letter-r" d="M279 75V1h55l11 11v26l-10 10 14 27h-23l-13-26h-8V33h19V18h-25v57z"/>
-<use href="#letter-r" x="79"/>
-<path d="M435 13 447 1h53l12 12v50l-12 12h-53l-12-12zM456 21v34l3 3h29l3-3V21l-3-3h-29z"/>
-</g></svg>`;
+<g fill="url(#worn-stamp)" fill-rule="evenodd">${lettering}</g></svg>`;
