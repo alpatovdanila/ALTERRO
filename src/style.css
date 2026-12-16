@@ -623,6 +623,95 @@ body:not(.using-gamepad) :is(.btn:enabled, .card, .levels button):hover,
 .setting b {
   color: #ffd7a3;
 }
+#eq-btn {
+  margin-top: 0.3em;
+}
+.modal .pause.eq-open {
+  display: block;
+}
+.equalizer .armoury {
+  justify-content: space-between;
+  gap: 0.4em;
+}
+.equalizer .armoury h1 {
+  font-size: 1.7em;
+  letter-spacing: 0.045em;
+}
+.equalizer .armoury .btn {
+  width: auto;
+  padding: 0.75em 0.85em;
+  font-size: 0.93em;
+  color: #ffda9d;
+  border: 1px solid var(--rail);
+}
+#eq-toggle {
+  min-width: 5.2em;
+}
+#eq-toggle::before {
+  content: '';
+  width: 0.52em;
+  height: 0.52em;
+  border-radius: 50%;
+  background: #89ecdf;
+  box-shadow: 0 0 0.7em #73e5d6;
+}
+#eq-toggle[aria-pressed=false]::before {
+  background: #777;
+  box-shadow: none;
+}
+.eq-graph {
+  display: block;
+  width: 100%;
+  height: 6em;
+  margin: 1em auto;
+  color: #ffbc68;
+  background: linear-gradient(135deg, #0d1416, #090a0d);
+  border: 1px solid var(--rail);
+  box-shadow: inset 0 0 1.2em #000;
+  fill: none;
+}
+.eq-grid { stroke: #b9dbe41a; }
+.eq-zero { stroke: #b9dbe464; stroke-dasharray: 4 3; }
+.eq-fill { fill: currentColor; fill-opacity: 0.12; }
+.eq-line { stroke: currentColor; stroke-width: 1.8; }
+.bypass .eq-graph { color: #b7c1c5; }
+.bypass .eq-band { opacity: 0.66; }
+.eq-band {
+  grid-template-columns: 39% 1fr 4.2em;
+  font-size: 1em;
+}
+.eq-band .btn {
+  display: block;
+  padding: 0.63em 0.75em;
+  text-align: left;
+  line-height: 1.18;
+}
+.eq-band small {
+  display: block;
+  color: #c6aa80;
+  font-size: 0.84em;
+  margin-top: 0.2em;
+}
+.eq-band input {
+  height: 3em;
+  background:
+    linear-gradient(#fff2c0, #fff2c0) 66.667% center / 1px 1.3em,
+    linear-gradient(90deg, #46494b min(66.667%, var(--level)), #edaa58 0 max(66.667%, var(--level)), #46494b 0)
+      center / 100% 0.42em;
+  background-repeat: no-repeat;
+}
+.equalizer footer {
+  display: flex;
+  gap: 0.5em;
+  margin-top: 1em;
+}
+.equalizer footer .btn {
+  padding-inline: 0.45em;
+  --ink: var(--gold);
+  margin: 0;
+  font-size: 1em;
+}
+#eq-test:disabled { opacity: 0.5; }
 .end .crest {
   width: 9em;
   margin-bottom: 0.75em;
@@ -1029,6 +1118,17 @@ body:not(.using-gamepad) :is(.btn:enabled, .card, .levels button):hover,
   .preferences .settings h2 {
     margin-top: 0.9em;
   }
+  .preferences .setting,
+  .preferences .channel {
+    min-height: 2.85em;
+  }
+  .eq-graph {
+    margin: 0.65em auto;
+    height: 4.25em;
+  }
+  .eq-band .btn {
+    padding-block: 0.4em;
+  }
   .loadout .hint-line,
   .loadout .risk-hint {
     margin: 0.4em 0;
@@ -1057,7 +1157,7 @@ body:not(.using-gamepad) :is(.btn:enabled, .card, .levels button):hover,
   }
   .modal .pause {
     width: min(97vw, 54em);
-    font-size: min(1.92vw, 3.66vh);
+    font-size: min(1.92vw, 3.32vh);
   }
   .pause .settings {
     grid-auto-flow: column;
@@ -1066,6 +1166,16 @@ body:not(.using-gamepad) :is(.btn:enabled, .card, .levels button):hover,
   .pause .settings,
   .pause > h2 {
     grid-column: span 2;
+  }
+  .pause #eq-btn {
+    grid-column: 1 / -1;
+    grid-row: 5;
+    margin: 0;
+  }
+  .modal .pause.eq-open {
+    width: min(94vw, 36em);
+    padding-block: 1em;
+    font-size: min(2.4vw, 2.95vh);
   }
   .pause .armoury,
   .pause h2,
@@ -1084,6 +1194,9 @@ body:not(.using-gamepad) :is(.btn:enabled, .card, .levels button):hover,
   }
 }
 @media (pointer: coarse) and (max-aspect-ratio: 11/10) {
+  .reliquary:has(.preferences) .title-plate {
+    margin-top: 12vh;
+  }
   .loadout.preferences {
     font-size: min(3.43vw, 1.83vh);
   }

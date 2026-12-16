@@ -1,4 +1,5 @@
 import { preloadAudio } from './audio-bank';
+import { Equalizer } from './equalizer';
 
 // Sample-based audio engine. Clip IDs retain their source names inside the packed bank.
 // All buffers are fetched and decoded up front —
@@ -86,6 +87,7 @@ function preferences() {
 }
 
 class SfxEngine {
+  readonly eq = new Equalizer();
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private lowpass!: BiquadFilterNode;
@@ -130,7 +132,7 @@ class SfxEngine {
         this.master.connect(this.channels.get('effects')!);
         this.output = this.ctx.createGain();
         this.output.gain.value = this.muted ? 0 : 1;
-        this.lowpass.connect(this.output).connect(this.ctx.destination);
+        this.eq.connect(this.lowpass).connect(this.output).connect(this.ctx.destination);
         this.musicGain = this.ctx.createGain();
         this.musicGain.gain.value = this.musicTarget();
         this.strikeGain = this.ctx.createGain();

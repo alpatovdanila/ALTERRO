@@ -133,6 +133,17 @@ await play(
     await p.waitForFunction(() => +document.querySelector('#effects-level').value <= 60);
     await action();
     await press('down', '#ambience-btn');
+    await press('down', '#eq-btn');
+    await press('A', '#eq-toggle');
+    await press('A');
+    assert.equal(await p.getAttribute('#eq-toggle', 'aria-pressed'), 'false');
+    await press('down', '.eq-band button');
+    await press('left');
+    assert.equal(await p.inputValue('#eq-125'), '-0.5');
+    assert.equal(await p.getAttribute('#eq-toggle', 'aria-pressed'), 'true');
+    await press('right');
+    assert.equal(await p.inputValue('#eq-125'), '0');
+    await press('B', '#eq-btn');
     await press('down', '#settings-back');
     await press('A', '#settings-btn');
     await press('A', '#graphics-btn');
@@ -213,10 +224,15 @@ await play(
       await action();
       await mode('results');
     };
-    await result('death');
-    await check('#res-btn');
-    await press('A');
-    await mode('active');
+    // The pair of card picks above can include an extra revive.
+    const revives = await p.evaluate(() => window.__alterro.game.revivesLeft);
+    assert(revives === 1 || revives === 2);
+    for (let i = 0; i < revives; i++) {
+      await result('death');
+      await check('#res-btn');
+      await press('A');
+      await mode('active');
+    }
     await result('death');
     await check('#retry-btn');
     await press('A');

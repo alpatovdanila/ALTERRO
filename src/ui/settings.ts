@@ -2,6 +2,7 @@ import { t, h } from '../i18n';
 import { sfx, type Channel } from '../core/sfx';
 import type { diagnostics } from './diagnostics';
 import { sign } from './insignia';
+import { openEqualizer } from './equalizer';
 
 export type Monitor = ReturnType<typeof diagnostics>;
 
@@ -30,8 +31,23 @@ export function mountSettings(panel: HTMLElement, monitor: Monitor) {
     <button class="btn setting" id="aa-btn">${h('settings.aa')} <b></b></button>
     <button class="btn setting" id="perf-btn" aria-pressed="${monitor.enabled}">${h('settings.perf')} <b></b></button>
     <h2><b>02</b>${h('settings.sound')}</h2>
-    ${mixer}`;
+    ${mixer}
+    <button class="btn setting" id="eq-btn">${h('settings.eq')} <b></b></button>`;
   const button = (id: string) => panel.querySelector<HTMLButtonElement>('#' + id + '-btn')!;
+  const eq = button('eq');
+  const eqStatus = () => {
+    eq.querySelector('b')!.textContent = t(
+      !sfx.eq.enabled ? 'settings.off' : sfx.eq.custom ? 'settings.eqCustom' : 'settings.eqSoft',
+    ) + '  ›';
+  };
+  eqStatus();
+  eq.onclick = () => {
+    sfx.uiSelect();
+    openEqualizer(panel.parentElement!, () => {
+      eqStatus();
+      eq.focus({ preventScroll: true });
+    });
+  };
   const graphics = button('graphics');
   const aa = button('aa');
   const refresh = () => {
@@ -93,7 +109,10 @@ export function adjustSetting(direction: number) {
   const row = document.activeElement?.closest('.channel');
   const slider = row?.querySelector('input');
   if (!slider) return false;
-  slider.valueAsNumber = Math.max(0, Math.min(100, slider.valueAsNumber + direction * 5));
+  // The range control enforces its own bounds and step.
+  const steps = row?.classList.contains('eq-band') ? 1 : 5;
+  if (direction > 0) slider.stepUp(steps);
+  else slider.stepDown(steps);
   slider.dispatchEvent(new Event('input'));
   sfx.uiSelect();
   return true;
