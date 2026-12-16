@@ -24,6 +24,8 @@ export interface Enemy {
   tread?: THREE.Vector3;
   readonly bileFan: boolean;
   mount?: Mount;
+  /** The shield is breached once per attempt, even if the marine retreats. */
+  post?: { unlockZ: number; shielded: boolean };
   mesh: BuiltMesh;
   hitFlashT: number;
   burnT: number;
@@ -55,6 +57,10 @@ export interface Enemy {
     addsPending: number;
     addsDelayT: number;
   };
+}
+
+export function targetable(e: Enemy) {
+  return e.state !== 'spawn' && !e.post?.shielded;
 }
 
 export interface Projectile {

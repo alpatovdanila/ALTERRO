@@ -1,6 +1,7 @@
 import { t } from '../i18n';
 import * as THREE from 'three';
 import type { Game, Enemy } from './game';
+import { targetable } from './entities';
 import { OVERCHARGE, type UltimateId } from '../data/ultimates';
 import { buildGravelightOrb, buildCasket, buildSingularity, type BuiltMesh } from '../render/meshes';
 import { sfx } from '../core/sfx';
@@ -132,7 +133,7 @@ export class UltimateRunner {
     }
     // the marked one dies; anything crowding it burns too
     for (const e of [...g.enemies]) {
-      if (e.state === 'spawn') continue;
+      if (!targetable(e)) continue;
       const d = e.pos.distanceTo(mark.pos);
       // A boss pays the percentage once, even inside another target's
       // blast. Stacking the two machines must not skip the second phase.
@@ -229,8 +230,9 @@ export class UltimateRunner {
       case 'deadhand': {
         // Launch from the pack during the existing camera pullback. Keep the
         // actual target snapshot at the start of slow motion.
-        g.stage.salvo.begin(g.enemies.length);
-        if (g.enemies.length) sfx.bigLaunch();
+        const count = g.enemies.filter((e) => !e.post?.shielded).length;
+        g.stage.salvo.begin(count);
+        if (count) sfx.bigLaunch();
         g.stage.setMood(0x38100a, 0.6, 1.2);
         const frameEl = scan;
         frameEl.className = 'strike-frame';
@@ -457,7 +459,7 @@ export class UltimateRunner {
             a.frameEl.classList.add('locked');
             const app = document.getElementById('app')!;
             for (const e of g.enemies) {
-              if (e.state === 'spawn') continue;
+              if (!targetable(e)) continue;
               const el = acquireBracket(a.marks.length);
               const point = g.stage.toScreen(e.pos.x, 0.9, e.pos.z);
               el.style.translate = `${point.x}px ${point.y}px`;

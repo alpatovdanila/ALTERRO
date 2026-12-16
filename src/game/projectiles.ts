@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Enemy, Game, Destructible } from './game';
 import { aimAtRider } from './conveyors';
-import type { Projectile } from './entities';
+import { targetable, type Projectile } from './entities';
 import { Bolt } from '../render/bolts';
 import { buildMortarOrb, buildGlob } from '../render/meshes';
 import { HALF_D, HALF_W, sweep } from './arena';
@@ -261,7 +261,7 @@ export class Projectiles {
     let next: Enemy | undefined,
       nearest = 81;
     for (const e of this.g.enemies) {
-      if (e.state === 'spawn' || p.hit.has(e)) continue;
+      if (!targetable(e) || p.hit.has(e)) continue;
       const dx = e.pos.x - x,
         dz = e.pos.z - z,
         d = dx * dx + dz * dz;
@@ -317,7 +317,7 @@ export class Projectiles {
     }
     if (p.fromPlayer || p.targetEnemies) {
       for (const e of g.enemies) {
-        if (e.state === 'spawn' || p.hit.has(e)) continue;
+        if (!targetable(e) || p.hit.has(e)) continue;
         const t = sweep(x, z, dx, dz, e.pos.x, e.pos.z, e.radius + 0.18);
         if (t < first) {
           first = t;

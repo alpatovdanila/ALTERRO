@@ -76,7 +76,7 @@
   "hud.noTargets": {"ru":"ЦЕЛИ НЕ НАЙДЕНЫ","en":"NO TARGETS FOUND"},
   "hud.belt9": {"ru":"Турели движутся по периметру","en":"Turrets move along the perimeter"},
   "hud.belt10": {"ru":"Боковые ленты меняют направление","en":"Side conveyors reverse direction"},
-  "hud.belt11": {"ru":"Бирюзовые ленты ведут к проходам между трубами","en":"Teal belts lead to gaps between the pipes"},
+  "hud.belt11": {"ru":"Ленты ведут к проходам. Пройди за трубы, чтобы снять щит бомбардира","en":"Belts lead to the gaps. Cross each pipe row to drop a bombardier’s shield"},
   "upgrade.level": {"ru":"Новый уровень","en":"Level up"},
   "upgrade.title": {"ru":"Выбери улучшение","en":"Choose an upgrade"},
   "upgrade.pick": {"ru":"Выбор {pick} из {total}","en":"Pick {pick} of {total}"},

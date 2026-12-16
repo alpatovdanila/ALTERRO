@@ -1,4 +1,5 @@
 import { difficulties, type Difficulty } from '../data/difficulty';
+import { t } from '../i18n';
 import * as THREE from 'three';
 import type { Stage, Collider } from '../render/scene';
 import type { Input } from '../core/input';
@@ -6,7 +7,7 @@ import type { Particles } from '../render/particles';
 import type { Gore } from './gore';
 import type { PlayerStats, CardContext } from '../data/cards';
 import type { TraitId } from '../data/traits';
-import type { Destructible, Enemy, GameEvents, RunStats } from './entities';
+import { targetable, type Destructible, type Enemy, type GameEvents, type RunStats } from './entities';
 import { OVERCHARGE, WINDUP_SECONDS, type UltimateDef, TIER_MULT } from '../data/ultimates';
 import { type EnemyDef, scaleDamage, scaleHp } from '../data/enemies';
 import { Rng } from '../core/rng';
@@ -233,12 +234,15 @@ export class Game {
     this.obstacles = build.colliders;
     this.belts = build.belts ?? [];
     this.reservations = build.reservations ?? [];
-    this.cover.place(n, this.reservations, build.explosives, build.floorCups);
+    // Reserve fixed enemy positions for loose props only. Once the opening
+    // wave spawns, the enemies themselves occupy those spaces.
+    const reserved = build.posts ? this.reservations.concat(build.posts) : this.reservations;
+    this.cover.place(n, reserved, build.explosives, build.floorCups);
     this.refreshSolidObstacles();
     this.stage.snapCamera(this.playerPos.z);
     this.stage.setDoorOpen(false);
     this.events.onRoomStart(n);
-    this.encounter.start(n);
+    this.encounter.start(n, build.posts);
     this.actors.playerMesh.root.rotation.y = this.facing;
     this.actors.update(0);
   }
@@ -288,7 +292,7 @@ export class Game {
     let best: Enemy | null = null,
       dist = Infinity;
     for (const enemy of this.enemies) {
-      if (enemy.state === 'spawn' || enemy === exclude || (exclude instanceof Set && exclude.has(enemy)))
+      if (!targetable(enemy) || enemy === exclude || (exclude instanceof Set && exclude.has(enemy)))
         continue;
       const d = from.distanceToSquared(enemy.pos);
       if (d >= dist) continue;
@@ -547,9 +551,13 @@ export class Game {
   private updatePlayer(dt: number, realDt: number) {
     // Engage the field before resolving this tick's movement or automatic fire.
     if (this.input.consumeUltimate() && this.ultReady) {
-      this.ultWindupT = this.ultDef.id === 'overload' ? OVERCHARGE.startup : WINDUP_SECONDS;
-      this.ultCharge = 0;
-      sfx.windup();
+      if (this.ultDef.id === 'deadhand' && this.enemies.length && this.enemies.every((e) => e.post?.shielded)) {
+        this.events.onNotify(t('hud.noTargets'));
+      } else {
+        this.ultWindupT = this.ultDef.id === 'overload' ? OVERCHARGE.startup : WINDUP_SECONDS;
+        this.ultCharge = 0;
+        sfx.windup();
+      }
     }
     const mv = this.input.move();
     const locked = this.ultRunner.lockPlayer || this.ultWindupT > 0 || this.resDropT > 0;
@@ -579,6 +587,15 @@ export class Game {
     this.recoil *= Math.exp(-11 * dt);
     if (pushBarrels(this, this.playerVel, dt)) this.coverMoved = true;
     constrain(this.playerPos, 0.55, this.obstacles, 0.6);
+    // Clear the far edge of the pipe before the first shot can lock on.
+    if (this.room === 11) {
+      for (const e of this.enemies) {
+        if (!e.post?.shielded || this.playerPos.z > e.post.unlockZ) continue;
+        e.post.shielded = false;
+        this.stage.ring(e.pos, 1.18, 0x68d8ff, 0.32, undefined, true);
+        this.particles.electric(e.pos.clone().setY(1), 8, 0x68d8ff);
+      }
+    }
 
     // Twin Barrel needs a planted stance except during Overcharge.
     this.fireCd -= dt;

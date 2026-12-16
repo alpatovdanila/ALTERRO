@@ -83,6 +83,11 @@ export async function checkDeck() {
     assert(riders.length === (n === 9 ? 4 : n === 10 ? 2 : 0), 'Mounted turrets ' + n);
     for (const e of g.enemies.filter((e) => !e.def.speed)) {
       const p = g.playerPos;
+      if (e.post) {
+        assert(n === 11 && e.def.id === 'bombardier', 'Only coolant posts can fire from cover');
+        assert(!losClear(e.pos.x, e.pos.z, p.x, p.z, g.solidObstacles, 0), 'Exposed coolant post');
+        continue;
+      }
       const props = g.destructibles.map(({ pos, r }) => ({ x: pos.x, z: pos.z, r }));
       assert(
         losClear(e.pos.x, e.pos.z, p.x, p.z, g.obstacles, 0.25) &&
@@ -182,6 +187,69 @@ export async function checkDeck() {
     assert(flare.userData.free, 'Leaked cable light');
   }
   results.liveCables = cables.length;
+  results.coolant = [];
+  for (const [seed, difficulty] of [[41, 'normal'], [42, 'hard'], [43, 'nightmare']]) {
+    a.beginRun('deadhand', 'runandgun', seed, difficulty);
+    const game = a.game;
+    game.loadRoom(11);
+    const posts = game.enemies.filter((e) => e.def.behavior === 'artillery');
+    const [near, far] = posts;
+    assert(posts.length === 2 && near.pos.x > 0 && far.pos.x < 0, 'Coolant battery layout');
+    for (const e of posts) {
+      assert(e.post?.shielded, 'Missing initial shield');
+      assert(!game.belts.some((b) => b.overlaps(e.pos.x, e.pos.z, e.radius)), 'Blocked conveyor');
+    }
+    // Isolate both posts to exercise the exact case where nothing else can be targeted.
+    game.encounter.update = () => {};
+    for (const e of game.enemies) if (!e.post) e.mesh.root.removeFromParent();
+    game.enemies.splice(0, game.enemies.length, ...posts);
+    game.invulnT = 100;
+    a.step(60);
+    const first = game.hazards.strikes[0];
+    assert(first?.source === near, 'Near post failed to fire over pipes');
+    a.step(Math.ceil(first.time * 60) + 32);
+    assert(game.hazards.strikes[0]?.source === far, 'Far post failed to fire over pipes');
+    assert(!game.nearestEnemy(game.playerPos) && !game.shots.count, 'Auto-aim locked on a shield');
+    for (const e of posts) {
+      for (const source of ['player', 'ult', 'enemy']) game.damageEnemy(e, 1e5, source);
+      assert(e.hp === e.maxHp && e.mesh.root.userData.postField.visible, 'Missing protection');
+    }
+    game.ultCharge = game.ultChargeNeed;
+    a.input.ultimatePressed = true;
+    a.step(1);
+    assert(game.ultReady, 'Wasted salvo against shields');
+
+    function cross(z) {
+      const gap = game.reservations.find((o) => o.z === z);
+      game.playerPos.set(gap.x, 0, z + 1.4);
+      game.playerVel.setScalar(0);
+      key('KeyW', true);
+      a.step(34);
+      key('KeyW', false);
+      game.playerVel.setScalar(0);
+    }
+    game.fireCd = 100;
+    cross(7);
+    assert(
+      !near.mesh.root.userData.postField.visible && far.mesh.root.userData.postField.visible,
+      'Wrong shield dropped',
+    );
+    game.playerPos.set(0, 0, 13);
+    a.input.ultimatePressed = true;
+    a.step(70);
+    const marks = game.ultRunner.a?.marks;
+    assert(marks?.length === 1 && marks[0].e === near, 'Salvo ignored breach order on retreat');
+    game.ultRunner.abort();
+    game.damageEnemy(near, 1e5, 'player');
+    assert(near.hp <= 0 && !game.nearestEnemy(game.playerPos), 'Second post opened too early');
+    cross(-1);
+    assert(game.nearestEnemy(game.playerPos) === far, 'Second crossing did not open the far post');
+    game.damageEnemy(far, 1e5, 'player');
+    assert(far.hp <= 0, 'Far post stayed invulnerable');
+    game.restartRoom();
+    assert(game.enemies.filter((e) => e.post?.shielded).length === 2, 'Retry retained breach');
+    results.coolant.push(difficulty);
+  }
   assert(window.compiles === before, 'Late shader compilation on deck');
   return results;
 }

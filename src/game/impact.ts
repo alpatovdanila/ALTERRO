@@ -1,6 +1,7 @@
 import { detachSkin } from '../render/grafted';
 import * as THREE from 'three';
 import type { Game, Enemy } from './game';
+import { targetable } from './entities';
 import { HALF_D, HALF_W } from './arena';
 import { zoneForRoom } from '../render/zones';
 import { sfx } from '../core/sfx';
@@ -26,7 +27,7 @@ export class Impact {
   ) {
     // A projectile can resolve later in the same tick as a lethal hit.
     // Once the result is locked it cannot heal the marine or kill the boss.
-    if (this.g.over || e.hp <= 0 || e.state === 'spawn') return;
+    if (this.g.over || e.hp <= 0 || !targetable(e)) return;
     const before = e.hp;
     e.hp -= amount;
     if (!opts.silent) e.hitFlashT = 0.09;

@@ -558,14 +558,25 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
     run.invulnT = 1e4;
     let waves = 0,
       upgrades = 0;
-    const sectorWaves = { 7: 0, 9: 0, 10: 0 };
+    const sectorWaves = { 7: 0, 9: 0, 10: 0, 11: 0 };
     const spawnWave = run.encounter.spawnWave.bind(run.encounter);
-    run.encounter.spawnWave = (reinforcement) => {
+    run.encounter.spawnWave = (...args) => {
       if (run.room in sectorWaves) sectorWaves[run.room]++;
-      spawnWave(reinforcement);
+      spawnWave(...args);
     };
     for (let n = 1; n <= 14; n++) {
       require(run.room === n, 'Incorrect room transition ' + n);
+      if (n === 11) {
+        // The campaign shortcut must still cross the two protected pipe rows.
+        const battery = run.enemies.filter((e) => e.post);
+        require(battery.length === 2, 'Missing coolant posts');
+        for (const e of battery) {
+          const gap = run.reservations.find((o) => o.z > e.post.unlockZ && o.z < e.post.unlockZ + 1);
+          run.playerPos.set(gap.x, 0, gap.z - 1);
+          a.step(1);
+          require(!e.post.shielded, 'Battery did not open on crossing');
+        }
+      }
       let ticks = 0;
       while (
         (!run.roomCleared ||
@@ -588,7 +599,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
       run.playerPos.set(0, 0, -14.31);
       a.step(39);
     }
-    require(sectorWaves[7] === 5 && sectorWaves[9] === 4 && sectorWaves[10] === 5, 'Reserve wave counts');
+    require(sectorWaves[7] === 5 && sectorWaves[9] === 4 && sectorWaves[10] === 5 && sectorWaves[11] === 4, 'Reserve wave counts');
     const pair = run.enemies.filter((e) => e.boss);
     require(run.room === 15 && pair.length === 2, 'Foreman pair spawn');
     a.step(70);

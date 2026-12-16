@@ -1,4 +1,5 @@
 import type { Enemy, Game } from './game';
+import type { RoomBuild } from '../render/zones';
 import { losClear } from './flowfield';
 import { firingPosition } from './firing-position';
 import { ENEMIES, FOREMEN, type EnemyDef } from '../data/enemies';
@@ -23,7 +24,7 @@ export class Encounter {
 
   constructor(private g: Game) {}
 
-  start(room: number) {
+  start(room: number, posts?: RoomBuild['posts']) {
     this.bossTurn = null;
     this.quiet = this.rams = 0;
     this.entrance = room === 1 ? 3 : 0;
@@ -40,7 +41,7 @@ export class Encounter {
       }
       sfx.bossRoar();
       this.g.stage.addShake(0.5);
-    } else if (!this.entrance) this.spawnWave(false);
+    } else if (!this.entrance) this.spawnWave(false, posts);
   }
 
   // Hold the turn from the start of the warning through the last frame
@@ -162,11 +163,21 @@ export class Encounter {
   }
 
   /** one wave of themed enemies; reinforcements announce themselves */
-  private spawnWave(reinforcement: boolean) {
+  private spawnWave(reinforcement: boolean, posts?: RoomBuild['posts']) {
     const n = this.g.room;
     const { rules, difficulty } = this.g;
     let budget = (3.5 + n * 1.1) * 1.21 * rules.wave;
     const picks: EnemyDef[] = [];
+    // Authored bombardiers lob over the pipes, unlike flat-firing turrets.
+    // Spend the opening budget only once and stagger their first locks.
+    if (posts) {
+      for (const [i, { x, z, unlockZ }] of posts.entries()) {
+        const e = this.g.spawnEnemy(ENEMIES.bombardier, x, z);
+        e.post = { unlockZ, shielded: true };
+        e.attackCd = (this.g.hazards.postInterval * (0.36 + i * 0.5)) / rules.cooldown;
+        budget -= e.def.cost;
+      }
+    }
     // The opening battery replaces part of the existing wave. Never stack
     // extra static mortars on top of it. Stagger the first salvo.
     let riders = 0;
@@ -229,7 +240,7 @@ export class Encounter {
       // Replace one opening ranged slot. Clearing the nest buys the rest of the room.
       const siege =
         !reinforcement &&
-        ([2, 4, 5, 6, 8, 10, 11, 12, 14].includes(n) ||
+        ([2, 4, 5, 6, 8, 10, 12, 14].includes(n) ||
           (difficulty === 'nightmare' && [3, 7, 9, 13].includes(n)));
       const nest = n === 10 || n === 12 || n === 14 ? ENEMIES.incendiary : ENEMIES.bombardier;
       picks.push(siege ? nest : ENEMIES.spitter, n < 4 ? ENEMIES.polyp : ENEMIES.crawler);

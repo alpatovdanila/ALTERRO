@@ -42,6 +42,8 @@ export interface FloorCup {
 
 export interface RoomBuild {
   belts?: Belt[];
+  /** Coolant battery positions and the pipe row protecting each one. */
+  posts?: (Collider & { unlockZ: number })[];
   floorCups?: FloorCup[];
   reservations?: Collider[];
   colliders: Collider[];
@@ -1228,6 +1230,8 @@ const coolantDucts: ZoneDef = {
     const vents: ZoneVent[] = [];
     const pipeMat = std(0x46525e, 0.4, 0.85);
     const belts: Belt[] = [];
+    const posts: NonNullable<RoomBuild['posts']> = [];
+    const pipeRadius = 0.56;
     // floor trunk lines you have to move around
     for (const pz of [-8.5, -1, 7]) {
       const gap = (pz < -3 ? -3.93 : pz > 0 ? -1.67 : 3.88) + rng.range(-0.47, 0.47);
@@ -1244,7 +1248,7 @@ const coolantDucts: ZoneDef = {
         p.rotation.z = Math.PI / 2;
         // frost glow strip riding this segment only
         panelPart(len - 0.3, 0.05, 0.08, stripMat, cx, 0.922, pz, g);
-        barrier(colliders, cx, pz, 0, len, 0.56);
+        barrier(colliders, cx, pz, 0, len, pipeRadius);
         const clamps = Math.max(2, Math.ceil(len / 2.5));
         for (let j = 0; j < clamps; j++) {
           const x = seg[0] + 0.28 + ((len - 0.56) * j) / (clamps - 1);
@@ -1288,6 +1292,11 @@ const coolantDucts: ZoneDef = {
         }
       }
       reservations(g).push({ x: gap, z: pz, r: 1.78 });
+      // Enter from the south. The first two crossings expose opposite
+      // flanks, leaving the full width of both express belts walkable.
+      if (pz > -8.5) {
+        posts.unshift({ x: pz > 0 ? 6 : -6, z: pz - 2, r: 1.12, unlockZ: pz - pipeRadius });
+      }
       // Feed each crossing from the side wall into the actual pipe gap.
       // Both openings shift between the two cached cooling layouts.
       if (pz < 0) {
@@ -1333,7 +1342,7 @@ const coolantDucts: ZoneDef = {
       const cl = pointLight(0x8ec8ff, 20, 14, 0, 2.6, lz, g);
       fx.pulseLight(cl, 20, 2, 0.5, lz);
     }
-    return { colliders, vents, belts };
+    return { colliders, vents, belts, posts };
   },
 };
 

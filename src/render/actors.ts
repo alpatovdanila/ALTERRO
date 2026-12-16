@@ -62,6 +62,12 @@ const aura = new THREE.MeshBasicMaterial({
   depthWrite: false,
 });
 
+// Reuse the prewarmed energy weave. Each pooled bombardier carries at most
+// one shell, hidden when that rig is reused in an ordinary encounter.
+const postField = aura.clone();
+postField.color.setHex(0x66daff);
+postField.opacity = 0.48;
+
 export class Actors {
   private warnings: Telegraphs;
   private fx = new Rng(911);
@@ -176,6 +182,21 @@ export class Actors {
       }
       r.position.set(e.pos.x + jx, y, e.pos.z + jz);
       r.rotation.y = e.facing;
+      if (e.def.behavior === 'artillery') {
+        let field = r.userData.postField as THREE.Mesh | undefined;
+        if (e.post?.shielded && !field) {
+          field = new THREE.Mesh(fieldGeo(1.05), postField);
+          field.position.y = 0.88;
+          field.scale.set(1.15, 1.22, 1.15);
+          field.layers.set(FX_LAYER);
+          r.userData.postField = field;
+          r.add(field);
+        }
+        if (field) {
+          field.visible = !!e.post?.shielded && e.state !== 'spawn';
+          field.rotation.y = time * 0.48 - e.facing;
+        }
+      }
       animateEnemy(e, time);
       // hit flash
       const flash = (e.hitFlashT / 0.09) ** 2;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Game, Enemy } from './game';
+import { targetable } from './entities';
 import { Rng } from '../core/rng';
 import { RAM } from '../data/enemies';
 import { sfx } from '../core/sfx';
@@ -40,11 +41,15 @@ export class Hazards {
     this.strikes.length = 0;
   }
 
+  get postInterval() {
+    return this.g.rules.interval || 5;
+  }
+
   arm(source: Enemy, target: THREE.Vector3) {
     const { rules } = this.g;
-    if (this.strikes.length || (source.boss ? !source.boss.phase2 : !rules.interval)) return;
-    // The foundry has artillery on Easy even though regular bombardiers
-    // are absent there. Each shell carries its own telegraph and damage.
+    const interval = source.post ? this.postInterval : rules.interval;
+    if (this.strikes.length || (source.boss ? !source.boss.phase2 : !interval)) return;
+    // The fixed posts and the foundry share the more forgiving Easy warning.
     const warning = rules.warning || 1.65;
     const pos = target.clone();
     if (target === this.g.playerPos && !this.easyTarget)
@@ -55,7 +60,7 @@ export class Hazards {
     if (!source.boss) {
       source.state = 'windup';
       source.stateT = warning;
-      source.attackCd = rules.interval / rules.cooldown;
+      source.attackCd = interval / rules.cooldown;
     }
     this.strikes.push({
       source,
@@ -256,7 +261,7 @@ export class Hazards {
         if (z.incendiary && this.faults.chance(0.35)) this.g.particles.ember(this.contact, 2);
       }
       for (const e of this.g.enemies) {
-        if (e.state === 'spawn') continue;
+        if (!targetable(e)) continue;
         if (Math.hypot(e.pos.x - z.x, e.pos.z - z.z) < z.r + e.radius) {
           e.burnT = Math.max(e.burnT, 0.3);
           e.burnDps = Math.max(e.burnDps, z.dps);

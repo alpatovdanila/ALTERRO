@@ -78,7 +78,7 @@ export async function warmup(
     fireRam: 4,
     polyp: 8,
     wretch: 12,
-    bombardier: 1,
+    bombardier: 2,
     incendiary: 1,
     bulwark: 3,
   };

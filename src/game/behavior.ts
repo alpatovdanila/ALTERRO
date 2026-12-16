@@ -278,7 +278,7 @@ export class Behavior {
 
     if (e.def.behavior === 'artillery') {
       const earlyLock = targetPos === this.g.playerPos && this.g.hazards.easyTarget;
-      if (dist <= e.def.range! && (earlyLock || e.attackCd <= 0) && !this.g.ultRunner.lockPlayer)
+      if ((e.post || dist <= e.def.range!) && (earlyLock || e.attackCd <= 0) && !this.g.ultRunner.lockPlayer)
         this.g.hazards.arm(e, targetPos);
       return;
     }
