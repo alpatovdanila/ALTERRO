@@ -1473,6 +1473,10 @@ const controlDeck: ZoneDef = {
       [-7.5, -1, 1.7, -0.5],
       [7.5, -1, 1.7, 0.5],
     ];
+    const buttonShape = plateGeo(0.07, 0.025, 0.107);
+    const buttonLight = light(0xffffff, 1.61);
+    const buttonPose = new THREE.Matrix4();
+    const buttonColor = new THREE.Color();
     for (const [bx, bz, bw, bry] of bankDefs) {
       const bank = group(g, bx, 0, bz);
       bank.rotation.y = bry;
@@ -1481,6 +1485,10 @@ const controlDeck: ZoneDef = {
       bezel.rotation.x = -0.35;
       panelPart(bw, 0.53, 0.152, consoleBody, 0, 0, 0, bezel);
       const nScreens = Math.floor(bw / 0.8);
+      // Batch the buttons per bank so the camera can still cull distant consoles.
+      const buttons = new THREE.InstancedMesh(buttonShape, buttonLight, nScreens * 4);
+      buttons.castShadow = buttons.receiveShadow = true;
+      bank.add(buttons);
       for (let i = 0; i < nScreens; i++) {
         const color = rng.pick(screenColors),
           u = (i - (nScreens - 1) / 2) * 0.79;
@@ -1489,17 +1497,11 @@ const controlDeck: ZoneDef = {
             ? std(0x151d21, 0.31, 0.52)
             : instrument(color, 'monitor');
         panelPart(0.614, 0.37, 0.036, sm, u, 0, 0.082, bezel);
-        for (let j = 0; j < 4; j++)
-          panelPart(
-            0.07,
-            0.025,
-            0.107,
-            light(j === 0 ? color : 0x4c575c, 1.61),
-            u - 0.194 + 0.135 * j,
-            0.863,
-            0.12,
-            bank,
-          );
+        for (let j = 0; j < 4; j++) {
+          const index = i * 4 + j;
+          buttons.setMatrixAt(index, buttonPose.makeTranslation(u - 0.194 + 0.135 * j, 0.863, 0.12));
+          buttons.setColorAt(index, buttonColor.setHex(j === 0 ? color : 0x4c575c));
+        }
       }
       barrier(colliders, bx, bz, bry, bw, 0.584);
     }

@@ -4,6 +4,7 @@ import type { Game } from '../game/game';
 import { availableAA } from '../render/pipeline';
 import type { Stage } from '../render/scene';
 import type { Input } from '../core/input';
+import { touchDevice } from '../core/touch';
 
 // Frame and GPU timing are dormant unless F3 is visible.
 export function diagnostics(stage: Stage, input: Input, invalidate: () => void) {
@@ -26,8 +27,16 @@ export function diagnostics(stage: Stage, input: Input, invalidate: () => void) 
         return t('settings.light');
       },
     },
+    {
+      id: 'mobile',
+      get label() {
+        return t('settings.mobile');
+      },
+    },
   ];
-  let preset = 1; // Start in «Скорость» unless the player picked a profile.
+  // Pick a conservative first launch on touch devices before allocating
+  // the floor cache. An explicit choice always wins, including after reload.
+  let preset = presets.findIndex((entry) => entry.id === (touchDevice ? 'mobile' : 'performance'));
   const glCtx = stage.renderer.getContext() as WebGL2RenderingContext;
   const aa = availableAA(glCtx);
   let edge = 0;

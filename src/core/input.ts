@@ -1,4 +1,4 @@
-import { TouchControls } from './touch';
+import { TouchControls, touchDevice } from './touch';
 
 // Keyboard, touch and gamepad. Ultimate fires on SPACE or on A / RT; Start pauses;
 // menus navigate with the stick / d-pad and confirm with A.
@@ -11,7 +11,7 @@ export class Input {
    * hints (keyboard vs gamepad) the UI shows. Starts on keyboard. */
   lastInput: 'keyboard' | 'gamepad' | 'touch' = document.body.classList.contains('using-gamepad')
     ? 'gamepad'
-    : matchMedia('(pointer: coarse)').matches
+    : touchDevice
       ? 'touch'
       : 'keyboard';
   readonly touch = new TouchControls(() => {
@@ -112,7 +112,7 @@ export class Input {
       this.padMove.x = 0;
       this.padMove.z = 0;
       if (this.hasPad && this.lastInput === 'gamepad')
-        this.lastInput = matchMedia('(pointer: coarse)').matches ? 'touch' : 'keyboard';
+        this.lastInput = touchDevice ? 'touch' : 'keyboard';
       this.padDirection = 0;
       this.padStartPrev = this.padUltPrev = this.padConfirmPrev = this.padBackPrev = false;
       this.hasPad = false;

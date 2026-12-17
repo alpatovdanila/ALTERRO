@@ -184,9 +184,7 @@
   left: 2em;
   width: 5.45em;
   height: 5.45em;
-  background:
-    radial-gradient(circle, #13161af5 49%, transparent 50%),
-    repeating-conic-gradient(#cab8949c 0 1deg, transparent 1.4deg 6deg), #090b0cf5;
+  background: radial-gradient(circle, #13161af5 49%, transparent 50%), #090b0cf5;
   border: 0.16em solid #907f67;
   border-radius: 50%;
   box-shadow:
@@ -203,6 +201,12 @@
   fill: none;
   stroke-width: 5;
   stroke: #60728466;
+}
+/* Dashed rings avoid a costly first paint of repeating conic gradients. */
+#dread-ring .ticks {
+  stroke: #cab8949c;
+  stroke-width: 12;
+  stroke-dasharray: 0.2 0.8;
 }
 #dread-fill {
   stroke-dasharray: 263.9;
@@ -359,6 +363,37 @@
 .using-touch #hud-top {
   padding-right: calc(53px + max(8px, env(safe-area-inset-right)));
 }
+@media (pointer: coarse) and (max-width: 960px) {
+  #hud-top {
+    padding-top: 8px;
+    padding-left: 8px;
+    grid-template-columns: 27% minmax(0, 1fr) 27%;
+    gap: 0.4em;
+  }
+  #hp-num, #xp-num {
+    white-space: nowrap;
+    letter-spacing: 0;
+  }
+  #room-count {
+    font-size: max(9px, 0.78em);
+    letter-spacing: 0.06em;
+  }
+  #room-label {
+    letter-spacing: 0.04em;
+    text-wrap: balance;
+  }
+  #room-count::before, #room-count::after {
+    display: none;
+  }
+}
+@media (pointer: coarse) and (max-width: 760px) {
+  #hp-label > span, #xp-label > span:first-of-type {
+    display: none;
+  }
+  #hp-wrap, #xp-wrap {
+    padding-inline: 0.45em;
+  }
+}
 .using-touch .controllable #dread-wrap {
   left: auto;
   right: max(18px, env(safe-area-inset-right));
@@ -376,9 +411,7 @@
   top: 0;
   left: 0;
   border-radius: 50%;
-  background:
-    radial-gradient(circle, #13161a99 61%, transparent 62%),
-    repeating-conic-gradient(#ebbc7955 0 2deg, transparent 2deg 15deg), #0c0e1077;
+  background: radial-gradient(circle, #13161a99 61%, transparent 62%), #0c0e1077;
   box-shadow: inset 0 0 0 2px #e6d3acaa, 0 0 0 2px #18161380;
   pointer-events: none;
 }

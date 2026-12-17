@@ -24,6 +24,7 @@ import { getTexLib, texturedStd, type TexSet } from './textures';
 import { zoneForRoom, type FxReg, type ZoneVent, type RoomBuild } from './zones';
 import { plateGeo, spindleGeo, rockGeo, raceGeo } from './geocache';
 import { Rng } from '../core/rng';
+import { touchDevice } from '../core/touch';
 
 export type { Collider } from './zones';
 
@@ -93,15 +94,21 @@ export class Stage {
     return this.pipeline.worldSize;
   }
 
+  private get staticShadows() {
+    return this.preset === 'light' || this.preset === 'mobile';
+  }
+
   setPreset(name: string, antialias = this.antialias) {
-    const light = name === 'light';
     this.preset = name;
+    const light = this.staticShadows;
+    this.surface.setLite(light);
     this.antialias = antialias;
     const w = Math.max(innerWidth, 1);
     const h = Math.max(innerHeight, 1);
     // On high-DPI laptops even a reduced world can leave an expensive
     // native-size HDR output pass. Keep the HUD at CSS resolution in all modes.
-    const ratio = Math.min(devicePixelRatio, 2, light ? Math.sqrt((1920 * 1080) / (w * h)) : Infinity);
+    const pixels = name === 'mobile' ? 1280 * 720 : light ? 1920 * 1080 : Infinity;
+    const ratio = Math.min(devicePixelRatio, 2, Math.sqrt(pixels / (w * h)));
     const canvas = this.renderer.domElement;
     if (
       canvas.width !== Math.floor(w * ratio) ||
@@ -192,6 +199,7 @@ export class Stage {
   private doorTravel = 0;
   private gateOpen = false;
   private doorY = 0;
+  private readonly fixedCasters = new WeakSet<THREE.Object3D>();
   private layouts = new Map<number, ReturnType<Stage['cacheLayout']>>();
   private cacheLayout(build: RoomBuild, key: number) {
     const state = {
@@ -220,6 +228,7 @@ export class Stage {
       for (const [mesh, parent] of fixtures ?? []) if (!mesh.parent) parent.add(mesh);
       this.spins.forEach((s, i) => s.o.quaternion.copy(originals[i]));
       this.scene.add(state.roomGroup, state.shellGroup);
+      this.key.shadow.needsUpdate = true;
       this.vents = vents.slice();
       this.doorY = doorY;
       this.doorSlab.matrixAutoUpdate = true;
@@ -256,8 +265,7 @@ export class Stage {
   private baseAmbColor = new THREE.Color(0x3a3d46);
   private readonly AMB_BASE = 0.41;
   private keyStrength = 3.2;
-  // A little more sight past the thumb and the lower HUD on phones.
-  private camBase = new THREE.Vector3(0, matchMedia('(pointer: coarse)').matches ? 17.55 : 15.18, 14.38);
+  private camBase = new THREE.Vector3(0, touchDevice ? 17.55 : 15.18, 14.38);
   /** menu close-up: when set, the camera dollies in on the hero instead */
   readonly hangar = new Hangar();
   /** smoothed camera focus — follows the player down the long rooms */
@@ -317,7 +325,7 @@ export class Stage {
     this.hemi = new THREE.HemisphereLight(0x91bde5, 0x5e4435, 0.82);
     this.scene.add(this.hemi);
 
-    // The main pass refreshes the shadow map once per rendered frame.
+    // The main pass owns the shadow update. Lite and Mobile reuse it across the room.
     this.key = new THREE.DirectionalLight(0x9fb0cc, this.keyStrength);
     this.key.position.set(-13, 16, -3);
     this.key.castShadow = true;
@@ -982,22 +990,15 @@ export class Stage {
     }
 
     build.reservations = reservations(this.roomGroup);
-    this.freezeStaticMatrices();
+    this.freezeStaticMatrices(build);
     const restore = this.cacheLayout(build, key);
     this.layouts.set(key, restore);
     return restore();
   }
 
-  /**
-   * The room is built and will never move: freeze every decor object's matrix
-   * so three stops recomposing 150–340 static transforms on every scene-graph
-   * traversal (RenderPass + GTAO prepass + FX overlay = ~3–4×/frame). Only the
-   * animated set — spin/sway/piston targets — keeps matrixAutoUpdate on; their
-   * per-frame transform writes still propagate correctly because a live parent
-   * force-updates its frozen children. blink/pulseLight/cornerLight objects
-   * mutate only material/intensity, never a matrix, so they stay frozen.
-   */
-  private freezeStaticMatrices() {
+  // Compose fixed transforms once. Animated parents still propagate their
+  // world matrices to children whose local transforms stay frozen.
+  private freezeStaticMatrices(build: RoomBuild) {
     const freeze = (o: THREE.Object3D) => {
       weatherParts(o);
       o.matrixAutoUpdate = false;
@@ -1008,6 +1009,16 @@ export class Stage {
     for (const s of this.spins) s.o.matrixAutoUpdate = true;
     for (const s of this.sways) s.o.matrixAutoUpdate = true;
     for (const p of this.pistons) p.o.matrixAutoUpdate = true;
+
+    // An unmoving child of a piston, opening door or breakable rack is
+    // still dynamic. Only cache entire branches that stay fixed until exit.
+    const mark = (o: THREE.Object3D) => {
+      if (o.matrixAutoUpdate || o === this.doorSlab || build.explosives?.some((e) => e.mesh === o)) return;
+      if (o.castShadow) this.fixedCasters.add(o);
+      for (const child of o.children) mark(child);
+    };
+    if (this.roomGroup) mark(this.roomGroup);
+    if (this.shellGroup) mark(this.shellGroup);
   }
 
   private initFog() {
@@ -1271,6 +1282,8 @@ export class Stage {
     const edge = playerX / (ARENA_W / 2);
     const width = THREE.MathUtils.clamp((this.camera.aspect - 0.6) * 0.19, 0, 0.32);
     const camX = playerX * (0.985 - width * edge * edge);
+    // Give narrow phone screens extra sight past the thumb and lower HUD.
+    const height = touchDevice && this.camera.aspect < 1 ? this.camBase.y * 1.6 : this.camBase.y;
     const target = this.focusFor(playerZ);
     // Keep sudden reversals and fast movement inside the same short leash.
     this.camFocusZ =
@@ -1278,7 +1291,7 @@ export class Stage {
     this.camLift += (this.camLiftTarget - this.camLift) * Math.min(1, dt * 3);
     this.camera.position.set(
       this.camBase.x + camX + sh * (0.61 * Math.sin(t * 61) + 0.39 * Math.sin(t * 85)),
-      this.camBase.y + this.camLift + sh * 0.75 * Math.cos(t * 72),
+      height + this.camLift + sh * 0.75 * Math.cos(t * 72),
       this.camBase.z + this.camFocusZ + sh * 0.51 * Math.sin(t * 52),
     );
     this.camera.lookAt(tmpV.set(camX, 0, this.camFocusZ));
@@ -1334,15 +1347,46 @@ export class Stage {
     this.camFocusZ = this.focusFor(playerZ);
   }
 
+  // Use the same light count and offscreen color space as the real draw.
+  // Compiling against the canvas would create a second set of tone-mapped shaders.
+  compileWorld() {
+    this.matchLights();
+    const previous = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.worldSize);
+    try {
+      return this.renderer.compileAsync(this.scene, this.camera);
+    } finally {
+      this.renderer.setRenderTarget(previous);
+    }
+  }
+
   render(delay = 0) {
     this.effectClock.value = this.elapsed - delay;
     this.salvo.sample(delay);
     if (this.belts) for (const belt of this.belts) belt.draw(delay);
     this.matchLights();
     this.scene.updateMatrixWorld();
-    this.key.shadow.needsUpdate = !this.hangar.root.parent;
     this.bolts.draw(this.camera);
     this.renderer.info.reset();
-    this.pipeline.render(this.trauma);
+    const shadow = this.key.shadow;
+    if (this.hangar.root.parent) shadow.needsUpdate = false;
+    else if (!this.staticShadows) shadow.needsUpdate = true;
+    if (!shadow.needsUpdate || !this.staticShadows) return this.pipeline.render(this.trauma);
+
+    // Bake only the fixed scenery on entry to Lite/Mobile or a different layout.
+    // Actors retain their contact sprites. Restore all caster flags for
+    // pooled objects and for a switch back to live shadows in the same room.
+    const omitted: THREE.Mesh[] = [];
+    this.scene.traverseVisible((o) => {
+      if (o instanceof THREE.Mesh && o.castShadow && !this.fixedCasters.has(o)) {
+        omitted.push(o);
+        o.castShadow = false;
+      }
+    });
+    try {
+      this.pipeline.render(this.trauma);
+    } finally {
+      for (const mesh of omitted) mesh.castShadow = true;
+    }
   }
 }

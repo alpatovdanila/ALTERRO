@@ -1087,125 +1087,6 @@ body:not(.using-gamepad) :is(.btn:enabled, .card, .levels button):hover,
     top: 0.72em;
   }
 }
-/* On a landscape phone the available height would shrink the desktop
-   pause column to tiny buttons. Put video and audio side by side. */
-@media (pointer: coarse) and (min-aspect-ratio: 11/10) and (max-height: 540px) {
-  .loadout {
-    font-size: min(1.84vw, 2.82vh);
-    width: min(56vw, 109vh);
-    margin: auto 2.2vw auto auto;
-    padding: 1.06em 1.6em;
-  }
-  .loadout .armoury {
-    margin-bottom: 0.4em;
-  }
-  .loadout .armoury h1 {
-    font-size: 1.62em;
-  }
-  .loadout .choices .card {
-    padding: 0.26em 0.68em;
-    min-height: 3.64em;
-  }
-  .loadout .socket {
-    font-size: 0.88em;
-  }
-  .loadout .c-desc {
-    margin-top: 0.13em;
-  }
-  .loadout h2 {
-    margin: 0.42em 0 0.29em;
-  }
-  .preferences .settings h2 {
-    margin-top: 0.9em;
-  }
-  .preferences .setting,
-  .preferences .channel {
-    min-height: 2.85em;
-  }
-  .eq-graph {
-    margin: 0.65em auto;
-    height: 4.25em;
-  }
-  .eq-band .btn {
-    padding-block: 0.4em;
-  }
-  .loadout .hint-line,
-  .loadout .risk-hint {
-    margin: 0.4em 0;
-  }
-  .title-plate {
-    left: 21%;
-    width: 35vw;
-  }
-  .mission {
-    font-size: min(1.36vw, 2.6vh);
-  }
-  .cheat-toggle {
-    top: 0.4em;
-    bottom: auto;
-    font-size: 9px;
-  }
-  .paused {
-    justify-content: center;
-    padding: 0;
-  }
-  .modal .pause,
-  .pause .settings {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.42em 1.25em;
-  }
-  .modal .pause {
-    width: min(97vw, 54em);
-    font-size: min(1.92vw, 3.32vh);
-  }
-  .pause .settings {
-    grid-auto-flow: column;
-    grid-template-rows: auto repeat(3, 3em);
-  }
-  .pause .settings,
-  .pause > h2 {
-    grid-column: span 2;
-  }
-  .pause #eq-btn {
-    grid-column: 1 / -1;
-    grid-row: 5;
-    margin: 0;
-  }
-  .modal .pause.eq-open {
-    width: min(94vw, 36em);
-    padding-block: 1em;
-    font-size: min(2.4vw, 2.95vh);
-  }
-  .pause .armoury,
-  .pause h2,
-  .pause .btn + .btn,
-  .pause .channel + .channel {
-    margin: 0;
-  }
-  .pause h2 {
-    padding: 0.5em 0;
-  }
-  .modal .pause h1 {
-    font-size: 1.9em;
-  }
-  .using-touch #announce {
-    top: 26%;
-  }
-}
-@media (pointer: coarse) and (max-aspect-ratio: 11/10) {
-  .reliquary:has(.preferences) .title-plate {
-    margin-top: 12vh;
-  }
-  .loadout.preferences {
-    font-size: min(3.43vw, 1.83vh);
-  }
-  #settings-btn,
-  .levels button,
-  #begin-btn {
-    min-height: 36px;
-  }
-}
 #loader {
   position: absolute;
   inset: 0;
@@ -1360,5 +1241,376 @@ body:not(.using-gamepad) :is(.btn:enabled, .card, .levels button):hover,
 @media (max-width:620px){
  .armoury {gap:.6em}
  .loadout .armoury .crest {display:none}
- .loadout .armoury #language-btn,.loadout .armoury #settings-btn {padding:.58em .65em;min-height:36px}
+ .loadout .armoury #language-btn,.loadout .armoury #settings-btn {padding:.58em .65em;min-height:var(--tap-height,36px)}
+}
+
+/* Keep the touch area independent of the typography and the viewport height. */
+@media (pointer: coarse) {
+  #screen {
+    --tap-height: 44px;
+  }
+  #screen button,
+  #screen input[type='range'] {
+    min-height: var(--tap-height);
+    min-width: 44px;
+    touch-action: manipulation;
+  }
+  .channel input::-webkit-slider-thumb {
+    width: 16px;
+    height: 24px;
+  }
+  .channel input::-moz-range-thumb {
+    width: 16px;
+    height: 24px;
+  }
+  .reliquary:has(.preferences) .title-plate {
+    visibility: hidden;
+  }
+  .loadout.preferences,
+  .modal .pause,
+  .modal .end {
+    width: min(97vw, 32em);
+    padding: 1em 1.4em;
+    font-size: clamp(13px, 3.65vmin, 18px);
+  }
+  .loadout.preferences {
+    margin: auto;
+  }
+  .paused {
+    padding: 0;
+    justify-content: safe center;
+  }
+  .armoury {
+    gap: 0.5em;
+  }
+  .armoury h1 {
+    font-size: 1.66em;
+  }
+  .channel .btn {
+    padding-inline: 0.5em;
+    gap: 0.4em;
+  }
+  .loadout .c-charge {
+    font-size: max(9px, 0.72em);
+    letter-spacing: 0.04em;
+  }
+  .c-top {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .loadout .choices .card {
+    gap: 0.55em;
+    padding: 0.36em 0.6em;
+  }
+  .loadout .hint-line,
+  .loadout .risk-hint {
+    font-size: max(11px, 0.86em);
+    margin-top: 0.48em;
+    text-wrap: balance;
+  }
+  .loadout .risk-hint {
+    margin-bottom: 0.48em;
+  }
+  .loadout .c-desc {
+    font-size: max(12px, 0.92em);
+    margin-top: 0.16em;
+  }
+  .loadout .socket {
+    font-size: 0.9em;
+  }
+  .modal .wheel {
+    font-size: clamp(12px, min(3.55vw, 3.8vh), 20px);
+  }
+  #wheel-row {
+    max-width: 95vw;
+  }
+  .wheel .hint-line {
+    margin-top: 0.7em;
+  }
+  .wheel h1 {
+    margin-bottom: 0.42em;
+    font-size: 1.68em;
+  }
+  .wheel .card-face {
+    height: 100%;
+    padding: 0.95em;
+  }
+  .wheel-card .socket {
+    font-size: 1.2em;
+    margin: 0 auto 0.4em;
+  }
+  .wheel-card .c-desc {
+    font-size: 1em;
+    line-height: 1.24;
+  }
+  .wheel-card .rank {
+    padding-top: 0.52em;
+  }
+  .wheel-card .c-name {
+    font-size: 1.15em;
+    margin-block: 0.3em 0.15em;
+  }
+}
+@media (pointer: coarse) and (max-aspect-ratio: 11/10) {
+  .reliquary:has(.preferences) .title-plate {
+    display: none;
+  }
+  .modal .pause,
+  .loadout.preferences {
+    font-size: clamp(13px, min(3.65vw, 2.4vh), 18px);
+  }
+  .title-plate {
+    flex: none;
+    margin: auto auto 1vh;
+  }
+  .loadout:not(.preferences) {
+    flex: none;
+    width: min(97vw, 34em);
+    margin: 0 auto 1vh;
+    padding: 1em 1.35em;
+    font-size: clamp(12px, min(3.3vw, 2.2vh), 18px);
+  }
+  .loadout h2 {
+    margin: 0.7em 0 0.4em;
+  }
+  .loadout .choices .card {
+    min-height: 4em;
+  }
+  .wheel .card-face {
+    grid-template-columns: 3.8em 1fr;
+    column-gap: 0.7em;
+  }
+  .modal .wheel {
+    font-size: clamp(12px, min(3.55vw, 2.4vh), 20px);
+  }
+  .wheel-card .socket {
+    margin: auto;
+  }
+}
+@media (pointer: coarse) and (max-height: 740px) {
+  .console .armoury {
+    margin-bottom: 0;
+  }
+  .console h2,
+  .preferences .settings h2 {
+    margin: 0.4em 0 0.25em;
+  }
+  .console .btn {
+    padding-block: 0.35em;
+  }
+  .loadout .choices .card {
+    padding-block: 0.24em;
+    min-height: 44px;
+  }
+  .modal .pause,
+  .loadout:not(.preferences) {
+    padding-block: 0.8em;
+  }
+}
+@media (pointer: coarse) and (max-width: 374px) {
+  .console .armoury h1 {
+    font-size: 1.36em;
+  }
+  .loadout .choices .check,
+  .c-charge i,
+  .levels button i {
+    display: none;
+  }
+  .levels button {
+    font-size: 0.94em;
+  }
+  .equalizer .armoury .btn {
+    padding-inline: 0.48em;
+  }
+  .equalizer .btn {
+    font-size: 0.9em;
+  }
+  .stats {
+    font-size: 0.84em;
+  }
+}
+@media (pointer: coarse) and (max-aspect-ratio: 11/10) and (max-height: 740px) {
+  .title-plate .mission,
+  .title-plate .subtitle {
+    display: none;
+  }
+  .title-plate {
+    width: 28vh;
+  }
+}
+
+/* Short phones have enough width for side-by-side choices and mixer columns. */
+@media (pointer: coarse) and (min-aspect-ratio: 11/10) and (max-height: 740px) {
+  .reliquary {
+    --rack: min(97vw, max(456px, 60vw));
+  }
+  .loadout:not(.preferences) {
+    font-size: clamp(12px, min(1.65vw, 3.4vh), 16px);
+    width: var(--rack);
+    margin: auto 1.5vw auto auto;
+    padding-inline: 1.4em;
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    column-gap: 1em;
+  }
+  .loadout .armoury,
+  .pause .settings,
+  .pause > h2 {
+    grid-column: 1 / -1;
+  }
+  .loadout .risk {
+    grid-area: 2 / 2 / 4;
+    padding-bottom: 48px;
+  }
+  .loadout .levels {
+    grid-template-columns: 1fr;
+  }
+  .loadout:not(.preferences) footer {
+    display: contents;
+  }
+  .loadout #begin-btn {
+    grid-area: 2 / 2 / 4;
+    align-self: end;
+    padding-inline: 0.35em;
+    font-size: 1em;
+  }
+  #begin-btn .sign,
+  .loadout .check,
+  .c-charge i {
+    display: none;
+  }
+  .loadout .choices .c-name {
+    font-size: 1.06em;
+  }
+  .loadout footer .hint-line {
+    grid-column: 1 / -1;
+  }
+  .title-plate {
+    width: max(0px, 94vw - var(--rack));
+    left: calc((98.5vw - var(--rack)) / 2);
+  }
+  .mission {
+    font-size: 11px;
+  }
+  .modal .pause,
+  .console .settings {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.25em 0.85em;
+  }
+  .modal .pause,
+  .loadout.preferences {
+    padding: 0.8em 1.5em;
+    width: min(97vw, 50em);
+  }
+  .console .settings {
+    grid-auto-flow: column;
+    grid-template-rows: auto repeat(3, auto);
+  }
+  .console #eq-btn {
+    grid-column: 1 / -1;
+    grid-row: 5;
+    margin: 0;
+  }
+  .console .settings > *,
+  .console .settings h2,
+  .modal .pause > .btn,
+  .pause > h2 {
+    margin: 0;
+  }
+  .preferences .settings {
+    margin-top: 0.65em;
+  }
+  .modal .pause h1 {
+    font-size: 1.75em;
+  }
+  .modal .pause.eq-open,
+  .loadout.preferences.eq-open {
+    width: min(97vw, 40em);
+  }
+  .equalizer {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.3em 0.75em;
+  }
+  .equalizer .armoury,
+  .equalizer .eq-graph {
+    grid-column: 1 / -1;
+  }
+  .equalizer .eq-graph {
+    height: min(22vh, 6em);
+    margin: 0.3em 0;
+  }
+  .equalizer .channel,
+  .equalizer footer {
+    margin: 0;
+    gap: 0.25em;
+  }
+  .equalizer footer .btn {
+    font-size: 0.88em;
+  }
+  .modal .end {
+    width: min(96vw, 35em);
+  }
+  .end .crest {
+    width: 5em;
+    margin: 0;
+  }
+  .end h1,
+  .end .stats {
+    margin: 0.25em auto;
+  }
+  .end .stats {
+    padding-block: 0.48em;
+  }
+  #wheel-row {
+    width: min(95vw, 54em);
+    gap: 0.7em;
+  }
+  .wheel-card .rank {
+    margin-top: auto;
+    border: 0;
+  }
+  .using-touch #announce {
+    top: 26%;
+  }
+}
+@media (pointer: coarse) and (min-aspect-ratio: 11/10) and (max-width: 700px) {
+  .title-plate .subtitle,
+  .title-plate .mission {
+    display: none;
+  }
+}
+@media (pointer: coarse) and (max-height: 350px),
+       (pointer: coarse) and (max-height: 590px) and (orientation: portrait) {
+  .pause > h2 {
+    display: none;
+  }
+  .modal .pause {
+    padding-block: 0.48em;
+    row-gap: 2px;
+  }
+  .pause .settings {
+    margin-bottom: 0.25em;
+  }
+  .loadout:not(.preferences) {
+    padding-block: 0.55em;
+  }
+  .loadout h2 {
+    margin: 0.24em 0 0.16em;
+  }
+  .loadout .choices .c-name {
+    font-size: 1em;
+  }
+  .loadout .socket {
+    font-size: 0.8em;
+  }
+  .loadout .choices .card {
+    padding: 0.16em 0.32em;
+    gap: 0.35em;
+  }
+  .loadout .hint-line,
+  .loadout .risk-hint {
+    margin: 0.2em 0 0;
+  }
 }

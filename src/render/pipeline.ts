@@ -29,6 +29,9 @@ class HalfResGTAOPass extends GTAOPass {
     depth: THREE.DepthTexture,
   ) {
     super(scene, camera, w, h);
+    // Only the normal reconstruction writes depth. Both AO draws read it
+    // from a separate texture and overwrite every pixel of their outputs.
+    this.gtaoRenderTarget.depthBuffer = this.pdRenderTarget.depthBuffer = false;
     this.normals = new THREE.ShaderMaterial({
       depthFunc: THREE.AlwaysDepth,
       blending: THREE.NoBlending,
@@ -97,6 +100,15 @@ class HalfResGTAOPass extends GTAOPass {
 
 /** bloom with its mip chain one octave lower — bloom is blur by definition */
 class HalfResBloomPass extends UnrealBloomPass {
+  constructor(resolution: THREE.Vector2, strength: number, radius: number, threshold: number) {
+    super(resolution, strength, radius, threshold);
+    // The bright pass and all ten blur targets only need color.
+    this.renderTargetBright.depthBuffer = false;
+    for (const target of [...this.renderTargetsHorizontal, ...this.renderTargetsVertical]) {
+      target.depthBuffer = false;
+    }
+  }
+
   setSize(width: number, height: number) {
     super.setSize(Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2)));
   }

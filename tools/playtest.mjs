@@ -96,6 +96,8 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   assert.equal(await p.evaluate(() => window.__alterro.stage.worldSize.samples), 0);
   await click('#graphics-btn');
   await click('#graphics-btn');
+  assert((await p.locator('#graphics-btn').textContent()).includes(ru('settings.mobile')));
+  await click('#graphics-btn');
   assert((await p.locator('#graphics-btn').textContent()).includes(ru('settings.balanced')));
   assert.equal(await p.locator('#effects-level').inputValue(), '75');
   await p.locator('#effects-btn').focus();
@@ -144,7 +146,7 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   assert.equal(await p.evaluate(() => window.__alterro.stage.aaMode), 'off');
   for (const [i, aa] of available.entries()) {
     if (i) await click('#aa-btn');
-    for (const preset of ['performance', 'light', 'balanced']) {
+    for (const preset of ['performance', 'light', 'mobile', 'balanced']) {
       await click('#graphics-btn');
       await step(1);
       const state = await p.evaluate(() => {
@@ -161,11 +163,11 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
         ];
       });
       const samples = aa.startsWith('msaa') ? Number(aa.at(-1)) : 0;
-      assert.deepEqual(state, [preset, aa, aa, samples, samples, preset !== 'light', 0]);
+      assert.deepEqual(state, [preset, aa, aa, samples, samples, ['performance', 'balanced'].includes(preset), 0]);
       assert.equal(await p.locator('#aa-btn').getAttribute('aria-pressed'), String(aa !== 'off'));
     }
   }
-  console.log('Independent AA x 3 presets', available);
+  console.log('Independent AA x 4 presets', available);
   await click('#resume-btn');
   await p.keyboard.press('F3');
   await step(93);

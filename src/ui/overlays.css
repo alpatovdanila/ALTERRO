@@ -137,6 +137,19 @@
   gap: 9px;
 }
 
+@media (pointer: coarse) {
+  #announce .ann-main,
+  #announce .ann-sub {
+    max-width: 92vw;
+    white-space: normal;
+    text-wrap: balance;
+  }
+  #announce .ann-sub {
+    font-size: clamp(12px, 3vmin, 18px);
+    letter-spacing: 0.08em;
+  }
+}
+
 /* ---------- Overload final-seconds countdown ---------- */
 #ult-timer {
   position: absolute;

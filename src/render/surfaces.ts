@@ -34,10 +34,36 @@ export class Surfaces {
   // and uploading a full deck on a room transition or checkpoint retry.
   private masks = new Map<number, T.CanvasTexture>();
   private paint = { value: null as T.CanvasTexture | null };
+  private labels = new Map<number, () => void>();
+  private pixelsPerUnit = 48;
+  private current?: { room: number; zone: ZoneDef; build: RoomBuild; key: number };
   private tile = { value: 0 };
   private outside = { value: 0 };
   private lining = { value: new T.Vector4() };
   private theme = { value: 0 };
+
+  constructor() {
+    // Keep one listener for the lifetime of the stage. Old label closures
+    // must not retain canvases after the player changes texture quality.
+    onLanguage(() => {
+      for (const refresh of this.labels.values()) refresh();
+    });
+  }
+
+  setLite(lite: boolean) {
+    const density = lite ? 24 : 48;
+    if (this.pixelsPerUnit === density) return;
+    this.pixelsPerUnit = density;
+    for (const mask of this.masks.values()) mask.dispose();
+    this.masks.clear();
+    this.labels.clear();
+    // Only the current room needs repainting now. Subsequent layouts are
+    // cached on first entry after a manual switch, including on retries.
+    if (this.current) {
+      const { room, zone, build, key } = this.current;
+      this.stamp(room, zone, build, key);
+    }
+  }
 
   private finishMaps() {
     const lib = getTexLib();
@@ -263,6 +289,8 @@ export class Surfaces {
     };
   }
   stamp(room: number, zone: ZoneDef, build: RoomBuild, key: number) {
+    // The game appends loose cover to its own collider list after stamping.
+    this.current = { room, zone, build: { ...build, colliders: build.colliders.slice() }, key };
     this.theme.value = room;
     this.lining.value.set(((room - 1) % 3) * 512, Math.floor((room - 1) / 3) * 768, period[room], wear[room]);
     this.outside.value = zone.outdoor ? 1 : 0;
@@ -273,10 +301,11 @@ export class Surfaces {
       return;
     }
     const canvas = document.createElement('canvas');
-    canvas.width = 1152;
-    canvas.height = 1440;
+    const scale = this.pixelsPerUnit;
+    canvas.width = 24 * scale;
+    canvas.height = 30 * scale;
     const c = canvas.getContext('2d', { willReadFrequently: true })!;
-    c.setTransform(48, 0, 0, 48, 576, 720);
+    c.setTransform(scale, 0, 0, scale, canvas.width / 2, canvas.height / 2);
     c.clearRect(-12, -15, 24, 30);
     const rng = new Rng(room * 8191);
     const stain = (x: number, z: number, r: number, strength: number) => {
@@ -401,20 +430,23 @@ export class Surfaces {
     // Each cached floor owns one label. Preserve grime underneath when the
     // player switches language without rebuilding the room or its collision.
     if (!zone.outdoor) {
-      const y = (room === 11 ? 10.7 : 8.8) + 0.55,
-        top = Math.floor(720 + 48 * y) - 23;
-      const under = c.getImageData(474, top, 204, 32);
-      onLanguage(() => {
-        c.putImageData(under, 474, top);
+      const y = (room === 11 ? 10.7 : 8.8) + 0.55;
+      const left = canvas.width / 2 - 2.125 * scale;
+      const top = Math.floor(canvas.height / 2 + scale * (y - 0.5));
+      const under = c.getImageData(left, top, 4.25 * scale, 0.75 * scale);
+      const refresh = () => {
+        c.putImageData(under, left, top);
         c.save();
-        c.setTransform(48, 0, 0, 48, 576, 720);
+        c.setTransform(scale, 0, 0, scale, canvas.width / 2, canvas.height / 2);
         c.font = 'bold .38px Arial';
         c.textAlign = 'center';
         c.fillStyle = [4, 7, 8, 11, 13].includes(room) ? '#142938ba' : room === 6 ? '#dfb87b91' : '#c4d2da6e';
         c.fillText(zone.name.toUpperCase(), 0, y, 4);
         c.restore();
         mask.needsUpdate = true;
-      });
+      };
+      this.labels.set(key, refresh);
+      refresh();
     }
     mask.colorSpace = T.SRGBColorSpace;
     mask.anisotropy = 4;

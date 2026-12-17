@@ -51,10 +51,16 @@
           </div>
         </div>
         <div id="boss-wrap" class="hidden"></div>
-        <div id="joystick" hidden aria-hidden="true"><i></i></div>
+        <div id="joystick" hidden aria-hidden="true">
+          <i></i>
+          <svg viewBox="0 0 100 100">
+            <circle cx="50" cy="50" r="46" pathLength="24" fill="none" stroke="#ebbc7955" stroke-width="8" stroke-dasharray=".14 .86" />
+          </svg>
+        </div>
         <button id="touch-pause" type="button"></button>
         <div id="dread-wrap">
           <svg id="dread-ring" viewBox="0 0 100 100">
+            <circle class="ticks" cx="50" cy="50" r="41" pathLength="60" />
             <circle class="ring-bg" cx="50" cy="50" r="42" />
             <circle class="ring-fill" id="dread-fill" cx="50" cy="50" r="42" />
           </svg>

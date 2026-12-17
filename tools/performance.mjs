@@ -6,8 +6,23 @@ import { play } from './harness.mjs';
 const stress = process.env.STRESS_ROOM9 === '1';
 const width = Number(process.env.BENCH_WIDTH ?? 1600);
 const height = Number(process.env.BENCH_HEIGHT ?? 900);
-console.log('Viewport', width, height);
+const mobile = process.env.BENCH_MOBILE === '1';
+const deviceScaleFactor = Number(process.env.BENCH_DPR ?? 1);
+const cpu = Number(process.env.BENCH_CPU ?? 1);
+const preset = process.env.BENCH_MODE;
+if (preset && !['mobile', 'light', 'performance', 'balanced'].includes(preset)) throw Error('Invalid BENCH_MODE');
+if (!Number.isFinite(cpu) || cpu < 1) throw Error('BENCH_CPU must be at least 1');
+const init = preset
+  ? { content: `localStorage.setItem('alterro-v3-graphics', ${JSON.stringify(preset)})` }
+  : undefined;
+console.log({ width, height, mobile, deviceScaleFactor, gameplayCpuSlowdown: cpu });
 await play({ width, height }, false, async (p) => {
+  // Throttle only after the menu is ready. This models main-thread pressure
+  // during play. The GPU and browser are still those of the host computer.
+  if (cpu > 1) {
+    const cdp = await p.context().newCDPSession(p);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu });
+  }
   if (stress) await p.mouse.click(10, 10);
   const report = await p.evaluate(
     async ({ duration, relic, stress }) => {
@@ -84,7 +99,7 @@ await play({ width, height }, false, async (p) => {
         g.playerPos.set(0, 0, 4);
         s.snapCamera(4);
         if (n === 1) g.encounter.entrance = 0.1;
-        const times = [];
+        const times = [], draws = [];
         let peakShots = 0, peakTriangles = 0;
         if (stress) {
           Object.assign(g.stats, {
@@ -152,6 +167,7 @@ await play({ width, height }, false, async (p) => {
             });
           peakShots = Math.max(peakShots, g.shots.projectiles.length);
           peakTriangles = Math.max(peakTriangles, r.info.render.triangles);
+          draws.push(r.info.render.calls);
           if (hits !== hitCount) {
             hits = hitCount;
             watch = 3;
@@ -186,9 +202,11 @@ await play({ width, height }, false, async (p) => {
         if (g.paused || active < duration / 2000) throw Error('Simulation stopped during room ' + n);
         all.push(...times);
         const ordered = [...times].sort((a, b) => a - b);
+        draws.sort((a, b) => a - b);
         const pct = (q) => +ordered[Math.floor((ordered.length - 1) * q)].toFixed(2);
         records.push({
           room: n,
+          medianDraws: draws[Math.floor(draws.length / 2)],
           peakShots,
           peakTriangles,
           loadMs: +load.toFixed(2),
@@ -223,6 +241,7 @@ await play({ width, height }, false, async (p) => {
       };
       return {
         renderer,
+        graphics: { preset: s.preset, world: [s.worldSize.width, s.worldSize.height], aa: s.aaMode },
         boot,
         compiled,
         lateLoads: resources() - loaded,
@@ -241,6 +260,7 @@ await play({ width, height }, false, async (p) => {
   );
   console.log(
     report.renderer,
+    report.graphics,
     'boot',
     report.boot,
     'ms, shaders at boot',
@@ -256,4 +276,4 @@ await play({ width, height }, false, async (p) => {
   if (!report.records.some((r) => r.ultimates > 0)) throw Error('Relic activation was not measured');
   if (report.lateLoads) throw Error('New visual asset requests during gameplay');
   if (report.extra) throw Error('Shader compilation after startup');
-}, { audio: stress });
+}, { audio: stress, mobile, deviceScaleFactor, init });

@@ -1,6 +1,7 @@
 import { raceGeo } from './geocache';
 import * as T from 'three';
 import { Rng } from '../core/rng';
+import { touchDevice } from '../core/touch';
 import { bake, panel, spindle, group, halo, light, metal, part, rod, spot } from './kit';
 import { texturedStd } from './textures';
 import { buildPlayer } from './crusader';
@@ -18,6 +19,7 @@ export class Hangar {
   private glow = new T.PointLight(0xff631d, 6, 6);
   private mouse = 0;
   private clock = 0;
+  private distance = 3.55;
 
   constructor() {
     this.root.position.set(-50, 0, 0);
@@ -161,17 +163,24 @@ export class Hangar {
   update(dt: number, camera: T.PerspectiveCamera) {
     this.clock += dt;
     const t = this.clock;
-    const narrow = window.matchMedia('(max-aspect-ratio: 11/10)').matches;
-    const offset = narrow ? 0 : 0.245;
-    camera.setViewOffset(
-      window.innerWidth || 1,
-      window.innerHeight || 1,
-      offset * window.innerWidth,
-      narrow ? 0.29 * window.innerHeight : 0,
-      window.innerWidth || 1,
-      window.innerHeight || 1,
-    );
-    camera.position.set(this.root.position.x, 1.03, narrow ? 7.6 : 3.55);
+    const w = innerWidth || 1, h = innerHeight || 1;
+    const view = camera.view;
+    if (!view?.enabled || view.fullWidth !== w || view.fullHeight !== h) {
+      const narrow = w / h <= 1.1;
+      let offset = narrow ? 0 : 0.245 * w;
+      this.distance = narrow ? 7.6 : 3.55;
+      if (touchDevice && !narrow) {
+        // Center the suit above the logo in the space left by the touch panel.
+        // Read layout only on menu entry and resize.
+        const title = document.querySelector('.title-plate')?.getBoundingClientRect();
+        if (title?.width) {
+          offset = (w - title.width) / 2 - title.left;
+          this.distance = T.MathUtils.clamp((h * 1.8) / title.width, 3.55, 6.5);
+        }
+      }
+      camera.setViewOffset(w, h, offset, narrow ? 0.29 * h : 0, w, h);
+    }
+    camera.position.set(this.root.position.x, 1.03, this.distance);
     camera.lookAt(this.root.position.x, 0.97, 0);
     this.turntable.rotation.y = T.MathUtils.damp(
       this.turntable.rotation.y,

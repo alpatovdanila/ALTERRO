@@ -50,6 +50,7 @@
   "settings.balanced": {"ru":"Баланс","en":"Balanced"},
   "settings.performance": {"ru":"Скорость","en":"Performance"},
   "settings.light": {"ru":"Лёгкий","en":"Lite"},
+  "settings.mobile": {"ru":"Мобильный","en":"Mobile"},
   "settings.sound": {"ru":"Звук","en":"Audio"},
   "settings.music": {"ru":"Музыка","en":"Music"},
   "settings.effects": {"ru":"Эффекты","en":"Effects"},

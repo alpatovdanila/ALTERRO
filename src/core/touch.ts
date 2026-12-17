@@ -1,3 +1,6 @@
+// Keep device detection stable across rotation and gamepad connections.
+export const touchDevice = matchMedia('(pointer: coarse)').matches;
+
 // Pointer capture lets the thumb leave the lower half once the stick is
 // engaged. A second contact can use the charged ability without taking it.
 export class TouchControls {

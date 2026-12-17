@@ -5,7 +5,7 @@ import { warmWheel } from '../ui/screens';
 import { preparePickups } from '../game/rewards';
 import { prepareShots } from '../game/projectiles';
 import type { Hud } from '../ui/hud';
-import { Game } from '../game/game';
+import { FINAL_ROOM, Game } from '../game/game';
 import { Rng } from '../core/rng';
 import type { Input } from '../core/input';
 import { ULTIMATES } from '../data/ultimates';
@@ -38,6 +38,23 @@ export async function warmup(
 ) {
   prepareShots();
   preparePickups();
+  const random = new Rng(302);
+  const build = (room: number, variant: number) => {
+    stage.resetEffects();
+    stage.buildRoom(random, { room, boss: room === FINAL_ROOM, elite: room === 5 || room === 10 }, variant);
+  };
+  // Let the driver link independent programs while we build the other rooms.
+  // One layout per room covers the material families. The real draws below
+  // still upload every layout and warm up shadows, FX and postprocessing.
+  const parallel = stage.renderer.extensions.has('KHR_parallel_shader_compile');
+  const programs = [];
+  if (parallel) {
+    for (let room = 2; room <= FINAL_ROOM; room++) {
+      build(room, 0);
+      programs.push(stage.compileWorld());
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+  }
   const noop = () => {};
   const game = new Game(stage, gore, particles, input, 901, ULTIMATES[0], 'twinbarrel', {
     onCeremony: noop,
@@ -126,6 +143,7 @@ export async function warmup(
   stage.ring(deep, 1, 0xff603a, 0.5);
   stage.levelRing(deep);
   for (let i = 0; i < 4; i++) stage.shockField(deep, SHOCK.radius);
+  if (parallel) await Promise.all([...programs, stage.compileWorld()]);
   stage.render();
   stage.salvo.clear();
   telegraph.dispose();
@@ -135,12 +153,10 @@ export async function warmup(
   particles.clear();
   gore.clear();
 
-  const random = new Rng(302);
-  for (let n = 1; n <= 15; n++) {
+  for (let n = 1; n <= FINAL_ROOM; n++) {
     if (n === 5) warmWheel();
     for (let i = 0; i < layoutCount(n); i++) {
-      stage.resetEffects();
-      stage.buildRoom(random, { room: n, boss: n === 15, elite: n === 5 || n === 10 }, i);
+      build(n, i);
       stage.render();
     }
     progress(n);
