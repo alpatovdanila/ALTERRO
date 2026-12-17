@@ -3,6 +3,7 @@ import { difficulties } from '../data/difficulty';
 import { FOREMEN } from '../data/enemies';
 import { sign } from './insignia';
 import { Radar } from './radar';
+import { mountEnemyComparison } from './enemy-comparison';
 import type { Game } from '../game/game';
 import { FINAL_ROOM } from '../game/game';
 import { zoneForRoom } from '../render/zones';
@@ -98,6 +99,7 @@ export class Hud {
   readonly radar = new Radar(this.root);
 
   constructor() {
+    mountEnemyComparison(this.root);
     this.exit.id = 'exit';
     this.exit.className = 'hidden';
 

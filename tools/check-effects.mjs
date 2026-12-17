@@ -126,8 +126,36 @@ await play({ width: 1024, height: 576 }, true, async (p) => {
       });
     }
     const halo = samples(207);
+
+    // A close-up of one wet pool. At this scale the old 1.63 repeats/metre
+    // produced identical columns 128 pixels apart, even across a large stain.
+    scene.remove(disk);
+    const gore = a.game.gore;
+    gore.clear();
+    gore.pool(0, 0, 6);
+    gore.blood.update(2);
+    const light = s.ambient.clone();
+    light.layers.mask = camera.layers.mask = gore.decalMesh.layers.mask;
+    scene.add(light, gore.decalMesh);
+    camera.position.set(0, 5, 0);
+    camera.rotation.set(-Math.PI / 2, 0, 0);
+    const scale = 1 / (128 * 1.63);
+    camera.projectionMatrix.makeOrthographic(-512 * scale, 512 * scale, 288 * scale, -288 * scale, 0.1, 10);
+    const pool = capture();
+    function difference(dx) {
+      let sum = 0;
+      for (let y = 64; y < 512; y++) {
+        for (let x = 64; x < 832; x++) {
+          const i = 4 * (y * 1024 + x);
+          sum += Math.abs(pool[i] - pool[i + 4 * dx]);
+        }
+      }
+      return sum / (448 * 768);
+    }
     return {
       fields,
+      poolDifference: difference(128),
+      nearbyDifference: difference(97),
       peak: Math.min(...samples(190)),
       min: Math.min(...halo),
       max: Math.max(...halo),
@@ -152,4 +180,6 @@ await play({ width: 1024, height: 576 }, true, async (p) => {
     'Impact halo lost its radial falloff ' + JSON.stringify(stats),
   );
   console.log('Verified the impact pulse at 32 angles');
+  assert(stats.nearbyDifference > 1 && stats.poolDifference > stats.nearbyDifference * 0.5, 'Blood grain repeats');
+  console.log('Wet pool variation at 128 and 97 pixels', stats.poolDifference, stats.nearbyDifference);
 });

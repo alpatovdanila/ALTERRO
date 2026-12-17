@@ -1,4 +1,5 @@
 import { weather } from './patina';
+import { markEnemy } from './enemy-visibility';
 import * as T from 'three';
 import { loadModel } from './models';
 import { FOREMEN, type EnemyDef } from '../data/enemies';
@@ -69,6 +70,7 @@ function assembleEnemy(def: EnemyDef) {
   contact(root, def.radius * 4.3);
   const rig: AnimRig = {};
   const paint = weather(skin.clone());
+  markEnemy(paint, body, root);
   const lens = eye.clone();
   lens.color.setHex(def.eyeColor).multiplyScalar(1.95);
   body.traverse((o) => {

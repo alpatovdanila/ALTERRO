@@ -13,7 +13,7 @@ Pixel budgets preserve aspect ratio and never enlarge a smaller canvas. Canvas r
 
 The simulation runs at 60 Hz. Desktop renders every browser frame. On touch devices the game targets 60 FPS across all presets, polling input on every callback and drawing on whole refreshes. When touch raises the browser from 60 to 120 Hz the game draws every second refresh. At a steady 90 Hz this gives 45 evenly spaced draws per second. The next draw includes the full elapsed time up to the existing six-tick recovery limit. The FPS monitor counts game draws and SIM counts simulation ticks.
 
-On touch devices the camera rises to 1.6× its normal height in portrait (28.08 units) and returns to 17.55 in landscape. The desktop camera stays at 15.18. Rotation changes the view independently of graphics settings.
+On touch devices the camera rises to 1.12× its normal height in portrait (19.656 units) and returns to 17.55 in landscape. The desktop camera stays at 15.18. Rotation changes the view independently of graphics settings.
 
 Add `?fps` to the game URL to try the experimental first-person camera during a run. Drag with the mouse or swipe in the upper half of the touch screen to look around. Movement follows the view, and the suit still fires automatically. Remove the parameter and reload to return to the overhead camera.
 

@@ -340,6 +340,84 @@
 #touch-pause {
   display: none;
 }
+#enemy-looks {
+  position: absolute;
+  display: none;
+  grid-template-columns: repeat(3, auto) 2.6em 2.6em;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  font-size: clamp(12px, 1.55vh, 20px);
+  background: #101115de;
+  border: 1px solid #ac977675;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+.controllable #enemy-looks {
+  display: grid;
+}
+#enemy-looks button {
+  background: none;
+  min-height: 2.6em;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  -webkit-tap-highlight-color: transparent;
+}
+#enemy-looks [data-short] {
+  padding: 0.55em 0.85em;
+}
+#enemy-looks [data-short][aria-pressed='true'] {
+  color: #181410;
+  background: #ebbc79;
+}
+#enemy-looks [data-color]::before {
+  display: block;
+  content: '';
+  width: 1.15em;
+  height: 1.15em;
+  margin: auto;
+  border-radius: 50%;
+  background: #8cbe6c;
+}
+#enemy-looks [data-color='red']::before {
+  background: #ef5749;
+}
+#enemy-looks [data-color][aria-pressed='true']::before {
+  box-shadow: 0 0 0 2px #121312, 0 0 0 3px #ffe5b6;
+}
+#enemy-looks .channel {
+  grid-column: 1 / -1;
+  grid-template-columns: auto 1fr 2.5em;
+  padding-inline: 0.85em;
+}
+#enemy-looks input {
+  touch-action: none;
+}
+@media (pointer: coarse), (max-width: 960px) {
+  #enemy-looks {
+    top: max(58px, 10vh);
+    bottom: auto;
+    grid-template-columns: repeat(5, 44px);
+  }
+  #enemy-looks button,
+  #enemy-looks input {
+    height: 44px;
+  }
+  #enemy-looks [data-short] {
+    font-size: 0;
+  }
+  #enemy-looks [data-short]::before {
+    content: attr(data-short);
+    font-size: 15px;
+  }
+  #enemy-looks .channel {
+    grid-template-columns: 1fr 2.5em;
+  }
+  #enemy-looks .channel span {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}
 .using-touch .controllable #touch-pause {
   display: grid;
   place-items: center;

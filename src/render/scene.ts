@@ -1287,7 +1287,7 @@ export class Stage {
     const width = THREE.MathUtils.clamp((this.camera.aspect - 0.6) * 0.19, 0, 0.32);
     const camX = playerX * (0.985 - width * edge * edge);
     // Give narrow phone screens extra sight past the thumb and lower HUD.
-    const height = touchDevice && this.camera.aspect < 1 ? this.camBase.y * 1.6 : this.camBase.y;
+    const height = touchDevice && this.camera.aspect < 1 ? this.camBase.y * 1.12 : this.camBase.y;
     const target = this.focusFor(playerZ);
     // Keep sudden reversals and fast movement inside the same short leash.
     this.camFocusZ =

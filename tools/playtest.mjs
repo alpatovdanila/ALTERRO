@@ -45,6 +45,12 @@ await play({ width: 1280, height: 720 }, true, async (p) => {
   const step = (n) => p.evaluate((n) => window.__alterro.step(n), n);
   const mode = () => p.evaluate(() => window.__alterro.mode);
   assert.equal(await mode(), 'menu');
+  assert.equal(await p.locator('#enemy-looks').count(), 0);
+  const outline = await p.evaluate(async () => {
+    const { enemyLook, enemyTint, enemyOpacity, outlineColors } = await import('/src/render/enemy-visibility.ts');
+    return [enemyLook.value, enemyTint.value === outlineColors.red, enemyOpacity.value];
+  });
+  assert.deepEqual(outline, [2, true, 0.48]);
   assert.equal(await p.locator('.ult-card').count(), 2);
   assert.equal(await p.locator('.trait-card').count(), 2);
   assert.equal(await p.locator('#begin-btn').isDisabled(), true);

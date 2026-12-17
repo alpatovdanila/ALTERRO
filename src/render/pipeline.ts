@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { DECAL_LAYER } from './instances';
+import { enemyOpacity, enemyOutline, enemyTint } from './enemy-visibility';
 
 /**
  * Effect sprites (particles, fog, rings, zaps) live on this layer. They are
@@ -124,6 +125,8 @@ class FxOverlayPass extends Pass {
     depth: { value: null as THREE.Texture | null },
     ao: { value: null as THREE.Texture | null },
     intensity: { value: 1 },
+    enemyOpacity,
+    enemyTint,
   };
 
   constructor(
@@ -150,9 +153,12 @@ class FxOverlayPass extends Pass {
         varying vec2 vUv;
         uniform sampler2D world, depth, ao;
         uniform float intensity;
+        uniform float enemyOpacity;
+        uniform vec3 enemyTint;
         void main() {
           vec4 scene = texture2D(world, vUv);
           scene.rgb *= mix(vec3(1.), texture2D(ao, vUv).rgb, intensity);
+          ${enemyOutline}
           gl_FragColor = scene;
           gl_FragDepth = texture2D(depth, vUv).x;
         }`,

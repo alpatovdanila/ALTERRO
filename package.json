@@ -12,6 +12,7 @@
     "review:compare": "node tools/compare-art.mjs",
     "review:art": "node tools/art-review.mjs",
     "test:effects": "node tools/check-effects.mjs",
+    "test:visibility": "node tools/check-enemy-visibility.mjs",
     "test:audio": "node tools/check-audio.mjs",
     "test:mix": "node tools/check-mix.mjs",
     "meter:audio": "node tools/meter-audio.mjs",

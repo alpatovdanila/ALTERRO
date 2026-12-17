@@ -185,8 +185,17 @@ export class Blood {
             float mask = texture2D(coverage, (vAlphaMapUv+offset)*.5).r;
             float rim = max(0.,dFdy(mask));
             if (mask < .035) discard;
-            vec2 p = deck.xz + vec2(.37,1.) * deck.y;
-            float n = texture2D(grain,p*1.63).r;
+            // Anchor overlapping stains to the same surface, ignoring the
+            // tiny depth offsets between floor decals. Two broad, rotated
+            // fields bend the fine grain so wet glints don't form a grid.
+            vec2 p = deck.xz;
+            if (film.x == ${Stain.Wall}.) p += vec2(.37, 1.) * deck.y;
+            vec2 flow = vec2(
+              texture2D(grain, p * .187).r,
+              texture2D(grain, mat2(.31, .17, -.17, .31) * p + vec2(.37, .2)).r
+            ) - .5;
+            float detail = texture2D(grain, mat2(.74, -.63, .63, .74) * p + flow * .48).r;
+            float n = clamp(.5 + dot(flow, vec2(.30, .39)) + .65 * (detail - .5), 0., 1.);
             float wet = film.y;
             diffuseColor.a *= mask * (.86 + .14*n);
             diffuseColor.rgb *= (.55 + .87*n) * (.54 + .46*wet);

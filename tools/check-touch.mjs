@@ -85,7 +85,7 @@ await play(
       });
       assert(visible, 'Mobile camera lost the player near a corner');
     };
-    await checkCamera(28.08);
+    await checkCamera(19.656);
     await event('touchStart', point(160, 205));
     await event('touchMove', point(190, 310));
     assert.deepEqual(await stick(), { x: 0, z: 0 });
@@ -190,7 +190,7 @@ await play(
     await p.setViewportSize({ width: 390, height: 844 });
     await p.waitForFunction(() => window.__alterro.stage.camera.aspect < 1, null, { polling: 20 });
     await step(1);
-    await checkCamera(28.08);
+    await checkCamera(19.656);
     assert.equal(await p.evaluate(() => window.__alterro.stage.preset), 'light');
 
     // Check both locales on short screens, including the longest upgrade

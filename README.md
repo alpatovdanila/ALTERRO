@@ -13,6 +13,16 @@ npm run dev      # http://localhost:5173
 npm run build    # typecheck + production build to dist/
 ```
 
+## Enemy visibility playtest
+
+Enemies have a red outline at 48% opacity that fades up from their feet. To compare settings,
+open [Crash Site](http://localhost:5173/?enemies=b) or [Hydroponics](http://localhost:5173/?enemies=b&room=8)
+on the dev server. During combat press **V** to switch between **A** (full outline) and **B** (strongest
+at the feet, fading up each model). Press **C** to toggle green and red. Press **0** for no outline,
+**1** for A or **2** for B. The HUD offers the same switches and a shared opacity slider from 0% to
+100% in 1% steps. The URL updates with your choices so you can share a setting.
+Remove the `enemies` parameter to leave the test.
+
 ## Sound design and review
 
 Open [Effects review](http://localhost:5173/tools/audio-review.html) on the dev server to compare four repeatable combat scenes in stereo or mono. Run `npm run test:mix` to audit the packed effects, check positional audio and measure overlap and peaks. The [audio playbook](docs/audio.md) covers listening tests, impact trims, reference measurements and full-game loudness review.
