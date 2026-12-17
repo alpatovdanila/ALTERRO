@@ -1,17 +1,20 @@
 import { projectSkylight } from './skylight';
 import * as T from 'three';
 import { getTexLib, trimAtlas } from './textures';
+import { grain, grainSource } from './grain';
 
 // Work in metres on the individual casting. World projections would slide off
 // moving pistons, detached limbs and the wreckage pushed around by explosions.
 // One projection per face, continuous through the bevels, including batches
 // with anisotropic scaling. The offset is stationary in the instance buffer.
-function coat(shader: T.WebGLProgramParametersWithUniforms) {
+function coat(shader: T.WebGLProgramParametersWithUniforms, tile: number = grain.casting) {
   projectSkylight(shader);
   const lib = getTexLib();
   shader.uniforms.corrosion = { value: lib.rust };
   shader.uniforms.burr = { value: lib.oxideNormal };
   shader.uniforms.deposit = { value: lib.grit.map };
+  shader.uniforms.microstructure = { value: lib.microstructure };
+  shader.uniforms.substrate = { value: tile };
   const link = 'varying vec3 localMetal;\n';
   shader.vertexShader =
     link +
@@ -30,36 +33,78 @@ function coat(shader: T.WebGLProgramParametersWithUniforms) {
     );
   shader.fragmentShader =
     link +
-    'uniform sampler2D corrosion,burr,deposit;\n' +
+    grainSource +
+    'uniform sampler2D corrosion,burr,deposit; uniform float substrate;\n' +
     shader.fragmentShader
       .replace(
         '#include <color_fragment>',
         `
       #include <color_fragment>
-      vec2 uvPatina=(localMetal.xz+localMetal.y*vec2(.73,.97))*.39;
+      vec3 plane=abs(cross(dFdx(localMetal),dFdy(localMetal)));
+      vec2 surface=plane.y>max(plane.x,plane.z)?localMetal.xz:
+                   plane.x>plane.z?localMetal.zy:localMetal.xy;
+      vec2 uvPatina=surface*.39;
       vec3 scaleColor=texture2D(corrosion,uvPatina).rgb;
       float wear=texture2D(deposit,uvPatina*.69+vec2(.37,.13)).g;
       float scuff=smoothstep(.04,.31,wear);
       float coatLeft=smoothstep(.025,.31,scaleColor.g);
-      float weave=1.-smoothstep(.06,.27,metalness);
+      #ifdef CAST_PALETTE
+        float metal=finish.y;
+        float kind=floor(vColor.a*8.);
+        diffuseColor.a=1.;
+        totalEmissiveRadiance+=diffuseColor.rgb*max(0.,-finish.x);
+        float dulled=smoothstep(.17,.43,finish.x);
+      #else
+        float metal=metalness;
+        float kind=substrate;
+        float dulled=smoothstep(.17,.43,roughness);
+      #endif
+      // 480 texels/metre regardless of object size. Timber grain runs lengthwise.
+      vec2 fineUv=kind==2.?surface.yx:surface;
+      vec3 grain=grainAt(kind,fineUv);
+      if(kind==2.) grain.xy=grain.yx;
+      float weave=1.-smoothstep(.06,.27,metal);
       scuff=mix(scuff,.52,.67*weave);
       coatLeft=mix(coatLeft,.67,.72*weave);
       float silver=smoothstep(.38,.57,scaleColor.g+.17*wear);
-      vec3 plated=diffuseColor.rgb;
+      vec3 original=diffuseColor.rgb;
+      vec3 plated=original;
       float lum=dot(plated,vec3(.26,.64,.1));
       vec3 oxide=mix(vec3(lum)*vec3(1.13,.77,.58),plated,.41);
-      float oxidised=(1.-coatLeft)*smoothstep(.15,.55,metalness);
+      float oxidised=(1.-coatLeft)*smoothstep(.15,.55,metal);
       plated=mix(plated,oxide,oxidised*.69);
       plated*=mix(.48,1.12,scuff)*(.69+.45*coatLeft);
-      diffuseColor.rgb=mix(plated,vec3(.34,.32,.294),silver*metalness*.77);
-      vec2 grit=(texture2D(burr,uvPatina).rg*2.-1.)*(1.-.67*weave);
+      float chipped=kind==1.?smoothstep(.29,.51,grain.b+.12*scaleColor.g):0.;
+      vec3 worn=mix(plated,vec3(.34,.32,.294),max(silver*metal*.69,chipped));
+      float strength=kind==2.||kind==7.?1.32:kind==3.?.86:.64;
+      diffuseColor.rgb=mix(original,worn,dulled)*max(.23,1.+grain.b*strength*(.12+.88*dulled));
+      vec2 grit=(texture2D(burr,uvPatina).rg*2.-1.)*(1.-.83*weave)*dulled*.49;
+      grit+=grain.xy*(.08+dulled*(kind==6.?.57:1.24));
     `,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `
       #include <roughnessmap_fragment>
-      roughnessFactor=clamp(roughnessFactor+.14*oxidised-.16*scuff-.17*silver,.25,.96);
+      #ifdef CAST_PALETTE
+        roughnessFactor=finish.x<0.?.32:finish.x;
+      #endif
+      roughnessFactor=clamp(roughnessFactor+dulled*(.15*oxidised-.105*scuff-.17*silver-.23*grain.b),.105,.98);
+      if(kind==3.) roughnessFactor=max(.76,roughnessFactor);
+    `,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        'float metalnessFactor=mix(metal*(1.-.63*oxidised),.91,chipped);',
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `
+      if(kind==3.){
+        float nap=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
+        outgoingLight+=reflectedLight.indirectDiffuse*(.38+.43*grain.b)*nap;
+      }
+      #include <opaque_fragment>
     `,
       )
       .replace(
@@ -78,9 +123,28 @@ function coat(shader: T.WebGLProgramParametersWithUniforms) {
       );
 }
 
+// Blender stores flat paint at the face corners and physical response in
+// TEXCOORD_0. The independent local projection above supplies the microdetail.
+export function paintedCasting() {
+  const mat = new T.MeshStandardMaterial({ vertexColors: true });
+  mat.defines = { ...mat.defines, CAST_PALETTE: 1 };
+  mat.customProgramCacheKey = () => 'painted-casting';
+  mat.onBeforeCompile = (shader) => {
+    coat(shader);
+    const header = 'varying vec2 finish;\n';
+    shader.vertexShader =
+      header + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n finish=uv;');
+    shader.fragmentShader = header + shader.fragmentShader;
+  };
+  return mat;
+}
+
 export function weather(material: T.MeshStandardMaterial) {
   if (material.onBeforeCompile === T.Material.prototype.onBeforeCompile && !material.transparent) {
-    material.onBeforeCompile = coat;
+    const tile =
+      material.userData.substrate ??
+      (material.metalness > 0.72 ? grain.brushed : material.metalness < 0.12 ? grain.polymer : grain.casting);
+    material.onBeforeCompile = (shader) => coat(shader, tile);
     material.customProgramCacheKey = () => 'casting-wear';
     material.needsUpdate = true;
   }
@@ -148,6 +212,11 @@ export function weatherParts(o: T.Object3D) {
   if (!(o instanceof T.Mesh && o.material instanceof T.MeshStandardMaterial)) return;
   const mat = weather(o.material);
   const tile = tiles.get(o.geometry.name);
-  if (tile && mat.onBeforeCompile === coat && mat.metalness >= 0.2 && !mat.emissive.getHex())
+  if (
+    tile &&
+    mat.customProgramCacheKey() === 'casting-wear' &&
+    mat.metalness >= 0.2 &&
+    !mat.emissive.getHex()
+  )
     o.material = stampedMetal(mat, tile);
 }

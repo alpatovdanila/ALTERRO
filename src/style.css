@@ -119,6 +119,29 @@ button:disabled {
   transform: translateX(-50%);
   text-align: center;
 }
+.build-number {
+  position: absolute;
+  right: 1.5vw;
+  bottom: 1.2vh;
+  color: #a59c8d;
+  font-size: clamp(11px, 1.35vh, 20px);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-shadow: 0 1px 3px #000;
+  pointer-events: none;
+}
+@media (max-aspect-ratio: 11/10), (max-height: 560px), (pointer: coarse) and (max-height: 740px) {
+  .build-number {
+    inset: 0 auto auto 0;
+    max-width: calc(98.5vw - var(--rack, 0px));
+    padding: 0.45em 1.2em 0.45em 0.6em;
+    background: #080b0ec9;
+    color: #cec6b8;
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    clip-path: polygon(0 0, 100% 0, calc(100% - 0.9em) 100%, 0 100%);
+  }
+}
 .wordmark {
   display: block;
   width: 100%;
@@ -1031,7 +1054,7 @@ body:not(.using-gamepad) :is(.btn:enabled, .card, .levels button):hover,
   }
   .cheat-toggle {
     left: 1em;
-    top: 0.7em;
+    top: 2.4em;
     bottom: auto;
   }
   .wheel {

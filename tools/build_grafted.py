@@ -5,17 +5,17 @@ sys.path.insert(0,str(Path(__file__).parent))
 from atelier import *
 import atelier
 
-chitin=surface('Horn',0x907567)
-rind=surface('Rind',0x392937)
-bone=surface('Ivory',0xC4AC88)
-bark=surface('Crest',0x845452)
-olive=surface('Carapace',0x4F4142)
-hide=surface('Sinew',0x442832)
-blood=surface('Tissue',0x922A26)
-poison=surface('Bile',0x89994c)
-copper=surface('Copper',0xae6138)
-steel=surface('Titanium',0xb4bdca)
-amber=surface('Hazard',0xBE6D34)
+chitin=surface('Horn',0xA67C64,.35,.04)
+rind=surface('Rind',0x361C33,.52,0)
+bone=surface('Ivory',0xDEC698,.47,0)
+bark=surface('Crest',0x883F3B,.39,0)
+olive=surface('Carapace',0x45323D,.32,.045)
+hide=surface('Sinew',0x422337,.54,0)
+blood=surface('Tissue',0xAC2528,.24,0)
+poison=surface('Bile',0x9EBE38,.25,0)
+copper=surface('Copper',0xc66e39,.34,.82)
+steel=surface('Titanium',0xb4bdca,.32,.85)
+amber=surface('Hazard',0xDC7622,.49,.33)
 eye=surface('Iris',0xffffff)
 sides=(-1,1)
 
@@ -83,10 +83,14 @@ def joint(parent, name, location=(0,0,0)):
     ao=None if parent.name.startswith('crew') else occlusion(data)
     for f in data.polygons:
         material=materials[f.material_index]
-        c=material.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].default_value
+        inputs=material.node_tree.nodes.get('Principled BSDF').inputs
+        c=inputs['Base Color'].default_value
+        # Alpha is unused on these opaque meshes. Encode two 4-bit material
+        # parameters there so skin, growths and metal can share a draw.
+        finish_id=16*round(15*inputs['Metallic'].default_value)+round(15*inputs['Roughness'].default_value)
         for i in f.loop_indices:
             k=ao[data.loops[i].vertex_index] if ao else .84+.16*f.normal.z
-            colors.data[i].color=(c[0]*k,c[1]*k,c[2]*k,1)
+            colors.data[i].color=(c[0]*k,c[1]*k,c[2]*k,finish_id/255)
         if f.material_index!=eye:
             f.material_index=ink
     return anchor
@@ -165,6 +169,18 @@ def humanoid(kind):
         h=.058+i*.092
         crest(pigment,(0,.148,h),.172+.031*i,.126,.118)
         tooth((0,.166,h),(0,.328,h+.033),(0,.36+.025*i,h+.201),.055, bone if i%2 else ink)
+    if heavy:
+        # The graft has grown around a freight worker's spine brace.
+        for i in range(3):
+            panel(iron,(0,.257,.124+i*.109),(.289+i*.042,.091,.092),(.07,0,0))
+            block(amber,(0,.301,.124+i*.109),(.085,.021,.063))
+    elif not charged and not venom:
+        # Branching ridges follow the outside of each rib into the spine.
+        for s in sides:
+            for i in range(3):
+                h=.088+i*.098
+                sinew(bone,[(s*.028,.258,h),(s*.121,.251,h+.018),
+                      (s*(.19+i*.019),.206,h+.033)],[.027,.023,.005],5)
     for s in sides:
         for i in range(4):
             h=.122+i*.068
@@ -184,10 +200,16 @@ def humanoid(kind):
                        (x,.147,.708-.027*abs(i-1)),(x,.269,.591),(x,.363,.472)],
                       [.011,.024,.021,.029,.018,.006],6,.12,.76)
             tooth((s*.246,.11,.44),(s*.33,.316,.689),(s*.281,.5,.807),.082,poison)
+            # A second bank of nodules swells between the exterior ribs.
+            for i in range(3):
+                x=s*(.157+i*.064)
+                sinew(poison,[(x,.24,.448),(x,.294,.533),(x,.295,.596)],
+                      [.037,.051,.016],7,.07,.83)
         if heavy:
             carapace(iron,(s*.149,-.142,.301),.188,.141,.201,.18)
+            panel(ink,(s*.144,-.249,.331),(.215,.083,.192))
             for i in range(3):
-                panel(eye,(s*.144,-.288,.268+i*.061),(.156,.021,.022))
+                panel(eye,(s*.144,-.293,.268+i*.061),(.156,.024,.022))
         # A run of interlocking growth plates rises past the collar.
         for i in range(4):
             x=s*(.166+.022*i)
@@ -218,7 +240,7 @@ def humanoid(kind):
         sinew(eye,[(s*.01,-.306,.026),(s*.076,-.293,.043),(s*.176,-.229,.082)],
               [.02,.049,.004],9)
         for i in range(3):
-            tooth((s*.04*(i+1),-.236,.019),(s*.04*(i+1),-.283,-.039),
+            tooth((s*.04*(i+1),-.186,.047),(s*.04*(i+1),-.283,-.039),
                   (s*.035*(i+1),-.299,-.086),.021)
     if heavy:
         carapace(iron,(0,-.028,.168),.227,.221,.128,.218)
@@ -270,14 +292,18 @@ def humanoid(kind):
                   steel if charged else bone)
         if charged:
             crest(eye,(s*.089,-.351,-.516),.052,.049,.045)
-        joint(torso,'arm'+tag,(s*.327,-.006,.364))
+        joint(torso,'arm'+tag,(s*(.426 if heavy else .327),-.006,.364))
     if charged:
         for s in sides:
-            sinew(ink,[(.125*s,0,0),(.235*s,.086,.224),(.254*s,.082,.438)],[.067,.056,.041])
+            sinew(ink,[(.125*s,0,0),(.235*s,.086,.224),(.25*s,.086,.568)],[.067,.056,.039])
             for i in range(6):
                 collar(eye if i in (0,5) else copper,.25*s,.086,.261+i*.054,.084,.032)
+            # The lug and coiled return wire lead back to the shoulder.
+            pipe(steel,(s*.25,.086,.192),(s*.25,.086,.261),.091,n=8)
+            sinew(copper,[(s*.25,.15,.235),(s*.253,.225,.173),(s*.206,.244,.068),
+                  (s*.137,.152,-.012),(s*.163,.036,-.039)],[.023]*5,6)
             tooth((s*.25,.086,.514),(s*.25,.086,.58),(s*.19,.086,.71),.038,steel)
-        joint(torso,'extra',(0,.154,.426))
+        joint(torso,'extra',(0,.258,.426))
 
 
 def quadruped(machine):
@@ -296,7 +322,7 @@ def quadruped(machine):
         for i in (-1,0,1):
             panel(iron,(i*.086,-.656,-.041),(.048,.051,.113),(-.21,0,0))
         for s in sides:
-            carapace(iron,(s*.314,-.436,.032),.196,.248,.369,.31)
+            carapace(iron,(s*.314,-.436,.087),.196,.248,.302,.23)
             carapace(amber,(s*.354,-.606,.165),.116,.139,.215,.32)
             tooth((s*.334,-.552,0),(s*.408,-.791,-.157),(s*.309,-.934,-.089),.117,steel)
             for i in range(4):
@@ -304,8 +330,16 @@ def quadruped(machine):
         torso=joint(root,'torso',(0,0,.42))
         for s in sides:
             carapace(amber,(s*.164,0,.168),.159,.378,.166,-.02)
+            # Seat the louver bank on one framed intake. The earlier vanes
+            # were suspended above the tapered rear corners of the casting.
+            panel(iron,(s*.164,.022,.313),(.256,.506,.063),(-.02,0,0))
             for i in range(6):
-                panel(ink,(s*.162,i*.082-.197,.338),(.216,.048,.048),(.22,0,0))
+                block(ink,(s*.162,i*.082-.182,.357-i*.0016),(.212,.042,.044),(.29,0,0))
+            for t in sides:
+                pipe(steel,(s*.164+t*.114,-.222,.334),(s*.164+t*.114,.267,.324),.018,n=6)
+            panel(ink,(s*.164,.324,.164),(.182,.111,.174))
+            pipe(copper,(s*.164,.344,.164),(s*.164,.419,.164),.072,n=10)
+            pipe(ink,(s*.164,.402,.164),(s*.164,.431,.164),.047,n=10)
             hose(copper,[(s*.197,.289,.18),(s*.212,.356,.137),(s*.279,.32,-.05)],.034)
         joint(torso,'extra',(0,.3,.11))
     else:
@@ -314,6 +348,10 @@ def quadruped(machine):
             y=(i-2)*.191
             crest(olive if i%2 else bark,(0,y,.094),.41-abs(i-2)*.076,.206,.214)
             tooth((0,y,.179),(0,y+.104,.368),(0,y+.291,.416),.072)
+            if 0<i<4:
+                for s in sides:
+                    sinew(chitin,[(s*.025,y-.034,.344),(s*.124,y+.021,.298),
+                          (s*.272,y+.065,.224)],[.032,.036,.011],6,.13,.69)
         torso=joint(root,'torso',(0,0,.297))
         crest(ink,(0,0,0),.293,.249,.225)
         for s in sides:
@@ -329,6 +367,10 @@ def quadruped(machine):
             y=k*.166
             muscle(iron if machine else hide,(0,0,0),(x,y,.126),.111)
             if machine:
+                # External bridge and axle cap across the open hip.
+                pipe(steel,(0,y*.15,.039),(x,y,.139),.073,n=7)
+                pipe(ink,(x,y,.126),(x+s*.151,y,.126),.086,n=8)
+                pipe(steel,(x+s*.143,y,.126),(x+s*.17,y,.126),.05,n=6)
                 carapace(amber,(x,y,.126),.136,.16,.122)
                 carapace(iron,(x*1.182,y*1.228,-.087),.117,.111,.197)
             else:
@@ -343,7 +385,9 @@ def quadruped(machine):
                 pipe(steel,(x+s*.096,y,.116),(x*1.28+s*.069,y*1.48,z),.029,n=8)
             else:
                 tooth((x,y,.112),(x*1.37,y*1.38,.006),(x*1.29,y*1.55,z),.099)
-            joint(root,'leg'+tag+('2' if k>0 else ''),(s*(.342 if machine else .21),k*.296,.42 if machine else .256))
+            # Keep each hip inside the flank but clear of jaw and intake.
+            span = (.383 if k>0 else .342) if machine else .262
+            joint(root,'leg'+tag+('2' if k>0 else ''),(s*span,k*(.296 if machine else .144),.42 if machine else .256))
 
 
 def polyp():
@@ -367,9 +411,16 @@ def polyp():
     for i in range(12):
         a=tau*i/12
         x,z=cos(a),sin(a)
-        tooth((x*.208,-.381,.182+z*.237),(x*.162,-.483,.219+z*.194),
+        tooth((x*.178,-.302,.152+z*.193),(x*.162,-.483,.219+z*.194),
               (x*.079,-.537,.252+z*.131),.043,chitin)
-    pipe(eye,(0,-.421,.214),(0,-.466,.232),.131,.108,n=24)
+    # Dark scleral ring, a lens that looks up along the launch vector,
+    # and a recessed pupil so the barrel reads from the combat camera.
+    pipe(copper,(0,-.421,.214),(0,-.458,.231),.173,.147,n=16)
+    pipe(eye,(0,-.458,.231),(0,-.479,.241),.145,.116,n=16)
+    pipe(ink,(0,-.463,.233),(0,-.492,.248),.066,.054,n=12)
+    for s in sides:
+        sinew(chitin,[(s*.226,.154,.02),(s*.147,.309,.077),
+              (s*.062,.362,.063),(0,.334,-.112)],[.027,.04,.021,.006],6)
     joint(stalk,'head',(0,0,.612))
 
 def bombardier(incendiary=False):
@@ -381,7 +432,7 @@ def bombardier(incendiary=False):
         x,y=cos(a),sin(a)
         t=.82+.17*cos(a*3)
         sinew(hide,[(0,0,.38),(.31*x,.31*y,.34),(.56*x-.09*y,.56*y+.09*x,.137),
-              (t*x,t*y,.064),((t+.1)*x+.12*y,(t+.1)*y-.12*x,.014)],
+              (t*x,t*y,.082),((t+.1)*x+.12*y,(t+.1)*y-.12*x,.014)],
               [.147,.19,.114,.063,.003],9,.19)
         crest(olive,(x*.359,y*.359,.278),.132,.18,.198)
         tooth((.49*x,.49*y,.225),(.62*x,.62*y,.28),(.72*x,.72*y,.46),.065)
@@ -394,10 +445,15 @@ def bombardier(incendiary=False):
         x,y=cos(a),sin(a)
         h=.58+.24*y+.117*cos(a*3)
         b=(.57*x,.57*y,h)
+        # The mineral tip shares its ring with the growing outer membrane.
+        # A separate ivory splint used to poke in and out of the thin shell.
+        first=len(atelier.mesh.faces)
         sinew(amber if i%2 else bark,[(.19*x,.19*y,-.115),(.432*x,.432*y,.02),
               (.54*x,.54*y,h*.51),b, (.69*x+.11*y,.69*y-.11*x,h+.283)],
               [.096,.177,.129,.072,.002],9,.19,.79)
-        sinew(bone,[(.523*x,.523*y,.106),(.644*x,.644*y,h*.54),b],[.038,.052,.007])
+        for f in list(atelier.mesh.faces)[first:]:
+            if f.calc_center_median().z>h:
+                f.material_index=bone if not incendiary else chitin
         tooth((.45*x,.45*y,.04),(.639*x,.639*y,.14),(.825*x,.825*y,.34),.097,chitin)
     if incendiary:
         # Split exhaust vanes around a bright fissure. Pulled outside the
@@ -423,6 +479,12 @@ def bombardier(incendiary=False):
         muscle(eye,(.376*x,.376*y,.135),(.223*x,.223*y,.536),.061)
         tooth((.337*x,.337*y,.316),(.37*x,.37*y,.56),(.24*x,.24*y,.795+.115*x),.102)
     crest(eye,(0,0,.523),.268,.252,.151)
+    # Splitting membrane over the light organ, asymmetric between nests.
+    for i in range(5):
+        a=tau*i/5+(.1 if incendiary else .49)
+        x,y=cos(a),sin(a)
+        sinew(rind if incendiary else blood,[(x*.32,y*.32,.23),(x*.255,y*.255,.492),
+             (x*.189,y*.189,.651),(x*.074,y*.074,.683)],[.061,.046,.026,.008],6)
     joint(stalk,'head',(0,0,.456))
 
 def shoe(pos,angles):
@@ -467,18 +529,19 @@ def foreman():
     for s in sides:
         for i in range(4):
             panel(steel,(s*.936,-.446+i*.288,1.52),(.132,.12,.697),(.144,0,0))
-        collar(ink,s*.708,.676,1.7,.224,.786)
+        collar(ink,s*.708,.676,1.7,.224,.894)
         for i in range(4):
             collar(eye if i==3 else copper,s*.708,.676,2.071+i*.118,.25,.079)
         for i in range(3):
-            pipe(eye if i==1 else amber,(s*.723,-.921,1.66),(s*.723,-1.146,1.66),.081-i*.021,n=12)
+            pipe([amber,ink,eye][i],(s*.723,-.928-i*.09,1.66),
+                 (s*.723,-1.018-i*.09,1.66),.081-i*.015,n=12)
         hose(copper,[(s*.74,.341,1.847),(s*1.058,.44,1.689),(s*1.27,.41,1.28),(s*1.428,.181,1)],.056)
         # Counter-rotating hoist races, brake housings and scarred side guards.
         panel(iron,(s*1.072,.043,.694),(.304,1.869,.671),(.13,s*.17,0),cut=.65)
         panel(copper,(s*.879,-.903,.776),(.245,.166,.732),(.21,-s*.13,0))
         for i in range(5):
             y=-.556+i*.287
-            pipe(alum,(s*.934,y,1.932),(s*.934,y,1.991),.049,n=6)
+            pipe(alum,(s*.934,y,1.776),(s*.934,y,1.991),.049,n=6)
         for t in (0,1):
             x=s*(.934-t*.227)
             hose(ink if t else copper,[(x,.287,1.902),(x,.427,2.127),
@@ -489,6 +552,18 @@ def foreman():
         for j in range(4):
             tooth((s*(.22+.161*j),-.928,.686),(s*(.261+.168*j),-1.153,.543),
                   (s*(.226+.156*j),-1.282,.239+.073*(j%3)),.123,steel if j==3 else iron)
+    # Rear service access with a stepped vent bank and striped safety bars.
+    panel(ink,(0,1.151,.917),(1.344,.262,.97),cut=.43)
+    panel(iron,(0,1.273,.901),(1.21,.085,.815))
+    for i in range(6):
+        block(ink,(0,1.335,.642+i*.108),(.786,.089,.055),(-.34,0,0))
+    for s in sides:
+        x=s*.502
+        block(amber,(x,1.338,.909),(.137,.072,.756))
+        for i in range(4):
+            block(ink,(x,1.375,.637+i*.184),(.141,.018,.081),(0,.47*s,0))
+        hose(steel,[(s*.688,1.012,.351),(s*.776,1.167,.405),
+                    (s*.799,1.153,1.019),(s*.677,.924,1.274)],.052)
     # Ringed upper bearing interrupted by two off-centre inspection windows.
     for mat,r,h in [(ink,.564,2.049),(copper,.512,2.101),(iron,.476,2.137),(ink,.375,2.166)]:
         pipe(mat,(0,-.146,h-.082),(0,-.146,h),r,n=24)
@@ -505,7 +580,7 @@ def foreman():
             pipe(mat,(-width,0,0),(width,0,0),r,n=20)
         carapace(amber,(0,-.881,.033),.367,1.016,.332)
         for i in range(6):
-            panel(ink,(0,-.511-i*.17,.357),(.534,.097,.083),(0,0,.26*s))
+            panel(ink,(0,-.511-i*.17,.325),(.534,.097,.149),(0,0,.26*s))
         for t in sides:
             pipe(iron,(t*.264,-.167,.229),(t*.264,-1.688,.229),.085)
             pipe(steel,(t*.264,-.868,.229),(t*.264,-1.683,.229),.097)
@@ -516,14 +591,14 @@ def foreman():
         for t in sides:
             for i in range(3):
                 x=t*.321
-                pipe(steel,(x,-1.7+i*.155,.384),(x,-1.7+i*.155,.486),.046,n=6)
+                pipe(steel,(x,-1.7+i*.155,.119),(x,-1.7+i*.155,.486),.046,n=6)
             hose(copper,[(t*.187,-1.58,.432),(t*.218,-1.39,.571),
                   (t*.175,-.79,.587),(t*.116,-.42,.416)],.052)
             x=t*.248
             sinew(ink,[(x,-1.668,-.114),(x,-1.791,-.54),(x,-1.975,-.696)],[.236,.221,.192],8,.1,.79)
             tooth((x,-1.898,-.623),(x,-2.22,-.71),(x*.54,-2.459,-.458),.167,steel)
             pipe(copper,(x-.131,-1.77,-.519),(x+.143,-1.77,-.519),.134)
-        joint(tower,'arm'+tag,(s*1.41,.138,.898))
+        joint(tower,'arm'+tag,(s*1.51,-.398,.989))
 
 
 def crew():

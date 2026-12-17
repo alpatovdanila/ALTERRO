@@ -7,6 +7,8 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { DECAL_LAYER } from './instances';
 import { enemyOpacity, enemyOutline, enemyTint } from './enemy-visibility';
+import { type Beams, shafts } from './beams';
+import { activeLook } from './depth-look';
 
 /**
  * Effect sprites (particles, fog, rings, zaps) live on this layer. They are
@@ -15,6 +17,10 @@ import { enemyOpacity, enemyOutline, enemyTint } from './enemy-visibility';
  * never darken their edges (the old "dark smudge around effects" artifact).
  */
 export const FX_LAYER = 1;
+// Volumes integrate only up to the nearest opaque surface. Bind the resolved
+// depth during this overlay only, so isolated effects draws have no stale mask.
+export const fxDepth = { value: null as THREE.Texture | null };
+export const fxBackdrop = { value: null as THREE.Texture | null };
 
 // Build the half-resolution AO input from the resolved opaque depth. The
 // previous normal-material pass submitted every visible mesh a second time.
@@ -133,6 +139,7 @@ class FxOverlayPass extends Pass {
     private sceneRef: THREE.Scene,
     private cameraRef: THREE.Camera,
     private gtao: GTAOPass,
+    beams: Beams,
     private backdrop?: THREE.IUniform<THREE.Texture | null>,
   ) {
     super();
@@ -142,7 +149,12 @@ class FxOverlayPass extends Pass {
     gtao.needsSwap = false;
     this.quad = new FullScreenQuad(
       new THREE.ShaderMaterial({
-        uniforms: this.uniforms,
+        uniforms: {
+          ...this.uniforms,
+          ...beams.uniforms,
+          worldFromView: { value: cameraRef.matrixWorld },
+          viewFromClip: { value: cameraRef.projectionMatrixInverse },
+        },
         vertexShader: `
         varying vec2 vUv;
         void main() {
@@ -155,12 +167,15 @@ class FxOverlayPass extends Pass {
         uniform float intensity;
         uniform float enemyOpacity;
         uniform vec3 enemyTint;
+        ${shafts}
         void main() {
           vec4 scene = texture2D(world, vUv);
           scene.rgb *= mix(vec3(1.), texture2D(ao, vUv).rgb, intensity);
+          float opaqueDepth = texture2D(depth, vUv).x;
+          scene.rgb = gradeAndScatter(scene.rgb, vUv, opaqueDepth);
           ${enemyOutline}
           gl_FragColor = scene;
-          gl_FragDepth = texture2D(depth, vUv).x;
+          gl_FragDepth = opaqueDepth;
         }`,
         blending: THREE.NoBlending,
         depthFunc: THREE.AlwaysDepth,
@@ -186,8 +201,12 @@ class FxOverlayPass extends Pass {
     this.quad.render(renderer);
 
     if (this.backdrop) this.backdrop.value = readBuffer.texture;
+    fxBackdrop.value = readBuffer.texture;
+    fxDepth.value = readBuffer.depthTexture;
     this.cameraRef.layers.set(FX_LAYER);
     renderer.render(this.sceneRef, this.cameraRef);
+    fxDepth.value = null;
+    fxBackdrop.value = null;
 
     this.cameraRef.layers.mask = oldMask;
     this.sceneRef.background = oldBackground;
@@ -249,6 +268,8 @@ export class Pipeline {
   private edge = { value: new THREE.Vector4() };
   private viewport = { value: new THREE.Vector2() };
   private texel = { value: new THREE.Vector4() };
+  private bloom: HalfResBloomPass;
+  private grade = { value: new THREE.Vector3(1, 1, 1) };
 
   get worldSize() {
     return this.composer.readBuffer;
@@ -270,6 +291,7 @@ export class Pipeline {
     private renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
     camera: THREE.PerspectiveCamera,
+    beams: Beams,
     backdrop: THREE.IUniform<THREE.Texture | null>,
   ) {
     const { x: w, y: h } = renderer.getSize(new THREE.Vector2());
@@ -283,9 +305,11 @@ export class Pipeline {
     composer.addPass(new RenderPass(scene, camera));
     this.gtao = new HalfResGTAOPass(scene, camera, w, h, composer.readBuffer.depthTexture);
     composer.addPass(this.gtao);
-    composer.addPass(new FxOverlayPass(scene, camera, this.gtao, backdrop));
-    composer.addPass(new HalfResBloomPass(new THREE.Vector2(w, h), 0.285, 0.49, 1.08));
+    composer.addPass(new FxOverlayPass(scene, camera, this.gtao, beams, backdrop));
+    this.bloom = new HalfResBloomPass(new THREE.Vector2(w, h), 0.285, 0.49, 1.08);
+    composer.addPass(this.bloom);
     const film = new OutputPass();
+    film.material.uniforms.gradeControls = this.grade;
     film.material.uniforms.impact = this.impact;
     film.material.uniforms.edgePulse = this.edge;
     film.material.uniforms.viewportSize = this.viewport;
@@ -293,7 +317,7 @@ export class Pipeline {
     film.material.fragmentShader = film.material.fragmentShader
       .replace(
         'uniform sampler2D tDiffuse;',
-        'uniform sampler2D tDiffuse; uniform float impact; uniform vec4 edgePulse; uniform vec2 viewportSize; uniform vec4 texel;\n' +
+        'uniform sampler2D tDiffuse; uniform float impact; uniform vec4 edgePulse; uniform vec2 viewportSize; uniform vec4 texel; uniform vec3 gradeControls;\n' +
           edgeFilter,
       )
       .replace(
@@ -317,9 +341,12 @@ export class Pipeline {
         }
         vec3 c=gl_FragColor.rgb;
         float l=dot(c,vec3(.2126,.7152,.0722));
-        c=mix(vec3(l),c,.81+.12*smoothstep(.21,1.2,l));
+        c=mix(vec3(l),c,gradeControls.y*(.81+.12*smoothstep(.21,1.2,l)));
         c+=vec3(.0014,.0029,.0038)*(1.-smoothstep(.0,.3,l));
-        gl_FragColor.rgb=c*(1.-.38*smoothstep(.106,.48,radius));
+        // Pivot at middle grey in scene-linear space. Adjust luminance
+        // together so a contrast change does not shift the hue of a light.
+        float contrast=1.+1.6*(gradeControls.x-1.)*(l-.18)/(max(l,0.)+.18);
+        gl_FragColor.rgb=max(vec3(0.),c)*contrast*(1.-.38*gradeControls.z*smoothstep(.106,.48,radius));
       `,
       )
       .replace(
@@ -368,6 +395,10 @@ export class Pipeline {
   }
 
   render(impact: number) {
+    const look = activeLook();
+    this.bloom.strength = 0.285 * look.bloom;
+    this.grade.value.set(look.contrast, look.saturation, look.vignette);
+    this.renderer.toneMappingExposure = 1.32 * 2 ** look.exposure;
     this.impact.value = impact;
     this.composer.render();
   }

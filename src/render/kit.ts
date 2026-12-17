@@ -201,7 +201,7 @@ export function halo(
 
 // Preserve authored indexed geometry when a casting occurs hundreds of
 // times. Only the translation, orientation and scale vary between fittings.
-export function instanceFittings(root: T.Group) {
+export function instanceFittings(root: T.Group, castTrim = false) {
   const batches = new Map<string, T.Mesh[]>();
   root.updateWorldMatrix(true, true);
   const local = root.matrixWorld.clone().invert();
@@ -217,9 +217,9 @@ export function instanceFittings(root: T.Group) {
   for (const parts of batches.values()) {
     const src = parts[0];
     const m = new T.InstancedMesh(src.geometry, src.material, parts.length);
-    // The thin pressed strips and ground chips sit flush against a larger
-    // caster. Retain contact shading without drawing every chip twice.
-    m.castShadow = src.castShadow && !['Scree', 'Sliver', 'Trim'].includes(src.geometry.name);
+    // Omit flush detailing. Free-standing thin panels still cast shadows.
+    const name = src.geometry.name;
+    m.castShadow = src.castShadow && !['Scree', 'Sliver'].includes(name) && (castTrim || name !== 'Trim');
     m.receiveShadow = src.receiveShadow;
     for (let i = 0; i < parts.length; i++)
       m.setMatrixAt(i, transform.multiplyMatrices(local, parts[i].matrixWorld));

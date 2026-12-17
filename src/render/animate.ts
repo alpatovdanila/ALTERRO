@@ -1,4 +1,5 @@
-import { BILE, RAM } from '../data/enemies';
+import { MathUtils, type BufferGeometry, type Mesh, type Object3D } from 'three';
+import { BILE, BOSS_RUSH, RAM, SHOCK } from '../data/enemies';
 import type { Enemy } from '../game/game';
 import type { AnimRig } from './meshes';
 
@@ -6,14 +7,50 @@ import type { AnimRig } from './meshes';
 // functions of walk phase, state, and time. Cheap, robust, always in sync
 // with the sim.
 
+// The rigid claws swing only around X. Cache the lower outline of each
+// foot in its YZ plane so both the talons and the heel meet the deck.
+type Contact = { z: number; y: number };
+const soles = new WeakMap<BufferGeometry, Contact[]>();
+function outline(geo: BufferGeometry) {
+  const pos = geo.attributes.position;
+  const points = Array.from({ length: pos.count }, (_, i) => ({ z: pos.getZ(i), y: pos.getY(i) }));
+  points.sort((a, b) => a.z - b.z || a.y - b.y);
+  const hull: Contact[] = [];
+  for (const p of points) {
+    if (p.z === hull[hull.length - 1]?.z) continue;
+    while (hull.length > 1) {
+      const a = hull[hull.length - 2],
+        b = hull[hull.length - 1];
+      if ((b.z - a.z) * (p.y - a.y) > (b.y - a.y) * (p.z - a.z)) break;
+      hull.pop();
+    }
+    hull.push(p);
+  }
+  soles.set(geo, hull);
+  return hull;
+}
+
+function stepLeg(leg: Object3D | undefined, angle: number, lift: number) {
+  if (!leg) return;
+  const geo = (leg.children[0] as Mesh).geometry;
+  const foot = soles.get(geo) ?? outline(geo);
+  const c = Math.cos(angle),
+    s = Math.sin(angle);
+  let reach = 0;
+  for (const point of foot) reach = Math.max(reach, point.z * s - point.y * c);
+  leg.rotation.x = angle;
+  leg.position.y = reach + 0.002 + Math.max(0, lift);
+}
+
 /** swing limbs from a walk phase; amount fades with animSpeed */
 function walk(rig: AnimRig, phase: number, amount: number, armScale = 0.7) {
   const swing = Math.sin(phase) * amount;
-  if (rig.legL) rig.legL.rotation.x = swing;
-  if (rig.legR) rig.legR.rotation.x = -swing;
+  const lift = Math.cos(phase) * amount * 0.17;
+  stepLeg(rig.legL, swing, -lift);
+  stepLeg(rig.legR, -swing, lift);
   // quadruped rear pair runs counter-phase
-  if (rig.legL2) rig.legL2.rotation.x = -swing;
-  if (rig.legR2) rig.legR2.rotation.x = swing;
+  stepLeg(rig.legL2, -swing, lift);
+  stepLeg(rig.legR2, swing, -lift);
   if (rig.armL && armScale > 0) rig.armL.rotation.x = -swing * armScale;
   if (rig.armR && armScale > 0) rig.armR.rotation.x = swing * armScale;
 }
@@ -34,9 +71,9 @@ export function animateEnemy(e: Enemy, time: number) {
     const gait = e.animSpeed * (1 - lift);
     walk(rig, e.walkPhase, 0.55 * gait, 0);
     const swing = 0.38 * Math.sin(e.walkPhase) * gait;
-    const pitch = -1.08 * lift;
-    rig.armL?.rotation.set(pitch - swing, 0.43 * lift, 0, 'YXZ');
-    rig.armR?.rotation.set(pitch + swing, -0.43 * lift, 0, 'YXZ');
+    const pitch = -0.91 * lift;
+    rig.armL?.rotation.set(pitch - swing, 0.31 * lift, 0, 'YXZ');
+    rig.armR?.rotation.set(pitch + swing, -0.31 * lift, 0, 'YXZ');
     if (rig.torso) {
       rig.torso.rotation.x = 0.025 * Math.sin(time * 1.9 + e.walkPhase) * (1 - lift);
       rig.torso.rotation.z = Math.sin(e.walkPhase) * 0.07 * gait;
@@ -64,8 +101,12 @@ export function animateEnemy(e: Enemy, time: number) {
       break;
     }
     case 'swarm':
-      walk(rig, e.walkPhase * 2.2, 0.9 * e.animSpeed, 0);
-      if (rig.torso) rig.torso.rotation.z = 0.08 + Math.sin(e.walkPhase * 2.2) * 0.06 * e.animSpeed;
+      walk(rig, e.walkPhase * 2.2, 0.42 * e.animSpeed, 0);
+      if (rig.torso) {
+        rig.torso.rotation.z = Math.sin(e.walkPhase * 2.2) * 0.08 * e.animSpeed;
+        rig.torso.rotation.x =
+          e.state === 'windup' ? -0.11 * MathUtils.smoothstep(0.55 - e.stateT, 0, 0.4) : 0;
+      }
       if (rig.head) rig.head.rotation.y = Math.sin(time * 11 + e.walkPhase) * 0.18; // vermin twitch
       break;
     case 'turret': {
@@ -77,7 +118,7 @@ export function animateEnemy(e: Enemy, time: number) {
           // pull back like a mortar before the shot
           rig.extra.position.z = -0.12 * (1 - e.stateT / 0.9);
         } else {
-          rig.extra.position.z *= 0.85;
+          rig.extra.position.z = e.state === 'recover' ? -0.12 * MathUtils.smoothstep(e.stateT, 0.6, 0.8) : 0;
         }
       }
       break;
@@ -86,9 +127,12 @@ export function animateEnemy(e: Enemy, time: number) {
       walk(rig, e.walkPhase, 0.5 * e.animSpeed, 0.3);
       if (rig.torso) rig.torso.rotation.z = Math.sin(e.walkPhase) * 0.06 * e.animSpeed;
       if (e.state === 'windup' || e.state === 'recover') {
-        // prongs forward, mast humming
-        if (rig.armL) rig.armL.rotation.x = -1.3;
-        if (rig.armR) rig.armR.rotation.x = -1.3;
+        const raise =
+          e.state === 'windup'
+            ? MathUtils.smoothstep(SHOCK.windup - e.stateT, 0, 0.39)
+            : MathUtils.smoothstep(e.stateT, 0.64, 1.2);
+        if (rig.armL) rig.armL.rotation.x = -1.3 * raise;
+        if (rig.armR) rig.armR.rotation.x = -1.3 * raise;
         if (rig.extra) rig.extra.rotation.z = Math.sin(time * 40) * 0.05;
       } else if (rig.extra) {
         rig.extra.rotation.z = Math.sin(time * 3 + e.walkPhase) * 0.04;
@@ -96,14 +140,17 @@ export function animateEnemy(e: Enemy, time: number) {
       break;
     }
     case 'charger': {
-      walk(rig, e.walkPhase * 1.6, 0.7 * e.animSpeed, 0);
+      walk(rig, e.walkPhase * 1.6, 0.24 * e.animSpeed, 0);
       if (rig.torso) {
+        rig.torso.rotation.z = 0;
+        if (rig.extra) rig.extra.position.z = -0.3;
         if (e.state === 'windup') {
-          rig.torso.position.y = 0.42 - 0.1 * (1 - e.stateT / RAM.windup); // crouch
-          rig.torso.rotation.x = 0.12;
+          const crouch = MathUtils.smoothstep(RAM.windup - e.stateT, 0, RAM.windup);
+          rig.torso.position.y = 0.42 - 0.064 * crouch;
+          rig.torso.rotation.x = 0.052 * crouch;
         } else if (e.state === 'lunge') {
           rig.torso.position.y = 0.42;
-          rig.torso.rotation.x = -0.14; // wedge down, full ram
+          rig.torso.rotation.x = 0.116;
           if (rig.extra) rig.extra.position.z = -0.3 + Math.sin(time * 50) * 0.04; // pistons hammering
         } else {
           rig.torso.position.y = 0.42;
@@ -114,14 +161,23 @@ export function animateEnemy(e: Enemy, time: number) {
       break;
     }
     case 'boss': {
-      // treads don't animate; the claws and cabin do
-      const battack = e.boss?.attack;
-      const clawT =
-        battack === 'charge-warn' || battack === 'charging'
-          ? Math.sin(time * 18) * 0.25
-          : Math.sin(time * 2.1) * 0.06;
-      if (rig.armL) rig.armL.rotation.x = clawT;
-      if (rig.armR) rig.armR.rotation.x = -clawT;
+      const attack = e.boss?.attack;
+      const left = e.boss?.attackT ?? 0;
+      let pitch = 0,
+        offset = Math.sin(time * 2.1) * 0.06;
+      if (attack === 'slam-warn') {
+        // Lift together, hang for a beat, then strike at the end of the tell.
+        pitch =
+          -0.49 * MathUtils.smoothstep(0.8 - left, 0, 0.52) +
+          0.79 * MathUtils.smoothstep(0.16 - left, 0, 0.16);
+        offset *= MathUtils.smoothstep(left, 0.25, 0.8);
+      } else if (attack === 'charging' || attack === 'charge-warn') {
+        const load = attack === 'charging' ? 1 : MathUtils.smoothstep(BOSS_RUSH.windup - left, 0, 0.54);
+        pitch = 0.17 * load;
+        offset = 0.088 * load * Math.sin(time * 18);
+      }
+      if (rig.armL) rig.armL.rotation.x = pitch + offset;
+      if (rig.armR) rig.armR.rotation.x = pitch - offset;
       if (rig.torso) rig.torso.rotation.y = Math.sin(time * 0.8) * 0.03; // cabin surveys the room
       if (rig.torso && e.boss?.phase2) rig.torso.rotation.z = Math.sin(time * 27) * 0.012; // rattling apart
       break;

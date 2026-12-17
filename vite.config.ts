@@ -36,8 +36,13 @@ function shotEndpoint(): Plugin {
   };
 }
 
+// Use the deployment run number on GitHub and a UTC build stamp locally.
+const buildNumber =
+  process.env.GITHUB_RUN_NUMBER || new Date().toISOString().slice(0, 19).replace('T', '.').replace(/[-:]/g, '');
+
 export default defineConfig({
   base: './',
+  define: { 'import.meta.env.BUILD_NUMBER': JSON.stringify(buildNumber) },
   plugins: [shotEndpoint(), textEndpoint()],
   // Resolve the decoder with Three on the initial dev-server scan so
   // a late optimization cannot split loaded rigs across two Three instances.

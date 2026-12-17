@@ -223,11 +223,21 @@ export async function interiors(save) {
           const [r, g, b, h, rough] = sampleFn(room, x, y);
           const j = ((top + offset + y + 16) * width + left + x + 16) * 3;
           const noise = hash(x, y) - 0.5;
-          rgb[j] = r + noise * 5;
-          rgb[j + 1] = g + noise * 5;
-          rgb[j + 2] = b + noise * 5;
-          relief[j + 2] = rough * 255;
-          heights[index(x, y)] = h;
+          // Worn peaks and grime on the recessed flanks. Break up plain
+          // areas with short grain-aligned scratches in the brushed finish.
+          const metal = room >= 3 && (room < 6 || room > 8);
+          const abrasion = metal && h > -0.5 && hash(Math.floor((x + (y % 19)) / 18), y) > 0.966;
+          const speck = metal && noise > 0.476 && h < 0;
+          const grain = abrasion ? 17 : speck ? -22 : metal ? 10 : 6;
+          const lift = grain * noise + (abrasion ? 15 : speck ? -13 : 0);
+          // Buffer truncation wraps an overbright channel to black. This
+          // showed up as yellow freckles on the brightest bridge panels.
+          const byte = (v) => Math.min(255, Math.max(0, v));
+          rgb[j] = byte(r + lift);
+          rgb[j + 1] = byte(g + lift);
+          rgb[j + 2] = byte(b + lift);
+          relief[j + 2] = byte(rough * 255 + noise * 19 + (abrasion ? -39 : speck ? 38 : 0));
+          heights[index(x, y)] = h + noise * 0.065 - (abrasion ? 0.18 : speck ? 0.38 : 0);
         }
       for (let y = -16; y < rows + 16; y++)
         for (let x = -16; x < size + 16; x++) {

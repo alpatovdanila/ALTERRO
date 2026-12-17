@@ -12,10 +12,11 @@ export const buildExplosiveBarrel = () => model('Fuel');
 export const buildSmallProp = (kind: 'crate' | 'cup' | 'canister') =>
   model({ crate: 'Crate', cup: 'Cup', canister: 'Canister' }[kind]);
 
-const moteGeo = casting('Sliver').clone().scale(0.19, 0.35, 0.19);
+// A coin-sized crystal. A small glint keeps it readable at phone resolution.
+const moteGeo = casting('Sliver').clone().scale(0.032, 0.038, 0.032);
 export function buildXpMote() {
   const m = new T.Mesh(moteGeo, light(0xffbd36, 3.5));
-  halo(m, 0xffb637, 0, 0, 0, 1.05, 0.44);
+  halo(m, 0xffb637, 0, 0, 0, 0.27, 0.64);
   return m;
 }
 export function buildOrb() {

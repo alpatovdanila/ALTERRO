@@ -152,6 +152,9 @@ export function damage(scene: T.Group, root: T.Group, kit: T.Group, build: RoomB
   const occupied: Collider[] = [];
   const maxX = room === 15 ? 10.37 : 11.61;
   const cluster = (x: number, z: number, radius: number, count: number) => {
+    // Soil and fallen leaves dominate the conservatory. Save the scattered
+    // metal for a few larger chips near the broken equipment.
+    if (room === 8) count = Math.ceil(count * 0.26);
     for (let i = 0; i < count; i++) {
       const a = rng.range(-Math.PI, Math.PI),
         d = radius * rng.next() ** 1.25;

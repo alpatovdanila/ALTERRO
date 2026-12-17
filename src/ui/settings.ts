@@ -29,12 +29,16 @@ export function mountSettings(panel: HTMLElement, monitor: Monitor) {
     <h2><b>01</b>${h('settings.graphics')}</h2>
     <button class="btn setting" id="graphics-btn">${h('settings.quality')} <b></b></button>
     <button class="btn setting" id="aa-btn">${h('settings.aa')} <b></b></button>
-    <button class="btn setting" id="perf-btn" aria-pressed="${monitor.enabled}">${h('settings.perf')} <b></b></button>
+    <div class="visual-settings">
+      <button class="btn setting" id="perf-btn" aria-pressed="${monitor.enabled}">${h('settings.perf')} <b></b></button>
+      <button class="btn setting" id="lighting-btn">${h('look.open')} <b>›</b></button>
+    </div>
     <h2><b>02</b>${h('settings.sound')}</h2>
     ${mixer}
     <button class="btn setting" id="eq-btn">${h('settings.eq')} <b></b></button>`;
   const button = (id: string) => panel.querySelector<HTMLButtonElement>('#' + id + '-btn')!;
   const eq = button('eq');
+  button('lighting').onclick = () => monitor.toggle('F4');
   const eqStatus = () => {
     eq.querySelector('b')!.textContent = t(
       !sfx.eq.enabled ? 'settings.off' : sfx.eq.custom ? 'settings.eqCustom' : 'settings.eqSoft',

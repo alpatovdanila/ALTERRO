@@ -5,6 +5,8 @@ Full design document: [DESIGN.md](DESIGN.md).
 
 Three.js + TypeScript + Vite. True 3D scenes, fixed camera angle, browser-first.
 
+The [v3.5 room guide](docs/v3.5-aftermath.md) covers the fifteen sets, their story clues and the Blender workflow. Run `npm run review:art` and open `shots/v3.5-review/index.html` to compare combat, overhead, interior and prop views.
+
 ## Run
 
 ```sh
@@ -12,6 +14,14 @@ npm install
 npm run dev      # http://localhost:5173
 npm run build    # typecheck + production build to dist/
 ```
+
+## Lighting comparison
+
+Press **F4** in any room or open **Lighting** from Settings or Pause. The scene freezes while you compare the same frame. Use **A** for the full-fill reference and **B** for the editable look. Toggle with **\\** or tap either button. Collapse the panel with **−** to see more of the frame.
+
+Try **No ambient** to isolate fill, **Side light** for the light angle, **Less gloss** for material highlights and **Contrast** for the colour grade. **Depth** restores the combined default. **Apply** saves the selected look in this browser. **Esc**, **F4** or **Cancel** discards the preview. On a controller use the D-pad to move, left and right on a slider to adjust, confirm to select and back to cancel.
+
+Run `npm run test:look` to generate a [split-screen gallery](shots/look-review/index.html). See [frame pacing](docs/frame-pacing.md) for the cache checks and the v3 benchmark.
 
 ## Enemy visibility playtest
 

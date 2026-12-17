@@ -65,9 +65,9 @@ export class Radar {
     const top = Math.min(h * 0.21, Math.max(60, Math.min(h * 0.118, w * 0.13)));
     const bottom = h - pad;
     const p = this.point.set(g.playerPos.x, 0.85, g.playerPos.z, 1).applyMatrix4(this.clip);
-    // At eye level the player's feet can project behind the camera.
-    const x = g.stage.firstPerson ? w / 2 : Math.max(pad, Math.min(w - pad, w * (0.5 + (0.5 * p.x) / p.w)));
-    const y = g.stage.firstPerson ? h / 2 : Math.max(top, Math.min(bottom, h * (0.5 - (0.5 * p.y) / p.w)));
+    // In the close views, indicate threats relative to the direction of gaze.
+    const x = g.stage.playerCamera ? w / 2 : Math.max(pad, Math.min(w - pad, w * (0.5 + (0.5 * p.x) / p.w)));
+    const y = g.stage.playerCamera ? h / 2 : Math.max(top, Math.min(bottom, h * (0.5 - (0.5 * p.y) / p.w)));
     for (const edge of this.edges) edge.length = 0;
     let used = 0;
     for (const e of g.enemies) {

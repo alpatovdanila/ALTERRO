@@ -90,7 +90,7 @@ await play({ width: 1024, height: 576 }, true, async (p) => {
         source:
           m === promotion
             ? 'level'
-            : m.material.uniforms.density
+            : m.geometry.attributes.burst
               ? 'detonation'
               : m === heat
                 ? 'heat'
@@ -103,6 +103,47 @@ await play({ width: 1024, height: 576 }, true, async (p) => {
         animationDiff: advance / n,
       };
     });
+    // Measure the actual mushroom silhouette from the side. The stem stays
+    // attached as the cap rises, rolls outward and cools. Use an opaque
+    // occluder at the near plane to catch gas leaking through scenery.
+    const blast = meshes.find((m) => m.geometry.attributes.burst);
+    scene.add(blast);
+    const { marine, fxDepth } = blast.material.uniforms;
+    const hero = marine.value.clone();
+    marine.value.set(0, -100, 0);
+    camera.position.copy(a.game.playerPos);
+    camera.position.y += 2.4;
+    camera.position.z += 13;
+    camera.quaternion.identity();
+    const flash = pan(0, 0, 4.18);
+    const plume = pan(0, 0, 4.67);
+    const soot = pan(0, 0, 5.08);
+    const red = (frame) => {
+      let sum = 0;
+      for (let i = 0; i < frame.length; i += 4) sum += frame[i];
+      return sum;
+    };
+    const widthAt = (height) => {
+      const row = Math.round(288 + ((height - 2.4) * 288 * camera.projectionMatrix.elements[5]) / 13);
+      let width = 0;
+      for (let y = row - 6; y <= row + 6; y++)
+        for (let x = 0; x < 1024; x++)
+          if (plume[4 * (y * 1024 + x)] >= 2) width++;
+      return width / 13;
+    };
+    const cap = widthAt(2.85);
+    const stem = widthAt(1.3);
+    marine.value.copy(camera.position);
+    marine.value.y -= 0.69;
+    const firstPerson = red(pan(0, 0, 4.18));
+    marine.value.copy(hero);
+    const screened = red(pan(0, 0, 4.18));
+    ramp.image.data.fill(0);
+    ramp.needsUpdate = true;
+    fxDepth.value = ramp;
+    const blocked = red(pan(0, 0, 4.18));
+    fxDepth.value = null;
+    scene.remove(blast);
     ramp.dispose();
 
     // View the pulse head-on. A rectangular cutoff used to remove the glow
@@ -154,6 +195,7 @@ await play({ width: 1024, height: 576 }, true, async (p) => {
     }
     return {
       fields,
+      blast: { cap, stem, flash: red(flash), soot: red(soot), firstPerson, screened, blocked },
       poolDifference: difference(128),
       nearbyDifference: difference(97),
       peak: Math.min(...samples(190)),
@@ -163,6 +205,12 @@ await play({ width: 1024, height: 576 }, true, async (p) => {
     };
   });
   console.table(stats.fields);
+  const { cap, stem, flash, soot, firstPerson, screened, blocked } = stats.blast;
+  console.log('Blast profile', stats.blast);
+  assert(stem > 10 && cap > stem * 1.55, 'Missing stem or overhanging mushroom cap');
+  assert(soot > 0 && flash > soot * 2, 'Flash did not cool to smoke');
+  assert(firstPerson === flash, 'First-person camera dimmed distant explosions');
+  assert(screened < flash && blocked === 0, 'Blast did not respect player visibility or occlusion');
   assert.deepEqual(stats.fields.map((f) => f.source).sort(), [
     'detonation',
     'fire',

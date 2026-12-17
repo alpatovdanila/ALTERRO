@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { Rng } from '../core/rng';
 import { instrumentClock } from './instruments';
+import { glazing, transparentPane } from './glazing';
 import { projectSkylight } from './skylight';
 import type { Collider, FxReg, ZoneVent } from './zones';
 
@@ -56,7 +57,7 @@ class Surface {
       this.point(p, shade, 0.86 + 0.14 * Math.cos(a * 3));
     });
   }
-  spin(center: Point, profile: [number, number][], color: number, segments = 32) {
+  spin(center: Point, profile: [number, number][], color: number, segments = 32, cap = false) {
     const shade = new T.Color(color);
     this.grid(segments, profile.length - 1, (i, j) => {
       const [radius, y] = profile[j];
@@ -68,6 +69,11 @@ class Surface {
         j / (profile.length - 1),
       );
     });
+    if (cap) {
+      const tip = this.xyz.length / 3;
+      this.point(vec(center.x, center.y + profile[profile.length - 1][1], center.z), shade, 1, 0.5, 1);
+      for (let i = tip - segments - 1; i < tip - 1; i++) this.faces.push(i, tip, i + 1);
+    }
   }
   attach(root: T.Group, material: T.Material, name: string, cast = true) {
     const geometry = new T.BufferGeometry();
@@ -169,38 +175,6 @@ function finish(leaf = false, metal = false) {
       );
   };
   return mat;
-}
-
-function glazing() {
-  return new T.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    uniforms: { clock: instrumentClock },
-    vertexShader: `
-      varying vec3 N,V; varying vec2 coord;
-      void main(){
-        vec4 mv=modelViewMatrix*vec4(position,1.);
-        V=-mv.xyz;N=normalMatrix*normal;coord=uv;
-        gl_Position=projectionMatrix*mv;
-      }`,
-    fragmentShader: `
-      varying vec3 N,V; varying vec2 coord;
-      uniform float clock;
-      void main(){
-        vec3 n=normalize(N),v=normalize(V);
-        float rim=pow(1.-clamp(dot(n,v),0.,1.),3.);
-        vec3 R=reflect(-v,n);
-        float strip=pow(max(0.,dot(R,normalize(vec3(-.5,.57,.61)))),44.);
-        float lamp=pow(max(0.,dot(R,normalize(vec3(.69,.46,.41)))),110.);
-        vec2 st=coord*vec2(165.,48.);
-        float id=fract(sin(dot(floor(st),vec2(15.71,63.31)))*4751.);
-        float dew=(1.-smoothstep(.03,.24,length(fract(st)-vec2(.2+.6*id,.53))))*step(.74,id);
-        float rain=1.-smoothstep(.0,.032,abs(fract(st.x)-.5));
-        float wet=dew*.42+rain*.13*smoothstep(.86,1.,sin(floor(st.x)*7.+clock*.5+coord.y*4.));
-        float glare=strip*.73+lamp*.84+wet;
-        gl_FragColor=vec4(vec3(.12,.33,.31)+rim*.42+glare, .032+.28*rim+glare*.42+.11*(1.-smoothstep(.0,.095,coord.y)));
-      }`,
-  });
 }
 
 // Whorls of folded, arched blades and pinnate fern fronds. Painted vertex
@@ -540,6 +514,28 @@ export function orangery(root: T.Group, fx: FxReg, colliders: Collider[], vents:
 
   leaves = canopy;
   return {
+    vatGlass: glazing('vat'),
+    fill(tank: T.Mesh, height: number) {
+      transparentPane(tank);
+      const { x, z } = tank.position;
+      const surface = 0.52 + height;
+      // The glass narrows to r=.565 between collars. Draw the free
+      // surface just inside the shell, curving up at the contact line.
+      const fluid = new Surface();
+      fluid.spin(
+        vec(x, 0, z),
+        [
+          [0.54, 0.52],
+          [0.54, surface],
+          [0.531, surface - 0.011],
+          [0.507, surface - 0.015],
+        ],
+        0xffffff,
+        40,
+        true,
+      );
+      transparentPane(fluid.attach(root, glazing('solution'), 'Nutrient solution', false), true);
+    },
     bed(x: number, z: number, length: number, yaw: number) {
       const row = (distance: number, height: number, side: number) =>
         radial(radial(vec(x, height, z), -yaw, distance), pi * 0.5 - yaw, side);
@@ -613,7 +609,7 @@ export function orangery(root: T.Group, fx: FxReg, colliders: Collider[], vents:
       // Wall vines sit against the bulkhead. Keep the shadowed canopy
       // over the deck and glass, and share its cutout atlas on the walls.
       for (const vines of walls) vines.attach(root, foliage, 'Wall vines', false);
-      glass.attach(root, glazing(), 'Glazing', false);
+      transparentPane(glass.attach(root, glazing('dome'), 'Glazing', false));
     },
   };
 }

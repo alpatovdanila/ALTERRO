@@ -1,4 +1,6 @@
 import { weather } from './patina';
+import { getTexLib } from './textures';
+import { projectSkylight } from './skylight';
 import { markEnemy } from './enemy-visibility';
 import * as T from 'three';
 import { loadModel } from './models';
@@ -27,7 +29,89 @@ export interface BuiltMesh {
 }
 
 const prototypes = new Map<string, T.Object3D>();
-const skin = weather(new T.MeshStandardMaterial({ vertexColors: true, metalness: 0.2, roughness: 0.54 }));
+// Blender bakes occlusion into RGB and packs metalness and roughness into
+// the alpha byte. Material borders split vertices. A single moving joint
+// can carry wet tissue, dull bone, enamel and polished shock coils.
+function paintedSkin() {
+  const mat = new T.MeshStandardMaterial({ vertexColors: true });
+  mat.onBeforeCompile = (shader) => {
+    projectSkylight(shader);
+    const lib = getTexLib();
+    shader.uniforms.pitting = { value: lib.oxideNormal };
+    shader.uniforms.pigment = { value: lib.rust };
+    shader.uniforms.marble = { value: lib.grit.map };
+    const link = 'varying vec3 jointPoint;\n';
+    shader.vertexShader =
+      link +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n jointPoint=position;',
+      );
+    shader.fragmentShader =
+      link +
+      'uniform sampler2D pitting, pigment, marble;\n' +
+      shader.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          `
+          #include <color_fragment>
+          float finishCode=floor(diffuseColor.a*255.+.5);
+          if(finishCode==255.) finishCode=40.;
+          diffuseColor.a=1.;
+          float metal=floor(finishCode/16.)/15.;
+          float finishRough=mod(finishCode,16.)/15.;
+          float forged=smoothstep(.08,.31,metal);
+          // Tight reflections pick out wet sacs and exposed sinews
+          // between the dry, fibrous plates. Keep titanium less pitted.
+          float wet=(1.-forged)*(1.-smoothstep(.27,.33,finishRough));
+          float polish=smoothstep(.69,.84,metal);
+          // Cross two projections where the surface turns edge-on, so
+          // scratches do not stretch into stripes along the jaw or tracks.
+          vec2 st=(jointPoint.xy+vec2(.63,-.82)*jointPoint.z)*.36;
+          vec2 crossUv=(jointPoint.xy-vec2(.63,-.82)*jointPoint.z)*.36;
+          vec3 axis=normalize(cross(dFdx(jointPoint),dFdy(jointPoint)));
+          float blend=1.-smoothstep(.15,.55,abs(dot(axis,vec3(-.44,.57,.7))));
+          vec3 grain=mix(texture2D(pigment,st).rgb,texture2D(pigment,crossUv).rgb,blend);
+          vec2 veinUv=vec2(1.37*st.x,.37*st.y)+.027*grain.gb;
+          float vein=mix(texture2D(marble,veinUv).g,texture2D(marble,crossUv*.84).g,blend);
+          float flake=smoothstep(.19,.34,grain.g+.1*vein);
+          float fibre=smoothstep(.06,.26,vein);
+          vec3 horn=diffuseColor.rgb*(.51+.65*fibre+.75*grain.g);
+          horn=mix(horn,diffuseColor.rgb*(.52+.58*fibre+.28*grain.g),wet);
+          vec3 casting=mix(diffuseColor.rgb*(.55+.45*fibre+.92*grain.g),vec3(.39,.364,.326),(.46-.29*polish)*flake);
+          diffuseColor.rgb=mix(horn,casting,forged);
+          `,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `float roughnessFactor=clamp(finishRough+.24*(grain.g-.08)+.19*(.6-fibre)-.08*flake,.23,.91);
+           roughnessFactor=mix(roughnessFactor,.15+.08*(1.-fibre),wet);
+           roughnessFactor=mix(roughnessFactor,.22+.15*grain.g,polish);`,
+        )
+        .replace('#include <metalnessmap_fragment>', 'float metalnessFactor=mix(metal,.83,forged*flake);')
+        .replace(
+          '#include <normal_fragment_maps>',
+          `
+          vec2 slope=texture2D(pitting,st).rg*2.-1.;
+          vec3 dx=dFdx(-vViewPosition), dy=dFdy(-vViewPosition);
+          vec2 du=dFdx(st), dv=dFdy(st);
+          vec3 t=dx*dv.y-dy*du.y, b=dy*du.x-dx*dv.x;
+          float scale=sign(du.x*dv.y-du.y*dv.x)*inversesqrt(max(1.e-14,max(dot(t,t),dot(b,b))));
+          normal=normalize(normal+(t*slope.x+b*slope.y)*scale*(.49+.3*forged-.31*wet-.46*polish));
+          `,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `
+          float rim=1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+          outgoingLight+=(vec3(.068,.084,.111)+diffuseColor.rgb*.14)*rim*rim*(.52+.48*normal.y);
+          #include <opaque_fragment>
+          `,
+        );
+  };
+  return mat;
+}
+const skin = paintedSkin();
 const uniform = weather(new T.MeshStandardMaterial({ vertexColors: true, metalness: 0.08, roughness: 0.74 }));
 const eye = new T.MeshBasicMaterial();
 const deadLens = new T.MeshBasicMaterial({ color: 0x30150e });
@@ -69,7 +153,7 @@ function assembleEnemy(def: EnemyDef) {
   root.add(body);
   contact(root, def.radius * 4.3);
   const rig: AnimRig = {};
-  const paint = weather(skin.clone());
+  const paint = paintedSkin();
   markEnemy(paint, body, root);
   const lens = eye.clone();
   lens.color.setHex(def.eyeColor).multiplyScalar(1.95);

@@ -1,4 +1,5 @@
-import { t, onLanguage, type TextId } from '../i18n';
+import { t } from '../i18n';
+import { lookPanel } from './look-panel';
 import { FrameLog } from './frame-log';
 import type { Game } from '../game/game';
 import { availableAA } from '../render/pipeline';
@@ -182,71 +183,12 @@ export function diagnostics(stage: Stage, input: Input, invalidate: () => void) 
     elapsed = frames = simTicks = peakCpu = cpu = 0;
   }
 
-  // -------------------------------------------------- GTAO tuning panel (F4)
-  interface GtaoParams {
-    intensity: number;
-    radius: number;
-    thickness: number;
-    scale: number;
-  }
-  const GTAO_DEFAULT: GtaoParams = {
-    intensity: 0.9,
-    radius: 0.25,
-    thickness: 1,
-    scale: 1,
-  };
-  const gtaoPanel = document.getElementById('gtao-panel')!;
-  const gtaoParams: GtaoParams = (() => {
-    try {
-      const params = { ...GTAO_DEFAULT };
-      const saved = JSON.parse(localStorage.getItem('alterro-gtao') ?? '{}');
-      for (const k of Object.keys(params) as (keyof GtaoParams)[]) {
-        if (Number.isFinite(saved[k])) params[k] = saved[k];
-      }
-      return params;
-    } catch {
-      return { ...GTAO_DEFAULT };
-    }
-  })();
-  stage.setGtao(gtaoParams);
-  {
-    const title = document.createElement('div');
-    title.id = 'gtao-title';
-    onLanguage(() => (title.textContent = t('debug.title')));
-    gtaoPanel.appendChild(title);
-    const addSlider = (key: keyof GtaoParams, label: TextId, min: number, max: number, step: number) => {
-      const lab = document.createElement('label');
-      const caption = document.createTextNode('');
-      lab.append(caption);
-      onLanguage(() => (caption.textContent = t(label)));
-      const val = document.createElement('span');
-      val.textContent = gtaoParams[key].toFixed(2);
-      lab.appendChild(val);
-      const range = document.createElement('input');
-      range.type = 'range';
-      range.min = String(min);
-      range.max = String(max);
-      range.step = String(step);
-      range.value = String(gtaoParams[key]);
-      range.addEventListener('input', () => {
-        gtaoParams[key] = parseFloat(range.value);
-        val.textContent = gtaoParams[key].toFixed(2);
-        stage.setGtao(gtaoParams);
-        try {
-          localStorage.setItem('alterro-gtao', JSON.stringify(gtaoParams));
-        } catch {
-          /* session only */
-        }
-      });
-      gtaoPanel.appendChild(lab);
-      gtaoPanel.appendChild(range);
-    };
-    addSlider('intensity', 'debug.intensity', 0, 2, 0.05);
-    addSlider('radius', 'debug.radius', 0.05, 1.2, 0.01);
-    addSlider('thickness', 'debug.thickness', 0.1, 4, 0.05);
-    addSlider('scale', 'debug.scale', 0.25, 3, 0.05);
-  }
+  const lighting = lookPanel(stage, invalidate, () => input.release());
   return {
+    navigateLook: lighting.navigate,
+    get inspecting() {
+      return lighting.open;
+    },
     get graphics() {
       return presets[preset].label;
     },
@@ -289,7 +231,8 @@ export function diagnostics(stage: Stage, input: Input, invalidate: () => void) 
     },
     toggle(code: string) {
       if (code === 'F4') {
-        gtaoPanel.classList.toggle('hidden');
+        lighting.toggle();
+        reset();
         return;
       }
       enabled = !enabled;

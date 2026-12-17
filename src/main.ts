@@ -11,6 +11,16 @@ async function launch() {
   document.getElementById('app')!.hidden = false;
   document.getElementById('studio-intro')!.remove();
   await new Promise((resolve) => setTimeout(resolve, 80));
+  // Overlap the two largest surface atlases with model decoding. Use the
+  // same CORS mode as Three's loader so the requests can be reused.
+  for (const href of ['pbr/grain.avif', 'pbr/relief.avif?rev=2']) {
+    const link = document.createElement('link');
+    link.rel = 'preload';
+    link.as = 'image';
+    link.crossOrigin = 'anonymous';
+    link.href = href;
+    document.head.append(link);
+  }
   const { forgeReady } = await import('./render/forge');
   await forgeReady;
   await import('./runtime');

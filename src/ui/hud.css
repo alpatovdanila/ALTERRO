@@ -149,6 +149,9 @@
   font-size: 1.05em;
   letter-spacing: 0.16em;
   color: var(--lens);
+  padding-top: 0.22em;
+  background: linear-gradient(90deg, transparent, #0d0e12da 22%, #0d0e12da 78%, transparent);
+  text-shadow: 0 1px 3px #000;
 }
 .foreman span {
   margin-left: 0.8em;

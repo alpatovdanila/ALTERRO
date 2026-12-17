@@ -420,17 +420,35 @@ export class Particles {
       p.c1.setRGB(0.055, 0.05, 0.045);
       p.drag = 4.5;
       p.spin = this.rand() - 0.5;
-      const hot = this.add.spawn('firefly');
+      const hot = this.add.spawn('filament');
       hot.pos.copy(pos);
-      hot.vel.set(dx * speed, 2 + this.rand() * 5, dz * speed);
-      hot.maxLife = hot.life = 0.4 + this.rand() * 0.56;
-      hot.size0 = 0.046 + this.rand() * 0.07;
+      hot.vel.set(dx * speed * 1.48, 3.2 + this.rand() * 5.2, dz * speed * 1.48);
+      hot.maxLife = hot.life = 0.54 + this.rand() * 0.56;
+      hot.size0 = 0.088 + this.rand() * 0.066;
       hot.size1 = 0.014;
-      hot.c0.setRGB(5, 1.26, 0.13);
-      hot.c1.setRGB(0.4, 0.024, 0.002);
-      hot.drag = 1.8;
+      hot.c0.setRGB(2.4, 1.16, 0.24);
+      hot.c1.setRGB(0.55, 0.045, 0.002);
+      hot.drag = 1.54;
       hot.gravity = -15;
       hot.stretch = true;
+      // Lighter ejecta fan away from each ballistic streak, cooling sooner.
+      // Derive the spread from the parent so no extra sim rolls are consumed.
+      for (let k = -1; k <= 1; k += 2) {
+        const spark = this.add.spawn('filament');
+        spark.pos.copy(pos);
+        spark.vel.copy(hot.vel).multiplyScalar(0.78 + 0.12 * k);
+        spark.vel.x += dz * k * 1.6;
+        spark.vel.z -= dx * k * 1.6;
+        spark.vel.y += 1.5 * Math.sin(a * 3.1 + k);
+        spark.maxLife = spark.life = hot.maxLife * 0.85;
+        spark.size0 = hot.size0 * 0.6;
+        spark.size1 = 0.008;
+        spark.c0.copy(hot.c0);
+        spark.c1.copy(hot.c1);
+        spark.drag = 2.1;
+        spark.gravity = -13;
+        spark.stretch = true;
+      }
     }
   }
 

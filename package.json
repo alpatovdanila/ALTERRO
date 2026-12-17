@@ -20,6 +20,12 @@
     "test:touch": "node tools/check-touch.mjs",
     "test:gamepad": "node tools/check-gamepad.mjs",
     "test:geometry": "node tools/check-geometry.mjs",
+    "test:actors": "node tools/check-actors.mjs",
+    "test:lighting": "node tools/check-lighting.mjs",
+    "test:look": "node tools/check-look.mjs",
+    "test:shadows": "node tools/check-shadow-cache.mjs",
+    "test:scenery": "node tools/check-scenery.mjs",
+    "test:hull": "node tools/check-hull.mjs",
     "test:profile": "node tools/profile.mjs",
     "test:performance": "node tools/performance.mjs"
   },

@@ -2,6 +2,7 @@ import { checkModels, limits } from './budgets.mjs';
 import { orbit } from './orbit.mjs';
 import { armorTrim } from './armor.mjs';
 import { interiors } from './interiors.mjs';
+import { grain } from './grain.mjs';
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -171,7 +172,7 @@ function activeIndices(prim) {
 
 // Preserve rig nodes, mesh splits, named materials and vertex paint.
 // No decimation. Compression happens only after the Blender export.
-async function models() {
+async function models(props = false) {
   const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
     'draco3d.encoder': await draco.createEncoderModule(),
     'draco3d.decoder': await draco.createDecoderModule(),
@@ -195,7 +196,7 @@ async function models() {
   };
   const stats = new Map(),
     pending = [];
-  for (const name of ['forge', 'marine', 'grafted', 'salvage']) {
+  for (const name of props ? ['aftermath'] : ['forge', 'marine', 'grafted', 'salvage']) {
     const doc = await io.read(join(source, 'models', name + '.glb'));
     const original = signature(doc, true);
     doc
@@ -222,10 +223,10 @@ async function models() {
     }
     pending.push(['models/' + name + '.draco.glb', data]);
   }
-  const checked = checkModels(Object.fromEntries(stats));
+  const checked = checkModels(Object.fromEntries(stats), props ? 'props' : 'original');
   for (const [asset, count] of Object.entries(checked))
     console.log(asset, count, '/', limits[asset]);
-  pending.push(['models/armor.webp', await armorTrim()]);
+  if (!props) pending.push(['models/armor.webp', await armorTrim()]);
   await Promise.all(pending.map(([name, bytes]) => save(name, bytes)));
 }
 
@@ -236,7 +237,9 @@ const jobs = {
   textures,
   sprites,
   models,
+  props: () => models(true),
   interiors: () => interiors(save),
+  grain: () => grain(save),
 };
 const selected = process.argv.slice(2);
 await Promise.all((selected.length ? selected : Object.keys(jobs)).map((key) => jobs[key]()));

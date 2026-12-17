@@ -67,12 +67,13 @@ export class Hangar {
           halo(this.root, 0x68bbff, x, 1.7, z + w + 0.05, 0.48, 0.21, 8);
         }
       }
+      // Keep the entire bundle behind the glow and drifting haze at z >= -1.
       for (let j = 0; j < 6; j++) {
         const cable = new T.CatmullRomCurve3([
           new T.Vector3(sign * (0.5 + j * 0.21), 3.7, -1.25),
-          new T.Vector3(sign * (1.3 + j * 0.082), 2.08, -1.04),
-          new T.Vector3(sign * (1.15 + j * 0.08), 0.86, -0.87),
-          new T.Vector3(sign * (2 + j * 0.21), 0.08, -0.34),
+          new T.Vector3(sign * (1.3 + j * 0.082), 2.08, -1.12),
+          new T.Vector3(sign * (1.2 + j * 0.084), 0.86, -1.1),
+          new T.Vector3(sign * (1.66 + j * 0.23), 0.08, -1.08),
         ]);
         part(bay, new T.TubeGeometry(cable, 24, 0.02 + j * 0.002, 6, false), j % 2 ? black : steel, 0, 0, 0);
       }

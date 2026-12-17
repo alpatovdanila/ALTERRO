@@ -104,6 +104,7 @@ export function showStart(
         <div class="subtitle"><b>${h('menu.tag')}</b><i></i>${h('menu.game')}</div>
         <p class="mission">${h('menu.mission')}</p>
     </header>
+    <small class="build-number">${h('menu.build', { number: import.meta.env.BUILD_NUMBER })}</small>
     <section class="loadout console">
       <header class="armoury">${crest} <h1>${h('menu.loadout')}</h1>${languageButton()}
         <button class="btn" id="settings-btn">${sign('settings')}${h('settings.title')}</button>

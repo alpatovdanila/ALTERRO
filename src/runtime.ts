@@ -1,7 +1,7 @@
 import { t } from './i18n';
 import { finishModelLoading } from './render/models';
 import { Motion } from './render/motion';
-import { FirstPerson } from './render/first-person';
+import { PlayerCamera } from './render/player-camera';
 import type { Difficulty } from './data/difficulty';
 import { graftedReady } from './render/grafted';
 import { Input } from './core/input';
@@ -29,7 +29,8 @@ type Mode = 'loading' | 'menu' | 'active' | 'pause' | 'upgrade' | 'crossing' | '
 const screen = document.getElementById('screen')!;
 const fade = document.getElementById('fx-fade')!;
 const stage = new Stage(document.getElementById('canvas-host')!);
-const fpsPreview = new URLSearchParams(location.search).has('fps');
+const query = new URLSearchParams(location.search);
+const cameraMode = query.has('ots') ? 'ots' : query.has('fps') ? 'fps' : null;
 const rng = new Rng(0x5eed);
 const gore = new Gore(stage.scene, () => rng.next());
 const particles = new Particles(stage, () => rng.next());
@@ -48,7 +49,6 @@ const invalidate = () => {
   needsDraw = true;
 };
 window.addEventListener('resize', invalidate);
-document.getElementById('gtao-panel')!.addEventListener('input', invalidate);
 
 // Only this state transition owns pause and screen lifetimes. Inputs that
 // picked an option must not also activate a charged relic on the same tick.
@@ -57,7 +57,7 @@ function enter(next: Mode) {
   if (mode === 'pause') sfx.setMuted(!foreground);
   mode = next;
   input.touch.playing(mode === 'active');
-  stage.firstPerson?.playing(mode === 'active');
+  stage.playerCamera?.playing(mode === 'active');
   invalidate();
   motion.reset();
   clearScreen();
@@ -68,8 +68,8 @@ function enter(next: Mode) {
 }
 
 function leaveRun() {
-  stage.firstPerson?.dispose();
-  stage.firstPerson = undefined;
+  stage.playerCamera?.dispose();
+  stage.playerCamera = undefined;
   run?.destroy();
   run = null;
   particles.clear();
@@ -95,7 +95,7 @@ function begin(
   seed = crypto.getRandomValues(new Uint32Array(1))[0],
 ) {
   leaveRun();
-  if (fpsPreview) stage.firstPerson = new FirstPerson(stage.camera, stage.renderer.domElement);
+  if (cameraMode) stage.playerCamera = new PlayerCamera(cameraMode, stage.camera, stage.renderer.domElement);
   sfx.unlock();
   sfx.setMusicMode('normal');
   const g: Game = new Game(
@@ -217,7 +217,7 @@ function backOrPause() {
 
 function poll() {
   if (!foreground) return;
-  const menu = !!screen.childElementCount && !screen.inert;
+  const menu = monitor.inspecting || (!!screen.childElementCount && !screen.inert);
   input.pollGamepad(menu);
   const pad = input.lastInput === 'gamepad';
   document.body.classList.toggle('using-gamepad', pad);
@@ -229,6 +229,11 @@ function poll() {
   // One edge belongs to one screen. Resume, choose or back must never
   // activate a charged ability or press the first item on the next screen.
   if (menu || run?.over || mode !== 'active') input.consumeUltimate();
+  if (monitor.inspecting) {
+    if (back || start) monitor.toggle('F4');
+    else if (nav || confirm) monitor.navigateLook(nav?.x ?? 0, nav?.z ?? 0, confirm);
+    return;
+  }
   if (start && (mode === 'active' || mode === 'pause')) {
     togglePause();
     return;
@@ -265,6 +270,7 @@ window.addEventListener('keydown', (e) => {
   if (!foreground) return;
   if (e.code === 'F3' || e.code === 'F4') {
     e.preventDefault();
+    if (mode === 'loading') return;
     if (!e.repeat) {
       if (e.code === 'F3' && e.shiftKey && monitor.enabled) monitor.saveLog();
       else monitor.toggle(e.code);
@@ -284,7 +290,7 @@ window.addEventListener('gamepadconnected', () => hud.announce(t('input.plugged'
 window.addEventListener('gamepaddisconnected', () => hud.announce(t('input.unplugged')));
 
 function tick(interpolate: boolean) {
-  if (!foreground) return;
+  if (!foreground || monitor.inspecting) return;
   if (mode === 'crossing' && run) {
     crossing -= STEP;
     if (crossing > 0) return;
@@ -313,6 +319,16 @@ function render() {
   if (g) hud.radar.update(g);
 }
 const loop = new Loop(tick, poll, (start, steps, alpha, elapsed) => {
+  // An inspection uses one stationary simulation state. Redraw only on
+  // edits so a phone is not rendering a paused screen between gestures.
+  if (monitor.inspecting) {
+    if (foreground && needsDraw) {
+      needsDraw = false;
+      drawDelay = 0;
+      render();
+    }
+    return;
+  }
   // CSS handles cards, fades and pause screens. Leave the last composited
   // world frame in place until the scene changes or its viewport is resized.
   if (!foreground || (!needsDraw && mode !== 'active' && mode !== 'menu')) return;

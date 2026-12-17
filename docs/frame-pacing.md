@@ -4,8 +4,8 @@ Choose a quality preset in Settings before a run or while paused. A fresh browse
 
 | Quality | World pixel budget | Output pixel budget | Shadows | Ambient occlusion |
 | --- | --- | --- | --- | --- |
-| Balanced · Баланс | Canvas | Canvas | Dynamic 2048² | On |
-| Performance · Скорость | 2560 × 1440 | Canvas | Dynamic 2048² | On |
+| Balanced · Баланс | Canvas | Canvas | Cached scenery + live 2048² | On |
+| Performance · Скорость | 2560 × 1440 | Canvas | Cached scenery + live 2048² | On |
 | Lite · Лёгкий | 1920 × 1080 | 1920 × 1080 | Static 1024² | Off |
 | Mobile · Мобильный | 1280 × 720 | 1280 × 720 | Static 1024² | Off |
 
@@ -15,11 +15,59 @@ The simulation runs at 60 Hz. Desktop renders every browser frame. On touch devi
 
 On touch devices the camera rises to 1.12× its normal height in portrait (19.656 units) and returns to 17.55 in landscape. The desktop camera stays at 15.18. Rotation changes the view independently of graphics settings.
 
-Add `?fps` to the game URL to try the experimental first-person camera during a run. Drag with the mouse or swipe in the upper half of the touch screen to look around. Movement follows the view, and the suit still fires automatically. Remove the parameter and reload to return to the overhead camera.
+Add `?ots` to the game URL for a view over the suit's right shoulder or `?fps` for first person. The shoulder camera pulls in near walls and cover. Both views use mouse drag or swipes in the upper half of the touch screen to look around. Movement follows the view, and the suit still fires automatically. Remove the parameter and reload to return to the overhead camera.
 
-On Lite and Mobile, the directional shadow map updates on room entry or when switching from dynamic shadows. Moving actors keep their contact shadows. Doors, loose props, breakables and animated machinery are excluded from the fixed map. The 21 cached floor masks use 576 × 720 per layout instead of 1152 × 1440. Including mipmaps, their estimated RGBA8 footprint falls from 177 to 44 MiB. Switching between mask sizes releases the old cache and repaints layouts as they are visited.
+On Lite and Mobile, the directional shadow map updates on room entry, when switching from dynamic shadows or when the light angle changes. Moving actors keep their contact shadows. Doors, loose props, breakables and animated machinery are excluded from the fixed map. The 21 cached floor masks use 576 × 720 per layout instead of 1152 × 1440. Including mipmaps, their estimated RGBA8 footprint falls from 177 to 44 MiB. Switching between mask sizes releases the old cache and repaints layouts as they are visited.
+
+On Performance and Balanced the renderer caches the current room’s fixed casters. It restores the packed depth and the depth buffer before drawing moving shadows. This avoids submitting scenery twice on warm frames at the cost of one additional 2048² target (about 32 MiB) and a copy each frame. Incompatible shadow targets fall back to the standard Three.js pass. Switching to Lite or Mobile frees the extra target. Run `npm run test:shadows` to compare depth and colour against that standard pass in all 15 rooms.
+
+F4 opens the lighting comparison panel. A and B share the same room layout, fixtures and camera. A uses the original light gains. B starts with ambient light off, sky and environment at 30%, direct light at 125% and material highlights at 100%. Shadow depth below 1 reduces the projected shadow. Above 1 it cuts more bounce where the key is blocked. GTAO is a separate screen-space effect. The panel disables those controls when the preset has GTAO off.
+
+## Comparing v3 and v3.5
+
+Use a new output directory for each snapshot. Run the following in PowerShell from the repository root with dependencies installed and Chrome available.
+
+```powershell
+$env:BENCH_DIR = 'shots/performance-' + (Get-Date -Format yyyyMMdd-HHmmss)
+node tools/compare-performance.mjs --snapshot portrait/mobile portrait/light portrait/performance portrait/balanced landscape/mobile portrait/mobile/2 desktop/performance desktop/balanced
+node tools/compare-memory.mjs
+node tools/report-performance.mjs
+```
+
+Open `index.html` in the output directory. To resume an interrupted run, keep the same directory and omit `--snapshot`. The two trees contain the game files from the local v3 commit and the current working tree, including uncommitted art. The tests use the same local dependencies. Keep other GPU workloads idle. A repeat such as `portrait/mobile/2` reverses the order of the builds.
+
+Each round runs Hard with seed 724, Run and gun and Weapon overcharge. It samples three seconds per room, including forced barrel detonations and ability triggers. A fresh browser runs each version with audio and anti-aliasing off. The phone profiles use a touch viewport, DPR 3 and a 4× CPU slowdown after loading. The GPU remains the host GPU. Treat this as a same-machine comparison. Memory figures count requested WebGL storage and exclude driver overhead, CPU-side copies and browser memory. Verify sustained play on physical phones before drawing conclusions about heat, power use or frame pacing on a mobile GPU.
 
 When the browser supports parallel shader compilation, startup queues the room materials before drawing each layout. The real warmup draws are retained for texture uploads, effects and shadow variants.
+
+### Results on 17 December 2026
+
+The comparison used v3 commit `9e88d2d` and the v3.5 lighting revision on a Ryzen 7 7700 and RTX 5070 Ti. Each entry reads v3 → v3.5. The phone viewport was 390 × 844 or its landscape rotation. The desktop viewport was 2560 × 1440 at DPR 1.5. Performance rendered the world at 1440p and Balanced at 2160p on desktop. Portrait Mobile combines two rounds in opposite order. The other setups each had one round. The p99 column gives the interval between consecutive render starts at the 99th percentile. Lower is better.
+
+| Setup | Rendered frames/s | p99 interval (ms) | Menu ready (s) |
+| --- | ---: | ---: | ---: |
+| Portrait Mobile | 52.83 → 52.29 | 25.5 → 28.2 | 8.56 → 10.52 |
+| Portrait Lite | 53.13 → 52.84 | 23.6 → 25.7 | 9.10 → 10.61 |
+| Portrait Performance | 52.68 → 52.62 | 27.6 → 27.2 | 9.01 → 10.89 |
+| Portrait Balanced | 52.89 → 52.54 | 25.2 → 27.3 | 9.07 → 11.36 |
+| Landscape Mobile | 52.78 → 52.66 | 25.4 → 25.6 | 8.93 → 10.92 |
+| Desktop Performance | 159.95 → 158.44 | 7.0 → 9.9 | 9.67 → 13.31 |
+| Desktop Balanced | 139.52 → 144.79 | 17.1 → 13.6 | 10.05 → 10.62 |
+
+These are short captures. Differences between runs can be larger than differences between builds. In the second portrait Mobile run, 19 of the 22 intervals longer than 33.4 ms on v3.5 occurred in the Mess Hall. The spike occurred with fewer draws than in the first run, so draw count alone does not explain it. The table retains this run. After this comparison we grouped fixed furniture and tableware by half-room to reduce submission work while preserving the original geometry, shadow casters and breakable cups.
+
+### Mobile retest after batching
+
+We repeated Mobile with fresh snapshots and two pairs per orientation. Each orientation ran once in each order. The table pools the two rounds. The preset and script were unchanged. Both builds ran slower in the later landscape trials, so compare builds within this table.
+
+| Mobile | Rendered frames/s | p99 interval (ms) | Frames over 33.4 ms | Menu ready (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Portrait | 52.12 → 51.88 | 27.8 → 31.6 | 0.15% → 0.49% | 9.51 → 11.21 |
+| Landscape | 47.63 → 46.58 | 35.7 → 39.0 | 1.85% → 3.85% | 9.83 → 13.15 |
+
+Across the two v3.5 portrait rounds the Mess Hall recorded one slow interval, down from 20 in the earlier pair. Other rooms still hit slow frames. Landscape showed the larger regression. A 182.7 ms interval near the end of room 2 in the first v3.5 landscape run was retained. In the reverse order, the longest v3.5 interval was 54.3 ms. No new shaders compiled or visual assets loaded during the measured runs. The local menu timings include the studio intro and warmup.
+
+The Mobile storage probe measured 284.58 MiB in v3 and 289.83 MiB in the retest. Single-channel skylight masks and two-channel occlusion, roughness and oxide maps save about 35 MiB of requested storage against the first v3.5 revision at the same resolution. On Performance and Balanced, the final cache test avoided 45% of the directional shadow draws across the 15 room samples.
 
 ## Rendering workload
 

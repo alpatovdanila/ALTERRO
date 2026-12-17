@@ -5,8 +5,12 @@ import { Ascension } from './ascension';
 import { Salvo } from './salvo';
 import { Detonations } from './detonations';
 import { setAperture } from './skylight';
-import { assignPool, rigFor, supply } from './lighting';
-import { weatherParts } from './patina';
+import { applyDepthLighting, assignPool, rigFor, supply } from './lighting';
+import { activeLook } from './depth-look';
+import { StaticShadows } from './static-shadows';
+import { Beams } from './beams';
+import { paintedCasting, weatherParts } from './patina';
+import { hullFor } from './hull';
 import { instrumentClock } from './instruments';
 import { reservations } from './aftermath';
 import { deck as floorGrid } from './forge';
@@ -14,7 +18,7 @@ import { Surfaces } from './surfaces';
 import { detailRoom } from './scenery';
 import { gardenPlayer } from './orangery';
 import { Hangar } from './hangar';
-import type { FirstPerson } from './first-person';
+import type { PlayerCamera } from './player-camera';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Pipeline, FX_LAYER, type AntiAlias } from './pipeline';
@@ -84,7 +88,7 @@ export class Stage {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
-  firstPerson?: FirstPerson;
+  playerCamera?: PlayerCamera;
   private pipeline: Pipeline;
   private preset = 'performance';
   private antialias: AntiAlias = 'off';
@@ -96,6 +100,8 @@ export class Stage {
     return this.pipeline.worldSize;
   }
 
+  private readonly sceneryShadows = new StaticShadows();
+
   private get staticShadows() {
     return this.preset === 'light' || this.preset === 'mobile';
   }
@@ -103,6 +109,7 @@ export class Stage {
   setPreset(name: string, antialias = this.antialias) {
     this.preset = name;
     const light = this.staticShadows;
+    if (light) this.sceneryShadows.dispose();
     this.surface.setLite(light);
     this.antialias = antialias;
     const w = Math.max(innerWidth, 1);
@@ -147,6 +154,7 @@ export class Stage {
   }
 
   private ambient: THREE.AmbientLight;
+  private beams: Beams;
   private hemi: THREE.HemisphereLight;
   private key: THREE.DirectionalLight;
   private muzzle: THREE.PointLight;
@@ -160,6 +168,8 @@ export class Stage {
   private surface = new Surfaces();
   private details?: ReturnType<typeof detailRoom>;
   private floorMat!: THREE.MeshStandardMaterial;
+  private readonly rectangularDeck = floorGrid(ARENA_W, ARENA_D);
+  private floor!: THREE.Mesh;
   private doorSlab!: THREE.Mesh;
   private doorFrameMat!: THREE.MeshStandardMaterial;
   private doorGlow!: THREE.PointLight;
@@ -197,6 +207,7 @@ export class Stage {
   private lightPool: THREE.PointLight[] = [];
   private rig = rigFor(1);
   private parked: THREE.PointLight[] = [];
+  private suitLight?: THREE.PointLight;
   private lightingFor?: THREE.Object3D;
   private doorTravel = 0;
   private gateOpen = false;
@@ -255,10 +266,31 @@ export class Stage {
     };
     if (active !== this.scene) active.traverse(count);
     this.shellGroup?.traverse(count);
+    // Keep street lighting on the actual luminaires. The pavement
+    // placement pass can slide a post to clear a wreck or a doorway.
+    const street = this.rig.room === 1 && active === this.roomGroup;
+    const lamps = street ? active.getObjectsByProperty('name', 'StreetLamp') : [];
     this.parked.forEach((p, i) => {
       p.visible = i >= used;
-      assignPool(p, this.hangar.root.parent ? undefined : this.rig.pools[i - used]);
+      assignPool(p, this.hangar.root.parent || street ? undefined : this.rig.pools[i - used]);
+      const lamp = lamps[i - used];
+      if (lamp) {
+        p.position.set(1.44, 2.95, 0).applyQuaternion(lamp.quaternion).add(lamp.position);
+        p.color.setHex(0xffcb88);
+        p.intensity = 24;
+        p.distance = 7.5;
+        p.decay = 2;
+      }
     });
+    // Both blackout plans leave a spare lamp. Limit its reach to the suit
+    // and the immediate floor so the player's feet stay legible in a dip.
+    this.suitLight = this.rig.blackout && active === this.roomGroup ? this.parked[used] : undefined;
+    if (this.suitLight) {
+      this.suitLight.color.setHex(0xc8eeff);
+      this.suitLight.intensity = 5.2;
+      this.suitLight.distance = 3.3;
+      this.suitLight.decay = 2;
+    }
   }
 
   private trauma = 0;
@@ -301,7 +333,7 @@ export class Stage {
     this.scene.matrixWorldAutoUpdate = false;
     this.effects = new Effects(this.scene, this.effectClock);
     this.bolts = new Bolts(this.scene);
-    this.blasts = new Detonations(this.scene, this.effectClock);
+    this.blasts = new Detonations(this.scene, this.effectClock, this.effects.marine);
     this.scene.background = new THREE.Color(0x08080a);
     this.scene.fog = new THREE.FogExp2(0x0a0908, 0.011);
 
@@ -369,7 +401,8 @@ export class Stage {
     this.buildArena();
     this.initFog();
 
-    this.pipeline = new Pipeline(this.renderer, this.scene, this.camera, this.effects.backdrop);
+    this.beams = new Beams(this.scene);
+    this.pipeline = new Pipeline(this.renderer, this.scene, this.camera, this.beams, this.effects.backdrop);
     this.ascension = new Ascension(this.scene, this.effectClock);
     this.salvo = new Salvo(this.scene);
     this.tagLightsForFx();
@@ -378,7 +411,7 @@ export class Stage {
       const w = Math.max(window.innerWidth, 1);
       const h = Math.max(window.innerHeight, 1);
       this.camera.aspect = w / h;
-      if (this.firstPerson) this.firstPerson.resize();
+      if (this.playerCamera) this.playerCamera.resize();
       else this.camera.updateProjectionMatrix();
       this.setPreset(this.preset);
     });
@@ -404,7 +437,7 @@ export class Stage {
       metalness: 0.45,
     });
     this.surface.bind(this.floorMat);
-    const floor = new THREE.Mesh(floorGrid(ARENA_W, ARENA_D), this.floorMat);
+    const floor = (this.floor = new THREE.Mesh(this.rectangularDeck, this.floorMat));
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     g.add(floor);
@@ -477,7 +510,7 @@ export class Stage {
         rk.rotation.set(rng.next() * 3, rng.next() * 3, rng.next() * 3);
         rk.castShadow = true;
         rk.receiveShadow = true;
-        g.add(rk);
+        if (zone.doorStyle === 'airlock' || Math.abs(z) > 17.5) g.add(rk);
       };
       const placeTree = (x: number, z: number) => {
         const wood = texturedStd('rock', 0x2b2018, 0.95, 0, 2.5);
@@ -486,14 +519,21 @@ export class Stage {
         trunk.position.set(x, h / 2, z);
         trunk.rotation.z = rng.range(-0.15, 0.15);
         trunk.castShadow = true;
-        g.add(trunk);
+        const keep = Math.abs(z) > 16.9 ||
+          (zone.doorStyle === 'airlock' && Math.abs(z-Math.sign(x)*4.6)>4.32);
+        if (keep) g.add(trunk);
         for (let b = 0; b < rng.int(2, 4); b++) {
           const bl = rng.range(0.7, 1.5);
           const branch = new THREE.Mesh(spindleGeo(0.025, 0.05, bl, 5), wood);
-          branch.position.set(x + rng.range(-0.3, 0.3), h * rng.range(0.5, 0.9), z + rng.range(-0.3, 0.3));
-          branch.rotation.set(rng.range(-0.6, 0.6), rng.next() * 6.28, rng.range(0.7, 1.5));
+          // Root the branch on the tilted trunk. Preserve the layout seed.
+          const azimuth = rng.range(-0.3, 0.3);
+          const joint = h * rng.range(0, 0.4);
+          const lean = rng.range(-0.15, 0.15);
+          branch.rotation.set(rng.range(-0.6, 0.6), rng.next() * 6.28 + azimuth, rng.range(0.7, 1.32) + lean, 'YXZ');
+          branch.position.set(0, joint, 0).applyQuaternion(trunk.quaternion).add(trunk.position);
+          branch.translateY(bl / 2);
           branch.castShadow = true;
-          g.add(branch);
+          if (keep) g.add(branch);
         }
       };
       // perimeter: rocks + the dead orchard, just outside the play bounds
@@ -541,42 +581,52 @@ export class Stage {
       m.receiveShadow = true;
       g.add(m);
     };
-    mkWall((ARENA_W - doorW) / 2 + t, t, -(doorW / 2 + (ARENA_W - doorW) / 4 + t / 2), -HD - t / 2);
-    mkWall((ARENA_W - doorW) / 2 + t, t, doorW / 2 + (ARENA_W - doorW) / 4 + t / 2, -HD - t / 2);
-    mkWall(ARENA_W + t * 2, t, 0, HD + t / 2);
-    if (zone.hullBreach) {
-      mkWall(t, 9 + t, -HW - t / 2, -10.5 - t / 2);
-      mkWall(t, 15 + t, -HW - t / 2, 7.5 + t / 2);
-    } else mkWall(t, ARENA_D + t * 2, -HW - t / 2, 0);
-    mkWall(t, ARENA_D + t * 2, HW + t / 2, 0);
+    const hull = hullFor(this.rig.room);
+    const north = hull?.north ?? -t, south = hull?.south ?? -t;
+    const front = (ARENA_W - doorW) / 2 - north;
+    for (const side of [-1, 1]) {
+      mkWall(front, t, side * (doorW + front) / 2, -HD - t / 2);
+      if (zone.hullBreach && side < 0) {
+        mkWall(t, 9 + t, -HW - t / 2, -10.5 - t / 2);
+        mkWall(t, 15 + t, -HW - t / 2, 7.5 + t / 2);
+      } else mkWall(t, ARENA_D - north - south, side * (HW + t / 2), (north - south) / 2);
+    }
+    if (hull) {
+      const shell = new THREE.Mesh(hull.wall, paintedCasting());
+      shell.castShadow = shell.receiveShadow = true;
+      g.add(shell);
+    } else mkWall(ARENA_W + t * 2, t, 0, HD + t / 2);
 
     // corner work lights (mid-wall pair cut — four cover the room, and every
     // extra point light taxes every lit fragment on screen). Some zones kill
     // them entirely, as on the control deck with its ceiling diffusers.
+    const inset = hull?.lampInset ?? 1.2;
     const corners: [number, number][] = zone.noCornerLights
       ? []
       : [
-          [-HW + 1.2, -HD + 1.2],
-          [HW - 1.2, -HD + 1.2],
-          [-HW + 1.2, HD - 1.2],
-          [HW - 1.2, HD - 1.2],
+          [-HW + inset, -HD + inset],
+          [HW - inset, -HD + inset],
+          [-HW + inset, HD - inset],
+          [HW - inset, HD - inset],
         ];
     for (let i = 0; i < corners.length; i++) {
       const [x, z] = corners[i];
+      // Short bollards follow the reactor's cutaway sill at the camera end.
+      const height = hull && z > 0 ? 1.05 : 2.4;
       // interiors run brighter: the work lights actually work
       const light = new THREE.PointLight(zone.accent, 25, 13, 1.7);
-      light.position.set(x, 2.4, z);
+      light.position.set(x, height, z);
       g.add(light);
       const post = new THREE.Mesh(
-        plateGeo(0.18, 2.4, 0.18),
+        plateGeo(0.18, height, 0.18),
         new THREE.MeshStandardMaterial({ color: 0x1a1b1f, roughness: 0.8, metalness: 0.6 }),
       );
-      post.position.set(x, 1.2, z);
+      post.position.set(x, height / 2, z);
       post.castShadow = true;
       g.add(post);
       const lampMat = new THREE.MeshBasicMaterial({ color: zone.lamp });
       const lamp = new THREE.Mesh(plateGeo(0.3, 0.22, 0.3), lampMat);
-      lamp.position.set(x, 2.45, z);
+      lamp.position.set(x, height + 0.05, z);
       g.add(lamp);
       this.cornerLights.push({ light, lamp: lampMat, base: 25, phase: i * 1.7 });
     }
@@ -895,6 +945,8 @@ export class Stage {
     if (this.roomGroup) this.scene.remove(this.roomGroup);
     if (this.shellGroup) this.scene.remove(this.shellGroup);
     const zone = zoneForRoom(opts.room);
+    const hull = hullFor(opts.room);
+    this.floor.geometry = hull?.deck ?? this.rectangularDeck;
 
     // surfaces
     const fset = this.floorSets[zone.floorTex];
@@ -924,8 +976,9 @@ export class Stage {
     this.zoneFloorTint = this.floorMat.color.getHex();
 
     this.lampColor.setHex(zone.lamp);
-    this.mist.uniforms.thickness.value = [3, 8, 10, 11, 12].includes(opts.room) ? 1.14 : 0.62;
-    this.mist.uniforms.tint.value.setHex(zone.outdoor ? 0x888077 : opts.room === 8 ? 0x67877b : 0x657584);
+    this.rig = rigFor(opts.room);
+    this.mist.uniforms.thickness.value = [8, 11, 12].includes(opts.room) ? 0.98 : 0.62;
+    this.mist.uniforms.tint.value.setHex(this.rig.sky).multiplyScalar(this.rig.blackout ? 0.16 : 0.39);
     this.seedFog(rng, zone.fogSheets ?? (zone.floorTex === 'ground' ? 1.5 : 1));
 
     const wset = this.wallSets[zone.wallTex];
@@ -940,7 +993,7 @@ export class Stage {
     // perimeter + themed door (open horizon outdoors, bulkheads indoors)
     this.skirtMat.color.setHex(zone.floorTint).multiplyScalar(1.32);
 
-    this.rig = rigFor(opts.room);
+    this.beams.setRoom(this.rig);
     const { color, strength, fill, x, z } = this.rig;
     this.key.color.setHex(color);
     this.key.intensity = this.keyStrength = strength;
@@ -959,6 +1012,7 @@ export class Stage {
     if (cached) {
       const build = cached();
       this.surface.stamp(opts.room, zone, build, key);
+      if (hull) build.colliders.push(...hull.cover);
       return build;
     }
     this.roomGroup = new THREE.Group();
@@ -970,6 +1024,7 @@ export class Stage {
     this.pistons = [];
     this.vents = [];
     this.buildShell(zone, rng);
+    this.beams.mount(this.roomGroup);
     const fx: FxReg = {
       blink: (mat, on, off, speed, phase = 0) =>
         this.blinks.push({ mat, on: new THREE.Color(on), off: new THREE.Color(off), speed, phase }),
@@ -996,7 +1051,9 @@ export class Stage {
     this.freezeStaticMatrices(build);
     const restore = this.cacheLayout(build, key);
     this.layouts.set(key, restore);
-    return restore();
+    const active = restore();
+    if (hull) active.colliders.push(...hull.cover);
+    return active;
   }
 
   // Compose fixed transforms once. Animated parents still propagate their
@@ -1072,7 +1129,7 @@ export class Stage {
     this.trauma = Math.min(1, Math.max(this.trauma, amount) + 0.18 * Math.min(this.trauma, amount));
   }
 
-  /** live GTAO tuning (F4 dev panel): blend intensity + material params */
+  /** GTAO controls in the F4 lighting panel. */
   setGtao(p: { intensity?: number; radius?: number; thickness?: number; scale?: number }) {
     if (p.intensity !== undefined) this.gtao.blendIntensity = p.intensity;
     const mat: Record<string, number> = {};
@@ -1198,7 +1255,7 @@ export class Stage {
     // together, keeping the rest of the room steady during a power dip.
     for (const c of this.cornerLights) {
       const power = supply(now, c.phase + this.rig.room);
-      c.light.intensity = c.base * power;
+      c.light.intensity = c.base * power * (this.rig.blackout ? 0.39 : 1);
       c.lamp.color.copy(this.lampColor).multiplyScalar(power);
     }
     for (let i = 0; i < this.parked.length; i++) {
@@ -1219,7 +1276,8 @@ export class Stage {
       }
     }
     for (const pl of this.pulseLights) {
-      pl.light.intensity = Math.max(0, pl.base + Math.sin(now * pl.speed + pl.phase) * pl.amp);
+      const watts = Math.max(0, pl.base + Math.sin(now * pl.speed + pl.phase) * pl.amp);
+      pl.light.intensity = this.rig.blackout ? watts * 0.49 : watts;
     }
     for (const sp of this.spins) {
       const angle = sp.speed * dt;
@@ -1282,7 +1340,7 @@ export class Stage {
     this.trauma = Math.max(0, this.trauma - dt * 2.6);
     const sh = this.trauma * 0.19;
     const t = this.elapsed;
-    if (this.firstPerson) return this.firstPerson.update(playerX, playerZ, sh * Math.cos(t * 72));
+    if (this.playerCamera) return this.playerCamera.update(dt, playerX, playerZ, sh * Math.cos(t * 72));
     const edge = playerX / (ARENA_W / 2);
     const width = THREE.MathUtils.clamp((this.camera.aspect - 0.6) * 0.19, 0, 0.32);
     const camX = playerX * (0.985 - width * edge * edge);
@@ -1309,6 +1367,9 @@ export class Stage {
     this.resetEffects();
     this.fogMesh.count = 0;
     setAperture(0);
+    this.beams.setRoom();
+    this.hemi.color.setHex(0x91bde5);
+    this.hemi.groundColor.setHex(0x5e4435);
     this.scene.environmentIntensity = 0.27;
     this.key.intensity = this.keyStrength = 3.2;
     this.key.position.set(-13, 16, -3);
@@ -1337,8 +1398,8 @@ export class Stage {
   /** world → screen-space pixels (for DOM targeting overlays) */
   toScreen(x: number, y: number, z: number): { x: number; y: number } {
     tmpV.set(x, y, z).project(this.camera);
-    // Targets behind the visor would otherwise mirror onto the forward view.
-    if (this.firstPerson && !(tmpV.z >= -1 && tmpV.z <= 1)) return { x: -innerWidth, y: -innerHeight };
+    // Targets behind the camera would otherwise mirror onto the forward view.
+    if (this.playerCamera && !(tmpV.z >= -1 && tmpV.z <= 1)) return { x: -innerWidth, y: -innerHeight };
     return {
       x: (tmpV.x * 0.5 + 0.5) * window.innerWidth,
       y: (-tmpV.y * 0.5 + 0.5) * window.innerHeight,
@@ -1349,8 +1410,8 @@ export class Stage {
     return THREE.MathUtils.clamp(z - 1.55, -ARENA_D / 2 + 2.6, ARENA_D / 2 - 4.3);
   }
 
-  snapCamera(playerZ: number) {
-    this.firstPerson?.reset();
+  snapCamera(playerZ: number, cover?: RoomBuild['colliders']) {
+    this.playerCamera?.reset(cover);
     this.camFocusZ = this.focusFor(playerZ);
   }
 
@@ -1372,13 +1433,23 @@ export class Stage {
     this.salvo.sample(delay);
     if (this.belts) for (const belt of this.belts) belt.draw(delay);
     this.matchLights();
+    applyDepthLighting(this.key, this.hemi, this.scene, this.roomGroup ? this.rig : null);
+    this.beams.sample(this.effectClock.value);
+    if (this.suitLight) {
+      const { x, z } = this.effects.marine.value;
+      this.suitLight.position.set(x - 0.39, 2.62, z + 0.54);
+    }
     this.scene.updateMatrixWorld();
     this.bolts.draw(this.camera);
     this.renderer.info.reset();
     const shadow = this.key.shadow;
     if (this.hangar.root.parent) shadow.needsUpdate = false;
+    else if (!this.staticShadows && this.roomGroup)
+      return this.sceneryShadows.render(
+        this.renderer, this.key, this.roomGroup, this.fixedCasters, () => this.drawLit(),
+      );
     else if (!this.staticShadows) shadow.needsUpdate = true;
-    if (!shadow.needsUpdate || !this.staticShadows) return this.pipeline.render(this.trauma);
+    if (!shadow.needsUpdate || !this.staticShadows) return this.drawLit();
 
     // Bake only the fixed scenery on entry to Lite/Mobile or a different layout.
     // Actors retain their contact sprites. Restore all caster flags for
@@ -1391,9 +1462,25 @@ export class Stage {
       }
     });
     try {
-      this.pipeline.render(this.trauma);
+      this.drawLit();
     } finally {
       for (const mesh of omitted) mesh.castShadow = true;
+    }
+  }
+
+  private drawLit() {
+    // Mood pulses integrate the ungraded intensities across ticks. Never
+    // feed a preview multiplier back into the next simulation step.
+    const key = this.key.intensity,
+      ambient = this.ambient.intensity;
+    const look = activeLook();
+    this.key.intensity *= look.direct;
+    this.ambient.intensity *= look.ambient;
+    try {
+      this.pipeline.render(this.trauma);
+    } finally {
+      this.key.intensity = key;
+      this.ambient.intensity = ambient;
     }
   }
 }

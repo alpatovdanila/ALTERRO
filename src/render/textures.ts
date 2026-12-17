@@ -28,7 +28,7 @@ function tex(path: string, srgb = false): THREE.Texture {
   const t = loader.load(path);
   t.wrapS = THREE.RepeatWrapping;
   t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 2;
+  t.anisotropy = 4;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
@@ -69,6 +69,7 @@ export function ribbing(depth: number) {
 function pbrSet(name: string): TexSet {
   const base = 'pbr/' + name + '/';
   const finish = tex(base + 'ar.avif');
+  finish.format = THREE.RGFormat;
   return {
     map: tex(base + 'color.avif', true),
     normalMap: tex(base + 'normal.avif'),
@@ -78,9 +79,16 @@ function pbrSet(name: string): TexSet {
 }
 
 function loadLibrary() {
+  const microstructure = tex('pbr/grain.avif');
+  // The tile addresses in grainAt start at the first scan line.
+  microstructure.flipY = false;
+    // Armour and weathering sample only the two tangent offsets.
+    const oxideNormal = tex('pbr/recovery/rusty_metal_04/normal.avif');
+    oxideNormal.format = THREE.RGFormat;
   return {
-    finishes: tex('pbr/finishes.avif', true),
-    relief: tex('pbr/relief.avif'),
+    finishes: tex('pbr/finishes.avif?rev=2', true),
+    relief: tex('pbr/relief.avif?rev=2'),
+    microstructure,
     deck: pbrSet('metal_plates_01'),
     tile: pbrSet('concrete_tiles_01'),
     panel: pbrSet('metal_01'),
@@ -88,7 +96,7 @@ function loadLibrary() {
     ground: pbrSet('recovery/brown_mud_03'),
     grit: pbrSet('recovery/concrete_floor_02'),
     rust: tex('pbr/recovery/rusty_metal_04/color.avif', true),
-    oxideNormal: tex('pbr/recovery/rusty_metal_04/normal.avif'),
+    oxideNormal,
   };
 }
 let library: ReturnType<typeof loadLibrary> | undefined;
@@ -133,6 +141,10 @@ export function texturedStd(
     roughness: rough,
     metalness: metal,
   });
+  // The scanned metal already contains the colour of the bare stock.
+  // Reapply tint as paint with retained mid-tones on its raised surfaces.
+  if (kind !== 'rock') mat.color.multiplyScalar(2.4);
+  else mat.userData.substrate = 5;
   texturedCache.set(key, mat);
   return mat;
 }

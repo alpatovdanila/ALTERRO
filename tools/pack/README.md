@@ -25,6 +25,8 @@ To update a subset, pass job names, e.g. `npm --prefix tools/pack run pack -- te
 
 * `textures` keeps the 1K resolution and 4:4:4 channels. The packed material map stores ambient occlusion in red and roughness in green.
 * `interiors` generates the two room material sheets procedurally. Each room uses one 512 × 768 cell, with 16 pixels of wrapped padding around both its floor and wall. The relief sheet stores normal slopes in red and green and roughness in blue.
+* `grain` generates the eight material detail tiles used by decks, walls and props. The tile order matches `src/render/grain.ts` and the per-face material assignments in `tools/build_aftermath.py`.
+* `props` packs the separate Aftermath GLB and validates the decoded assemblies. Generate this master with `blender --background --factory-startup --python-exit-code 1 --python tools/build_aftermath.py` before a full pack. See the [room guide](../../docs/v3.5-aftermath.md#rebuilding-the-sets).
 * `sprites` builds the sheet from `src/render/atlas.json` and copies the standalone smoke images.
 * `music` reads `main_menu.mp3`, `main_battle_theme.mp3` and `boss_fight.mp3` in `resources/masters/audio/`. Supply these separately from the older archive. Run `npm --prefix tools/pack run pack -- music` to encode the full stereo tracks as Ogg Opus at 48 kHz.
 * `audio` encodes the ambience loop and bundles individual Ogg effects into `effects.bin`. The first line is a UTF-8 JSON object mapping the original clip IDs to byte lengths in payload order. Keep the IDs in sync with `src/core/sfx.ts`.

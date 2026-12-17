@@ -36,6 +36,8 @@ export function spindleGeo(radiusTop: number, radiusBottom: number, height: numb
       p.setXYZ(i, d * p.getX(i), y * height, d * p.getZ(i));
     }
     g.userData = { spindle: { radiusTop, radiusBottom, height } };
+    // The positions no longer occupy the cloned unit cylinder's bounds.
+    g.computeBoundingBox();
     if (radiusBottom !== radiusTop) g.computeVertexNormals();
     return g;
   });

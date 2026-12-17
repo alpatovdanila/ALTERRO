@@ -1,11 +1,11 @@
 import { Discharge } from './discharge';
 import * as T from 'three';
-import { FX_LAYER } from './pipeline';
+import { FX_LAYER, fxDepth } from './pipeline';
+import { density, volumeBounds, volumeGeometry } from './volume';
 import { Rng } from '../core/rng';
 import { turbulence, fire, vapor, shimmer } from './atmosphere';
 import type { ZoneVent } from './zones';
 
-const surface = new T.PlaneGeometry(2, 2);
 // Overscan the glow on both sides of the crest. Even the widest scan
 // fades out inside the annulus, before it reaches any geometric edge.
 // The shader draws the actual circle. Even at a segment midpoint the
@@ -47,45 +47,33 @@ const circle = `
 // front of the buffer. Burning oil occupies the remaining slots.
 type Burn = { x: number; z: number; r: number; t: number; ramFlame?: number };
 const nozzle = `
+  ${volumeBounds}
   attribute vec4 outlet, flow;
-  varying vec2 v;
   varying vec3 drift;
   varying float time;
   uniform float seconds;
-  uniform vec3 marine;
-  varying vec2 offsetToMarine;
   void main() {
-    v=uv;
     time=seconds+dot(outlet.xz,vec2(.73,1.31));
     drift=flow.yzw;
-    vec4 origin=modelViewMatrix*vec4(outlet.xyz,1.);
-    if(flow.x<0.) {
-      #ifdef SHIMMER
+    // A flat box maps the negative-height oil slots onto the deck.
+    extent=vec3(outlet.w,max(0.,flow.x*.5),outlet.w);
+    #ifdef SHIMMER
+      if(flow.x<0.) {
         gl_Position=vec4(0.,0.,2.,1.);
         return;
-      #endif
-      // The burning slick follows the ground, including at the frame edges.
-      origin+=modelViewMatrix*vec4(position.x*outlet.w,0.,-position.y*outlet.w,0.);
-    } else {
-      vec2 span=vec2(outlet.w,flow.x);
-      #ifdef SHIMMER
-        span*=vec2(1.16,1.49);
-      #endif
-      origin.x+=position.x*span.x;
-      float h=uv.y*span.y;
-      origin.y+=h*.74;
-      origin.z+=h*.48;
-    }
-    vec3 hero=(viewMatrix*vec4(marine,1.)).xyz;
-    offsetToMarine=origin.xy-hero.xy*(origin.z/hero.z);
-    gl_Position=projectionMatrix*origin;
+      }
+      extent*=vec3(1.12,1.38,1.12);
+    #endif
+    center=outlet.xyz+vec3(0.,extent.y,0.);
+    exitPoint=center+position*extent;
+    gl_Position=projectionMatrix*viewMatrix*vec4(exitPoint,1.);
   }`;
 
 class Plumes {
   private outlet: T.InstancedBufferAttribute;
   private flow: T.InstancedBufferAttribute;
   private attributes: T.InstancedBufferAttribute[];
-  private geo = new T.InstancedBufferGeometry();
+  private geo = volumeGeometry();
   private fixed = 0;
   constructor(
     scene: T.Scene,
@@ -100,19 +88,23 @@ class Plumes {
     this.attributes = [this.outlet, this.flow];
     this.outlet.setUsage(T.DynamicDrawUsage);
     this.flow.setUsage(T.DynamicDrawUsage);
-    this.geo.setIndex(surface.index);
-    for (const attr of ['position', 'uv']) this.geo.setAttribute(attr, surface.getAttribute(attr));
     this.geo.setAttribute('outlet', this.outlet);
     this.geo.setAttribute('flow', this.flow);
-    this.geo.instanceCount = 0;
+    const volume = {
+      vertexShader: nozzle,
+      transparent: true,
+      side: T.BackSide,
+      depthWrite: false,
+      depthTest: false, // Each ray clips itself against the opaque depth buffer.
+    };
+    const uniforms = { seconds: clock, field: { value: turbulence }, marine, density, fxDepth };
     const mesh = new T.Mesh(
       this.geo,
       new T.ShaderMaterial({
-        vertexShader: nozzle,
+        ...volume,
         fragmentShader,
-        transparent: true,
-        depthWrite: false,
-        uniforms: { seconds: clock, field: { value: turbulence }, marine },
+        premultipliedAlpha: true,
+        uniforms,
       }),
     );
     mesh.frustumCulled = false;
@@ -125,12 +117,10 @@ class Plumes {
       const heat = new T.Mesh(
         this.geo,
         new T.ShaderMaterial({
+          ...volume,
           defines: { SHIMMER: 1 },
-          vertexShader: nozzle,
           fragmentShader: shimmer,
-          transparent: true,
-          depthWrite: false,
-          uniforms: { seconds: clock, field: { value: turbulence }, backdrop },
+          uniforms: { ...uniforms, backdrop },
         }),
       );
       heat.frustumCulled = false;

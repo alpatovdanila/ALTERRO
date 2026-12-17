@@ -1,150 +1,130 @@
 import * as T from 'three';
-import { Rng } from '../core/rng';
 import { changed } from './instances';
-import { FX_LAYER } from './pipeline';
-
-// Bake one small, seamless volume during loading. Linear 3D sampling lets
-// the folds advect through the cloud without frame or viewing-angle steps.
-function densityTexture() {
-  const size = 64;
-  const sum = new Float32Array(size ** 3);
-  const rng = new Rng(4321);
-  for (let n = 4; n <= size; n *= 2) {
-    const grid = Float32Array.from({ length: n ** 3 }, () => rng.next());
-    const mask = n - 1;
-    const stride = n / size;
-    const weight = 2.064 / n;
-    let i = 0;
-    for (let z = 0; z < size; z++) {
-      const w = z * stride,
-        iz = Math.floor(w),
-        fz = w - iz;
-      const back = iz * n * n,
-        front = ((iz + 1) & mask) * n * n;
-      for (let y = 0; y < size; y++) {
-        const v = y * stride,
-          iy = Math.floor(v),
-          fy = v - iy;
-        const low = iy * n,
-          high = ((iy + 1) & mask) * n;
-        for (let x = 0; x < size; x++) {
-          const u = x * stride,
-            a = Math.floor(u),
-            b = (a + 1) & mask,
-            fx = u - a;
-          const p = grid[back + low + a] * (1 - fx) + grid[back + low + b] * fx;
-          const q = grid[back + high + a] * (1 - fx) + grid[back + high + b] * fx;
-          const r = grid[front + low + a] * (1 - fx) + grid[front + low + b] * fx;
-          const s = grid[front + high + a] * (1 - fx) + grid[front + high + b] * fx;
-          sum[i++] += weight * (((1 - fy) * p + fy * q) * (1 - fz) + ((1 - fy) * r + fy * s) * fz);
-        }
-      }
-    }
-  }
-  const tex = new T.Data3DTexture(
-    Uint8Array.from(sum, (v) => Math.round(v * 255)),
-    size,
-    size,
-    size,
-  );
-  tex.format = T.RedFormat;
-  tex.wrapR = tex.wrapT = tex.wrapS = T.RepeatWrapping;
-  tex.minFilter = tex.magFilter = T.LinearFilter;
-  tex.needsUpdate = true;
-  return tex;
-}
+import { FX_LAYER, fxDepth } from './pipeline';
+import { density, volumeBounds, volumeGeometry, volumeRay } from './volume';
 
 const capacity = 18;
-const lifetime = 1.65;
+const lifetime = 1.86;
+const burstShape = `
+  varying float age, seed, size, front, lift, spread;
+`;
 const vertexShader = `
+  ${volumeBounds}
+  ${burstShape}
   attribute vec3 origin, burst;
   uniform float seconds;
-  varying vec2 uvBlast;
-  varying float age, seed;
   void main() {
-    age = max(0.,seconds-burst.x);
-    seed = burst.z;
-    uvBlast = position.xy;
-    // Pressure expands quickly. The cooling cloud then rises on its own.
-    float expansion = 1.-exp(-age*10.);
-    float rise = .15+.42*expansion+.80*age;
-    float radius = burst.y*(.36+1.14*expansion+.24*age);
-    vec4 center = viewMatrix*vec4(origin+vec3(0.,rise*burst.y,0.),1.);
-    center.xy += radius*uvBlast;
-    gl_Position = projectionMatrix*center;
+    age=max(0.,seconds-burst.x);
+    size=burst.y;
+    seed=burst.z;
+    // The pressure wave outruns the burning gas. The ground skirt and
+    // column stay rooted while buoyancy carries the crown upward.
+    front=1.-exp(-age*10.);
+    lift=origin.y/size+.12+.54*front+1.65*age;
+    spread=.26+.76*front+.24*age;
+    float radius=.4+1.84*front+.18*age;
+    extent=size*vec3(radius,(lift+1.29*spread)*.5,radius);
+    center=vec3(origin.x,extent.y,origin.z);
+    exitPoint=center+position*extent;
+    gl_Position=projectionMatrix*viewMatrix*vec4(exitPoint,1.);
   }`;
 
 const fragmentShader = `
-  uniform highp sampler3D density;
-  varying vec2 uvBlast;
-  varying float age, seed;
+  ${volumeRay}
+  ${burstShape}
   void main() {
-    float rr = dot(uvBlast,uvBlast);
-    if(rr>1.) discard;
-    float depth = sqrt(1.-rr);
-    float fade = 1.-smoothstep(.27,${lifetime},age);
-    float pulse = exp(-age*17.);
-    float cool = smoothstep(.015,.84,age);
-    float lift = age*(.42+.14*seed);
-    vec3 offset = vec3(seed*2.7, seed-lift, seed*5.31);
-    vec3 light = vec3(0.);
-    float through = 1.;
-    const int steps = 20;
-    float dz = 2.*depth/float(steps);
-    for(int i=0;i<steps;i++){
-      float z=depth-(float(i)+.5)*dz;
-      vec3 p=vec3(uvBlast,z)*mat3(viewMatrix);
-      float r=length(p);
-      vec3 q=p*.62+offset;
-      q.y+=.36*age*dot(p.xz,p.xz);
-      float billow=texture(density,q).r-.5;
-      float fold=texture(density,q.zxy*2.66+billow*.6+vec3(.11*age,.29,seed)).r-.5;
-      float grit=texture(density,q*7.9+fold*.83+billow*.28).r-.5;
-      float n=billow*.78+fold*.48+grit*.22;
-      float body=.59-r+n*1.26+.09*p.y;
-      float gas=smoothstep(-.075,.14,body)*(1.-smoothstep(.8,1.,r));
-      float a=1.-exp(-gas*dz*(5.65+1.42*cool)*fade);
-      // Fuel pockets burn through the turbulent front. Soot closer to
-      // the eye absorbs the core instead of adding white on top of it.
-      float heat=clamp(.81-.86*r+n*1.28+.58*fold-.95*cool+.36*pulse,0.,1.);
-      float scatter=clamp(.42+.46*p.y+.24*z+n*1.38,0.,1.);
-      vec3 ash=mix(vec3(.009,.008,.009),vec3(.135,.115,.096),scatter*scatter);
-      vec3 flame=vec3(2.73,.19,.007)*smoothstep(.12,.67,heat)
-                +vec3(2.35,1.24,.15)*smoothstep(.47,.88,heat)
-                +vec3(2.8,3.8,2.1)*smoothstep(.75,1.,heat);
+    const int steps=24;
+    vec3 p,stepBy;
+    rayInterval(float(steps),p,stepBy);
+    p.y+=extent.y;
+    p/=size;
+    stepBy/=size;
+    float fade=1.-smoothstep(.41,${lifetime},age);
+    float pulse=exp(-age*17.);
+    float cool=smoothstep(.03,1.08,age);
+    float optical=length(stepBy)*fade;
+    float roll=age*2.36;
+    mat2 vortex=mat2(cos(roll),sin(roll),-sin(roll),cos(roll));
+    vec3 phase=vec3(seed*2.7,seed-.37*age,seed*5.31);
+    vec3 light=vec3(0.);
+    float through=1.;
+    for(int i=0;i<steps;i++,p+=stepBy) {
+      float r=length(p.xz);
+      float y=p.y-lift;
+      float head=y/spread;
+      float radial=r/spread;
+      if(radial>=1.53 && (p.y>1.3 || age>.77)) continue;
+      float height=clamp(p.y/lift,0.,1.);
+
+      // Revolve the cross-section of a torus, rolling the burning rim
+      // outward and down as the plume draws air up through its column.
+      vec2 rim=vec2(radial-.68,head+.02);
+      vec2 turn=(vortex*rim-rim)*.42*(1.-smoothstep(.2,.86,length(rim)));
+      vec2 radialDir=p.xz/max(.02,r);
+      vec3 q=vec3(p.xz+radialDir*turn.x*spread,y+turn.y*spread).xzy;
+      q=q*.47+phase;
+      vec4 curl=texture(density,q)-.5;
+      vec4 fold=texture(density,q.zxy*2.67+curl.rba*.42+vec3(.11*age,.29,seed))-.5;
+      float grit=texture(density,q*8.7+fold.rba*.64+curl.rba*.22).r-.5;
+      float n=.63*curl.r+.24*curl.g+.49*fold.r+.16*fold.g+.29*grit;
+
+      float crown=max(.76-length(vec2(radial,head-.08)),.44-length(rim));
+      float throat=.32+.34*pow(abs(height*2.-1.),2.)-radial;
+      float stem=min(throat,-head)*(1.-.15*height);
+      float body=max(crown+n*1.18,stem+n*.84);
+      float gas=smoothstep(-.074,.12,body)*(1.-smoothstep(1.29,1.53,radial));
+      gas*=1.-smoothstep(1.02,1.28,head);
+      float dustRing=length(vec2(r-1.74*front,(p.y-.14)*1.15));
+      float skirt=(1.-smoothstep(.05,.4,dustRing-.98*n))*(1.-smoothstep(.19,.77,age));
+      skirt*=1.-smoothstep(.85,1.,r*size/extent.x);
+      float a=1.-exp(-optical*(gas*4.1+skirt*2.6)*smoothstep(0.,.07,p.y));
+      if(a<=0.) continue;
+
+      // Cooling is fastest in the thin shell. Nearby folds occlude the
+      // ember bed and leave highlights on the upper, exposed surfaces.
+      vec2 above=texture(density,q+vec3(-.052,.07,.032)).rg-.5;
+      float shade=dot(curl.rg-above,vec2(1.23,.43));
+      float scatter=clamp(.33+.27*max(-.8,head)+shade+1.23*n+.12*height,0.,1.);
+      vec3 ash=mix(vec3(.006,.006,.008),vec3(.165,.146,.131),scatter*scatter);
+      ash+=vec3(.14,.08,.037)*skirt*(.53+n);
+      float heat=clamp(.31+.66*body+1.12*n+.39*fold.b-.81*cool+.78*pulse,0.,1.);
+      heat*=gas;
+      vec3 flame=vec3(1.8,.076,.002)*smoothstep(.14,.46,heat)
+                +vec3(2.8,.96,.04)*smoothstep(.4,.74,heat)
+                +vec3(3.2,3.8,1.52)*smoothstep(.65,.97,heat);
       light+=through*a*(ash+flame);
       through*=1.-a;
       if(through<.015) break;
     }
-    light+=vec3(7.,3.4,.51)*pulse*exp(-rr*4.6)*(1.-smoothstep(.68,1.,rr));
-    gl_FragColor=vec4(light,1.-through);
+    gl_FragColor=vec4(light,1.-through)*mix(.17+.37*pulse,1.,sightline());
   }`;
 
 // One draw for simultaneous impacts. Reuse an expired slot, or the oldest
 // smoke when a large chain reaction exhausts the pool.
 export class Detonations {
-  private geo = new T.InstancedBufferGeometry();
+  private geo = volumeGeometry();
   private origin = new T.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
   private burst = new T.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
   private cursor = 0;
   private seed = 0;
 
-  constructor(scene: T.Scene, seconds: { value: number }) {
-    this.geo.setAttribute(
-      'position',
-      new T.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3),
-    );
-    this.geo.setIndex([0, 1, 2, 0, 2, 3]);
+  constructor(
+    scene: T.Scene,
+    seconds: { value: number },
+    marine: T.IUniform<T.Vector3>,
+  ) {
     this.geo.setAttribute('origin', this.origin.setUsage(T.DynamicDrawUsage));
     this.geo.setAttribute('burst', this.burst.setUsage(T.DynamicDrawUsage));
-    this.geo.instanceCount = 0;
+
     const mat = new T.ShaderMaterial({
       vertexShader,
       fragmentShader,
       transparent: true,
+      side: T.BackSide,
+      depthTest: false,
       depthWrite: false,
       premultipliedAlpha: true,
-      uniforms: { seconds, density: { value: densityTexture() } },
+      uniforms: { seconds, density, fxDepth, marine },
     });
     const volumes = new T.Mesh(this.geo, mat);
     volumes.layers.set(FX_LAYER);

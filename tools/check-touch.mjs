@@ -320,38 +320,55 @@ await play(
       'Touch controls, rotation, camera, mobile defaults, shadow cache, pause and focus loss passed',
     );
 
-    // The preview uses two independent pointers. Swiping right by half the
+    // Both previews use two independent pointers. Swiping right by half the
     // screen should turn forward movement toward +X without losing the stick.
-    await p.goto(new URL('?fps', p.url()).href, { waitUntil: 'domcontentloaded' });
-    await p.locator('#studio-intro').click();
-    await p.waitForSelector('#begin-btn', { state: 'attached' });
     const projection = () =>
       p.evaluate(() => {
         const { camera } = window.__alterro.stage;
         return [camera.fov, camera.near, camera.rotation.order];
       });
-    const menu = await projection();
-    await p.evaluate(() => window.__alterro.beginRun('overload', 'runandgun', 562));
-    await step(2);
-    await event('touchStart', point(64, 670));
-    await event('touchMove', up);
-    await event('touchStart', up, point(70, 180, 2));
-    await event('touchMove', up, point(265, 180, 2));
-    await step(15);
-    assert((await stick()).z < -0.99);
-    const view = await p.evaluate(() => {
-      const { stage, game } = window.__alterro;
-      const { position, rotation } = stage.camera;
-      return { x: position.x, y: position.y, yaw: rotation.y, visible: game.actors.playerMesh.root.visible };
-    });
-    assert(Math.abs(view.yaw + Math.PI / 2) < 0.01 && view.x > 0.3);
-    assert(!view.visible && Math.abs(view.y - 1.62) < 0.01);
-    await event('touchEnd', up);
-    await event('touchEnd');
-    await tap('#touch-pause');
-    await tap('#quit-btn');
-    assert.deepEqual(await projection(), menu);
-    console.log('First-person touch look, movement and menu camera restoration passed');
+    const view = () =>
+      p.evaluate(() => {
+        const { stage, game } = window.__alterro;
+        const { position, rotation } = stage.camera;
+        return {
+          x: game.playerPos.x,
+          dx: position.x - game.playerPos.x,
+          dz: position.z - game.playerPos.z,
+          y: position.y,
+          yaw: rotation.y,
+          visible: game.actors.playerMesh.root.visible,
+        };
+      });
+    for (const mode of ['fps', 'ots']) {
+      await p.goto(new URL('?' + mode, p.url()).href, { waitUntil: 'domcontentloaded' });
+      await p.locator('#studio-intro').click();
+      await p.waitForSelector('#begin-btn', { state: 'attached' });
+      const menu = await projection();
+      await p.evaluate(() => window.__alterro.beginRun('overload', 'runandgun', 562));
+      await step(2);
+      const spawn = await view();
+      if (mode === 'ots') {
+        // Spawn is only two units from the back wall.
+        assert(spawn.visible && spawn.dx > 0 && spawn.dz > 1 && spawn.dz < 2);
+      }
+      await event('touchStart', point(64, 670));
+      await event('touchMove', up);
+      await event('touchStart', up, point(70, 180, 2));
+      await event('touchMove', up, point(265, 180, 2));
+      await step(15);
+      assert((await stick()).z < -0.99);
+      const turn = await view();
+      assert(Math.abs(turn.yaw + Math.PI / 2) < 0.01 && turn.x > 0.3);
+      if (mode === 'ots') assert(turn.visible && turn.dx < -1 && turn.dz > 0 && turn.y > 1.9);
+      else assert(!turn.visible && Math.abs(turn.y - 1.62) < 0.01 && turn.dx === 0 && turn.dz === 0);
+      await event('touchEnd', up);
+      await event('touchEnd');
+      await tap('#touch-pause');
+      await tap('#quit-btn');
+      assert.deepEqual(await projection(), menu);
+      console.log(mode, 'touch look, movement and menu camera restoration passed');
+    }
   },
   {
     mobile: true,

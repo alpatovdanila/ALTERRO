@@ -1,16 +1,21 @@
 import { MathUtils, type PerspectiveCamera } from 'three';
+import { HALF_D, HALF_W, sweep } from '../game/arena';
+import type { Collider } from './zones';
 
-// Optional ?fps preview. Looking is independent of the suit's firing direction
+// Both player views look independently of the suit's firing direction
 // so switching targets never snaps the player's view around.
-export class FirstPerson {
+export class PlayerCamera {
   private listeners = new AbortController();
   private pointer: number | null = null;
   private yaw = 0;
   private pitch = -0.16;
+  private reach = 1;
+  private cover: readonly Collider[] = [];
   private active = false;
   private original: { near: number; fov: number; order: PerspectiveCamera['rotation']['order'] };
 
   constructor(
+    readonly mode: 'fps' | 'ots',
     private camera: PerspectiveCamera,
     canvas: HTMLCanvasElement,
   ) {
@@ -38,7 +43,8 @@ export class FirstPerson {
         if (e.pointerId !== this.pointer) return;
         const sensitivity = Math.PI / Math.max(1, Math.min(innerWidth, innerHeight));
         this.yaw -= (e.clientX - x) * sensitivity;
-        this.pitch = MathUtils.clamp(this.pitch - (e.clientY - y) * sensitivity, -1.2, 1.2);
+        const pitch = this.pitch - (e.clientY - y) * sensitivity;
+        this.pitch = MathUtils.clamp(pitch, -1.2, this.mode === 'ots' ? 0.5 : 1.2);
         x = e.clientX;
         y = e.clientY;
       },
@@ -55,7 +61,8 @@ export class FirstPerson {
 
   resize() {
     this.pointer = null;
-    this.camera.fov = this.camera.aspect < 1 ? 92 : 68;
+    const portrait = this.camera.aspect < 1;
+    this.camera.fov = this.mode === 'ots' ? (portrait ? 86 : 62) : portrait ? 92 : 68;
     this.camera.updateProjectionMatrix();
   }
 
@@ -64,9 +71,11 @@ export class FirstPerson {
     if (!active) this.pointer = null;
   }
 
-  reset() {
+  reset(cover: readonly Collider[] = []) {
     this.yaw = 0;
-    this.pitch = -0.16;
+    this.pitch = this.mode === 'ots' ? -0.22 : -0.16;
+    this.cover = cover;
+    this.reach = 1;
     this.pointer = null;
   }
 
@@ -78,9 +87,33 @@ export class FirstPerson {
     move.z = c * z - s * x;
   }
 
-  update(x: number, z: number, shake: number) {
-    this.camera.position.set(x, 1.62 + shake * 0.25, z);
+  update(dt: number, x: number, z: number, shake: number) {
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    const pos = this.camera.position;
+    const eye = 1.62 + shake * 0.25;
+    if (this.mode === 'fps') {
+      pos.set(x, eye, z);
+      return;
+    }
+
+    // Swing the right shoulder and the trailing distance together, including
+    // the sideways offset in collision checks when orbiting beside a wall.
+    const portrait = this.camera.aspect < 1;
+    pos.set(portrait ? 0.45 : 0.92, 0.12, portrait ? 2.45 : 2.15).applyQuaternion(this.camera.quaternion);
+    const pad = 0.22;
+    let limit = 1;
+    if (pos.x) limit = Math.min(limit, (HALF_W - pad - Math.sign(pos.x) * x) / Math.abs(pos.x));
+    if (pos.z) limit = Math.min(limit, (HALF_D - pad - Math.sign(pos.z) * z) / Math.abs(pos.z));
+    for (const o of this.cover) {
+      limit = Math.min(limit, sweep(x, z, pos.x, pos.z, o.x, o.z, o.r + pad));
+    }
+    // Pull in immediately, lifting over the backpack. Ease back out after
+    // the obstruction clears so walking past a corner doesn't jerk the view.
+    this.reach = Math.min(limit, MathUtils.damp(this.reach, 1, 10, dt));
+    pos.multiplyScalar(this.reach);
+    pos.x += x;
+    pos.y += eye + (1 - this.reach) * 0.68;
+    pos.z += z;
   }
 
   dispose() {

@@ -1,13 +1,26 @@
 import { t } from '../i18n';
 import { orangery } from './orangery';
+import { bridge } from './bridge';
 import { Belt, machineryBelts } from '../game/conveyors';
 import { salvage } from './salvage';
 import { barrier, corpse, fits, prop, reservations, spill } from './aftermath';
-import { group, rod, light } from './kit';
+import { group, rod, light, instanceFittings, panel } from './kit';
 import * as THREE from 'three';
 import { plateGeo, spindleGeo, raceGeo, rockGeo } from './geocache';
 import { texturedStd } from './textures';
 import { instrument } from './instruments';
+import { grain } from './grain';
+import { shoppingStreet } from './street';
+import {
+  bypass,
+  chilledPipe,
+  containment,
+  engineReturns,
+  pistonBanks,
+  fireControl as targetingScreens,
+} from './systems';
+import { cargoStack, craneZ, intactCrane, fallenCrane } from './freight';
+import { bunkDetails, tableside, serving, batchCrew } from './crew-deck';
 import type { Rng } from '../core/rng';
 
 // Deliberate level design: the 15-room descent tells a story you can read on
@@ -97,11 +110,12 @@ const AD = 30; // arena depth (z: -15..15) — two screens; enter south, door no
 // never mutated after creation (the animated ones are MeshBasicMaterial made
 // inline, not through std()).
 const stdCache = new Map<string, THREE.MeshStandardMaterial>();
-function std(color: number, rough = 0.75, metal = 0.5): THREE.MeshStandardMaterial {
-  const key = `${color}|${rough}|${metal}`;
+function std(color: number, rough = 0.75, metal = 0.5, substrate?: number): THREE.MeshStandardMaterial {
+  const key = `${color}|${rough}|${metal}|${substrate}`;
   let m = stdCache.get(key);
   if (!m) {
     m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+    m.userData.substrate = substrate;
     stdCache.set(key, m);
   }
   return m;
@@ -163,41 +177,28 @@ function pointLight(
 
 // Cover silhouettes and articulated props are placed in local coordinates.
 /** shared cargo container — stackable, collidable */
-function container(g: THREE.Group, rng: Rng, x: number, z: number, colliders: Collider[], twoHigh: boolean) {
-  const palette = [0x5a3028, 0x4a5238, 0x37424e, 0x5c4a22];
+function container(
+  g: THREE.Group,
+  rng: Rng,
+  x: number,
+  z: number,
+  colliders: Collider[],
+  twoHigh: boolean,
+  kit: THREE.Group,
+  cold: boolean,
+  load?: 'LiftTruck' | 'CryoCrate',
+) {
+  const palette = [0x994533, 0x707953, 0x48677f, 0xa57931];
   const ry = rng.range(-0.15, 0.15);
-  const c1 = texturedStd('panel', rng.pick(palette), 0.65, 0.55, 0.8);
-  panelPart(2.0, 1.15, 1.15, c1, x, 0.575, z, g, ry);
-  panelPart(2.04, 0.1, 1.19, std(0x22242a, 0.7, 0.6), x, 1.16, z, g, ry);
-  if (twoHigh) {
-    const c2 = texturedStd('panel', rng.pick(palette), 0.65, 0.55, 0.8);
-    panelPart(
-      2.0,
-      1.15,
-      1.15,
-      c2,
-      x + rng.range(-0.15, 0.15),
-      1.75,
-      z + rng.range(-0.1, 0.1),
-      g,
-      ry + rng.range(-0.1, 0.1),
-    );
-    if (rng.chance(0.5)) {
-      // third tier — the hold was packed to the ceiling
-      const c3 = texturedStd('panel', rng.pick(palette), 0.65, 0.55, 0.8);
-      panelPart(
-        1.9,
-        1.1,
-        1.1,
-        c3,
-        x + rng.range(-0.25, 0.25),
-        2.88,
-        z + rng.range(-0.12, 0.12),
-        g,
-        ry + rng.range(-0.18, 0.18),
-      );
-    }
+  const paint = rng.pick(palette);
+  if (load) {
+    const yaw = load === 'LiftTruck' ? 0.57 : -0.28;
+    salvage(g, load, x, 0, z, yaw);
+    if (load === 'LiftTruck') barrier(colliders, x - 0.115, z + 0.073, yaw, 2.76, 0.776);
+    else colliders.push({ x, z, r: 1.35 });
+    return;
   }
+  cargoStack(kit, rng, x, z, ry, paint, twoHigh, cold, palette);
   colliders.push({ x, z, r: 1.35 });
 }
 
@@ -236,16 +237,19 @@ function laptop(g: THREE.Group, fx: FxReg, x: number, y: number, z: number, ry: 
 
 /** a work chair, shoved back the moment it all went wrong */
 function chair(g: THREE.Group, x: number, z: number, ry: number) {
-  const m = std(0x3a3e46, 0.7, 0.4);
-  panelPart(0.44, 0.06, 0.44, m, x, 0.42, z, g, ry);
-  panelPart(0.44, 0.5, 0.06, m, x - Math.sin(ry) * 0.22, 0.7, z - Math.cos(ry) * 0.22, g, ry);
+  const m = std(0x666b74, 0.32, 0.91);
+  const shell = std(0x383e47, 0.47, 0, grain.polymer);
+  panelPart(0.44, 0.06, 0.44, shell, x, 0.42, z, g, ry);
+  panelPart(0.44, 0.5, 0.06, shell, x - Math.sin(ry) * 0.22, 0.7, z - Math.cos(ry) * 0.22, g, ry);
   columnPart(0.05, 0.05, 0.4, m, x, 0.2, z, g, 8);
   columnPart(0.128, 0.201, 0.058, m, x, 0.03, z, g);
 }
 
 // ------------------------------------------------------------- zones
 const crashSite = (heavy: boolean): ZoneDef => ({
-  get name(){ return t(heavy ? 'zone.02' : 'zone.01') },
+  get name() {
+    return t(heavy ? 'zone.02' : 'zone.01');
+  },
   outdoor: true,
   doorStyle: (heavy ? 'airlock' : 'pass') as DoorStyle,
   floorTex: 'ground',
@@ -294,7 +298,18 @@ const crashSite = (heavy: boolean): ZoneDef => ({
       const lift = rng.range(0.63, 0.89),
         yaw = rng.range(0, 3),
         tilt = rng.range(-0.4, 0.4);
-      if (i === 2 || (heavy && i === 0)) {
+      const tree = !heavy && (i === 1 || i === 4);
+      if (tree) {
+        const trunk = salvage(g, 'CinderTree', x, 0, z, yaw);
+        trunk.scale.setScalar(i === 1 ? 1.13 : 0.93);
+      } else if (heavy && i === 5) {
+        salvage(g, 'DropBell', x, -0.018, z, -0.39);
+        const chute = salvage(g, 'Parachute', x, 0, z, 0.24 * Math.sign(x));
+        chute.castShadow = false;
+        reservations(g).push({ x: x + 0.82 * Math.sign(x), z: z + 3.46, r: 2.79 });
+      } else if (!heavy && i === 3) {
+        salvage(g, 'Hatchback', x, 0, z, -0.44 * sx);
+      } else if (i === 2 || (heavy && i === 0)) {
         const engine = salvage(g, 'Nacelle', x, lift, z, yaw - 1.5);
         engine.rotation.x = -0.24 - Math.abs(tilt);
         engine.rotation.z = tilt;
@@ -314,12 +329,14 @@ const crashSite = (heavy: boolean): ZoneDef => ({
         }
         if (i === 0) shard.rotation.x = -0.44;
       }
-      colliders.push({ x, z, r: 1.1 });
+      colliders.push({ x, z, r: !heavy && i === 3 ? 0.99 : 1.1 });
       spill(g, x, z + 0.42, 3.8, 5.1, 0.42, 0x231d1d);
-      if (i === 2 || i === 4 || rng.chance(0.38)) {
+      const burning = i === 2 || i === 4 || rng.chance(0.38);
+      if (tree && !burning) vents.push({ pos: new THREE.Vector3(x, 0.06, z), kind: 'fire', rate: 5 });
+      if (burning) {
         const smolder = heavy && i === 0;
         vents.push({
-          pos: new THREE.Vector3(x + 0.18, 0.65, z + 0.59),
+          pos: tree ? new THREE.Vector3(x, 0.06, z + 0.12) : new THREE.Vector3(x + 0.18, 0.65, z + 0.59),
           kind: smolder ? 'smoke' : 'fire',
           rate: 11,
         });
@@ -329,34 +346,54 @@ const crashSite = (heavy: boolean): ZoneDef => ({
       }
     }
 
+    // Keep the first contact of each crash landmark at its centre so
+    // deck scars, flames and the remaining wheel marks share their origin.
+    if (!heavy) {
+      const car = colliders[3];
+      for (const dx of [-1.18, 0.96])
+        colliders.push({
+          x: car.x + dx * Math.cos(-0.44 * sx),
+          z: car.z - dx * Math.sin(-0.44 * sx),
+          r: 0.985,
+        });
+    }
     // a broken crawler-truck, thrown on its side
     if (heavy) {
+      // The top half of the fuselage split down its length on impact.
+      // The canyon wall carries alternating bays of torn passenger windows.
+      for (const side of [-1, 1]) {
+        const rib = salvage(g, 'HullRib', side * 13.39, 0.02, side * 4.6, side * 1.52);
+        rib.rotation.x = side * 0.058;
+      }
       const tx = sx * 3.1;
       const tz = -0.42;
       const wreckG = new THREE.Group();
       wreckG.position.set(tx, 0, tz);
       wreckG.rotation.y = rng.range(0, Math.PI);
       g.add(wreckG);
-      corpse(g, rng, tx + sx * 2.15, tz - 0.3, false, -0.27);
+      corpse(g, rng, tx + sx * 3.13, tz - 0.3, false, -0.27);
       spill(g, tx + sx * 1.65, tz + 1.94, 1.42, 6, -sx * 0.3, 0x311a14);
       for (const side of [-1, 1]) spill(g, tx + side * 0.77, tz + 2.4, 0.35, 6.1, -0.12, 0x221e1d);
-      const rover = salvage(wreckG, 'Rover', 0, 0.66, 0);
+      const rover = salvage(wreckG, 'Rover', 0, 0, 0);
+      rover.scale.set(1.6, 1.44, 1.32);
       rover.rotation.x = -1.52;
+      rover.position.y = -new THREE.Box3().setFromObject(rover, true).min.y;
       for (let w = 0; w < 3; w++) {
         const wheel = columnPart(
           0.164,
           0.164,
           0.054,
           std(0x5b5f60, 0.9, 0.2),
-          -0.87 + w * 0.87,
-          1.545,
-          -0.08,
+          [-0.88, 0, 0.83][w] * 1.6,
+          rover.position.y + 1.149,
+          0.23,
           wreckG,
         );
         panelPart(0.23, 0.05, 0.06, std(0xc58b5c), 0, 0.024, 0, wheel);
         fx.spin(wheel, 'y', w === 1 ? 0.8 : 0); // one wheel still turning, slowly
       }
-      colliders.push({ x: tx, z: tz, r: 1.5 });
+      colliders.push({ x: tx, z: tz, r: 1.53 });
+      barrier(colliders, tx, tz, wreckG.rotation.y, 4.33, 1.22);
       vents.push({ pos: new THREE.Vector3(tx, 1.2, tz), kind: 'steam', rate: 3 });
 
       // sheer cliff walls climb into darkness on both flanks — the debris
@@ -378,7 +415,7 @@ const crashSite = (heavy: boolean): ZoneDef => ({
     }
 
     if (!heavy) {
-      // a ruined habitat module — collapsed walls, one corner still standing
+      // Collapsed wall panels on the transit shelter.
       const bx = 6.9 * sx,
         bz = -2.7;
       const wallM = texturedStd('panel', 0x4a423a, 0.8, 0.35, 1.3);
@@ -395,13 +432,14 @@ const crashSite = (heavy: boolean): ZoneDef => ({
       const carX = -sx * 3.45,
         carZ = 6.42,
         carRy = 0.92 * sx;
-      const car = salvage(g, 'Rover', carX, 0.32, carZ, carRy);
-      car.scale.set(1, 0.68, 1);
+      const car = salvage(g, 'Rover', carX, 0, carZ, carRy);
+      car.scale.set(1.6, 1.44, 1.32);
+      car.position.y = -new THREE.Box3().setFromObject(car, true).min.y;
       const trail = group(g, carX, 0, carZ);
       trail.rotation.y = carRy;
-      for (const side of [-1, 1]) spill(trail, 1.58, side * 0.62, 5.96, 0.43, 0, 0x181517);
-      corpse(g, rng, carX + 2 * sx, carZ + 0.51, true, 0.45);
-      colliders.push({ x: carX, z: carZ, r: 1.4 });
+      for (const side of [-1, 1]) spill(trail, 1.58, side * 0.89, 5.96, 0.43, 0, 0x181517);
+      corpse(g, rng, carX + 2.51 * sx, carZ + 0.73, true, 0.45);
+      barrier(colliders, carX, carZ, carRy, 4.37, 1.25);
       vents.push({ pos: new THREE.Vector3(carX, 0.7, carZ), kind: 'steam', rate: 2.5 });
     }
 
@@ -414,6 +452,7 @@ const crashSite = (heavy: boolean): ZoneDef => ({
       if (fits([...colliders, ...reservations(g)], x * sx, z, 1.1))
         corpse(g, rng, x * sx, z, rng.chance(0.4));
     }
+    if (!heavy) shoppingStreet(g, colliders, sx);
     const rock = texturedStd('rock', 0x535f69, 0.95, 0.1, 1.5);
     for (let i = 0; i < 12; i++) {
       const x = rng.range(-10, 10);
@@ -434,8 +473,10 @@ const crashSite = (heavy: boolean): ZoneDef => ({
 });
 
 const hullBreach: ZoneDef = {
-  hullBreach:true,
-  get name(){ return t('zone.03') },
+  hullBreach: true,
+  get name() {
+    return t('zone.03');
+  },
   doorStyle: 'bulkhead',
   floorTex: 'deck',
   wallTex: 'panel',
@@ -463,6 +504,11 @@ const hullBreach: ZoneDef = {
       const [x, z] = fragments[i];
       const width = rng.range(1.2, 2),
         height = rng.range(1.4, 2.4);
+      if (i === 5) {
+        salvage(g, 'AirCart', x, 0, z, -0.54);
+        colliders.push({ x, z, r: 1 });
+        continue;
+      }
       const plate =
         i % 3 === 1
           ? panelPart(width, height, 0.18, hull, x, height * 0.49, z, g, 0.3 + i * 0.51)
@@ -532,7 +578,9 @@ const hullBreach: ZoneDef = {
 };
 
 const cargoHold = (ruptured: boolean): ZoneDef => ({
-  get name(){ return t(ruptured ? 'zone.05' : 'zone.04') },
+  get name() {
+    return t(ruptured ? 'zone.05' : 'zone.04');
+  },
   doorStyle: 'blast',
   floorTex: 'deck',
   wallTex: 'panel',
@@ -564,17 +612,25 @@ const cargoHold = (ruptured: boolean): ZoneDef => ({
           [3.76, 8.14],
           [8.15, 0.85],
         ];
+    const freight = group(g);
+    freight.name = 'Freight';
     cargo.forEach(([x, z], i) =>
-      container(g, rng, x, z, colliders, i === 0 || i === 5 || (i === 3 && !ruptured)),
+      container(
+        g,
+        rng,
+        x,
+        z,
+        colliders,
+        i === 0 || i === 5 || (i === 3 && !ruptured),
+        freight,
+        ruptured,
+        i === 4 ? (ruptured ? 'CryoCrate' : 'LiftTruck') : undefined,
+      ),
     );
     for (const [x, z] of cargo.slice(2, 5)) spill(g, x + 0.48, z + 1.66, 1.35, 6.2, 0.29, 0x1d1b19);
     if (ruptured) {
       // A broken gantry trapped the operator under the smoking carriage.
-      const fallen = group(g, -6.7, 0, -10.7);
-      panelPart(8.27, 0.49, 0.79, std(0x575361), 0, 0.72, 0, fallen).rotation.z = -0.106;
-      panelPart(1.43, 1.25, 1.35, std(0xc16e28), -2.41, 0.671, 0, fallen);
-      for (let i = -1; i <= 1; i++)
-        rod(fallen, 0x151d27, 0.069, [-2.62, 1.14, 0.136 * i], [-4.99, 2.15, 0.29 * i]);
+      fallenCrane(freight);
       barrier(colliders, -6.7, -10.7, 0, 8.27, 0.69);
       corpse(g, rng, -5.67, -9.42, false, 0.26);
       vents.push(
@@ -629,34 +685,15 @@ const cargoHold = (ruptured: boolean): ZoneDef => ({
     }
 
     // The port floodlight above the far row has lost most of its power.
-    const steel = std(0x4a4436, 0.5, 0.8);
-    const buildCrane = (craneZ: number) => {
-      for (const sx of [-1, 1]) {
-        panelPart(0.5, 4.2, 0.5, steel, sx * (AW / 2 - 1.1), 2.1, craneZ, g);
-      }
-      panelPart(AW - 1.6, 0.5, 0.7, steel, 0, 4.3, craneZ, g); // bridge beam
-      const trolley = new THREE.Group();
-      trolley.position.set(-2.87, 4, craneZ);
-      g.add(trolley);
-      panelPart(0.9, 0.4, 0.9, std(0x5c4a22, 0.55, 0.7), 0, 0, 0, trolley);
-      rod(trolley, 0x232327, 0.039, [0, -0.19, 0], [0, -1.34, 0]);
-      const hook = group(trolley, 0, -1.34, 0);
-      columnPart(0.094, 0.088, 0.17, steel, 0, -0.04, 0, hook);
-      for (const s of [-1, 1]) {
-        rod(hook, 0xba8d45, 0.032, [0, -0.06, 0], [s * 0.33, -0.55, 0]);
-        panelPart(0.075, 0.565, 0.57, steel, s * 0.33, -0.81, 0, hook);
-      }
-      panelPart(0.9, 0.55, 0.55, std(0x5a3028, 0.65, 0.55), 0, -0.81, 0, hook); // hanging crate
-      fx.sway(hook, 0.08, 0.7);
+    if (!ruptured) {
+      intactCrane(g, freight, fx);
       for (const lx of [-4.5, 4.5]) {
-        const housing = panelPart(0.4, 0.3, 0.4, std(0x33302a, 0.5, 0.7), lx, 4.0, craneZ + 0.45, g);
+        const housing = panelPart(0.4, 0.3, 0.4, std(0x33302a, 0.5, 0.7), lx, 4.44, craneZ + 0.28, g);
         housing.rotation.x = 0.5;
-        pointLight(0xffddb4, lx < 0 ? 8 : 38, 12, lx, 3.98, craneZ + 0.36, g);
+        pointLight(0xffddb4, lx < 0 ? 8 : 38, 12, lx, 4.28, craneZ + 0.36, g);
       }
-    };
-    // one crane, over the FAR container row — the entry crane was removed so
-    // the mouth of the hold reads open
-    if (!ruptured) buildCrane(-10.79);
+    }
+    instanceFittings(freight);
 
     // pallets and drums
     const drum = std(0x37424e, 0.6, 0.7);
@@ -675,7 +712,9 @@ const cargoHold = (ruptured: boolean): ZoneDef => ({
 });
 
 const quarters: ZoneDef = {
-  get name(){ return t('zone.06') },
+  get name() {
+    return t('zone.06');
+  },
   doorStyle: 'crew',
   floorTex: 'tile',
   wallTex: 'panel',
@@ -690,8 +729,9 @@ const quarters: ZoneDef = {
     const colliders: Collider[] = [];
     const vents: ZoneVent[] = [];
     const frame = std(0x3c4046, 0.6, 0.65);
-    const mattress = std(0x5a5648, 0.95, 0.02);
-    const bloodMattress = std(0x4a2020, 0.9, 0.02);
+    const mattress = std(0x827963, 0.95, 0, grain.fabric);
+    const bloodMattress = std(0x4a2020, 0.9, 0, grain.fabric);
+    const bedding = group(g);
     // bunk rows in both halves — someone died in their sleep. several someones.
     const bunkSpots: [number, number][] = [
       [-8.65, -12.56],
@@ -707,39 +747,35 @@ const quarters: ZoneDef = {
       const [x, z] = bunkSpots[i];
       const bunk = group(g, x, 0, z);
       bunk.rotation.y = [0.032, 0, -0.46, 1.42, -0.19, 0.25, 1.02, -0.58][i];
+      bunkDetails(bedding, bunk, i, [rng.range(-0.16, 0.16), rng.range(-0.16, 0.16)]);
       for (const y of [0.5, 1.4]) {
         panelPart(2.4, 0.12, 1.1, frame, 0, y, 0, bunk);
-        panelPart(2.2, 0.14, 0.95, i === 1 && y < 1 ? bloodMattress : mattress, 0, y + 0.12, 0, bunk);
-        panelPart(
-          0.43,
-          0.11,
-          0.73,
-          std(0xa6a198, 0.89, 0.02),
-          -0.78,
-          y + 0.244,
-          0,
-          bunk,
-          rng.range(-0.16, 0.16),
-        );
-        if (i % 3 !== 1)
+        panelPart(2.2, 0.13, 0.95, i === 1 && y < 1 ? bloodMattress : mattress, 0, y + 0.125, 0, bunk);
+        if (y > 1) {
+          if (i === 1 || i === 7)
+            salvage(bunk, 'KitBag', i === 1 ? 0.41 : 0.19, y + 0.19, 0, i === 1 ? -0.31 : 0.16);
+          else salvage(bunk, 'Quilt', 0.06 + 0.03 * Math.cos(i), y + 0.19, 0);
+        } else if (i % 3 !== 1)
           panelPart(
             0.88,
             0.054,
-            0.966,
-            std(i % 2 ? 0x45535d : 0x5e493a, 0.87, 0.03),
+            0.902,
+            std(i % 2 ? 0x45535d : 0x5e493a, 0.87, 0, grain.fabric),
             0.48 + 0.134 * Math.cos(i),
-            y + 0.21,
+            y + 0.217,
             0,
             bunk,
-            0.131 * Math.sin(i + 3),
+            0.045 * Math.sin(i + 3),
           );
       }
       for (const px of [-1.12, 1.12])
         for (const pz of [-0.47, 0.47]) panelPart(0.09, 1.69, 0.09, frame, px, 0.845, pz, bunk);
+      if (i === 1 || i === 4 || i === 7) salvage(bunk, 'BunkLamp', -1.12, 1.69, -0.47, 0.3);
       for (let j = 1; j <= 4; j++) rod(bunk, frame, 0.025, [0.61, 0.3 * j, -0.514], [1.13, 0.3 * j, -0.514]);
       rod(bunk, frame, 0.031, [0.61, 0, -0.514], [0.61, 1.56, -0.514]);
       barrier(colliders, x, z, bunk.rotation.y, 2.5, 0.67);
     }
+    batchCrew(bedding);
     // ---- the locker room: a walled-off corner of its own ----
     const partition = texturedStd('panel', 0x6a6458, 0.7, 0.5, 2.4, 1);
     panelPart(0.25, 2.2, 2.08, partition, 4.8, 1.1, -13.57, g);
@@ -779,9 +815,9 @@ const quarters: ZoneDef = {
       [-3.62, -3.66, 1.21],
       [-2.31, 1.86, 0.46],
     ]) {
-      const toppled = group(g, tx, 0.56, tz);
+      const toppled = group(g, tx, 0.55, tz);
       toppled.rotation.set(Math.PI / 2, angle, 0, 'YXZ');
-      panelPart(2, 0.12, 1.1, std(0x5c4a32, 0.8, 0.25), 0, 0, 0, toppled);
+      panelPart(2, 0.12, 1.1, std(0x876038, 0.52, 0, grain.timber), 0, 0, 0, toppled);
       for (const x of [-0.88, 0.88])
         for (const z of [-0.446, 0.446]) rod(toppled, frame, 0.056, [x, 0, z], [x, -0.68, z]);
       barrier(colliders, tx, tz, angle, 2.12, 0.66);
@@ -792,7 +828,7 @@ const quarters: ZoneDef = {
     for (let i = 0; i < 12; i++) {
       const x = i < 5 ? -3.12 + i * 0.274 : -2.39 + (i - 4) * 0.502,
         z = i < 5 ? -3.34 + Math.sin(i * 3.86) * 0.362 : -2.91 + Math.sin(i * 2.83) * 1.13;
-      panelPart(0.2, 0.009, 0.28, std(0xc6bca2, 0.97, 0), x, 0.02, z, g, rng.next() * 3);
+      panelPart(0.2, 0.009, 0.28, std(0xc6bca2, 0.97, 0), x, 0.0045, z, g, rng.next() * 3);
     }
 
     // people LIVED here — the deck lighting still runs warm and steady
@@ -806,7 +842,7 @@ const quarters: ZoneDef = {
       fx.pulseLight(ceil, power, 1.5, 0.3, wx);
     }
     // mess tables the crew ate at — books, cups, a terminal still logged in
-    const woodM = std(0x5c4a32, 0.8, 0.25);
+    const woodM = std(0x876038, 0.52, 0, grain.timber);
     for (const [tx2, tz2] of [
       [-1.5, -8.5],
       [3, 1.5],
@@ -847,7 +883,9 @@ const quarters: ZoneDef = {
 };
 
 const messHall: ZoneDef = {
-  get name(){ return t('zone.07') },
+  get name() {
+    return t('zone.07');
+  },
   doorStyle: 'crew',
   floorTex: 'tile',
   wallTex: 'panel',
@@ -862,8 +900,14 @@ const messHall: ZoneDef = {
     const colliders: Collider[] = [];
     const vents: ZoneVent[] = [];
     const floorCups: FloorCup[] = [];
-    const table = std(0x4e4438, 0.7, 0.35);
-    const bench = std(0x3c3830, 0.75, 0.3);
+    const table = std(0x78573d, 0.45, 0, grain.timber);
+    const bench = std(0x813926, 0.58, 0, grain.polymer);
+    const settings = group(g);
+    // Keep the two halves independently cullable in portrait. Only rigid
+    // tableware and frames share draws. Floor cups are live breakables.
+    const north = group(g),
+      south = group(g);
+    const tray = std(0x677078, 0.48, 0.5);
     // four long mess tables — cover spines in both halves of the hall
     // The aft table tore loose and took the starboard bench with it.
     for (const [x, z, yaw, length, broken] of [
@@ -874,20 +918,23 @@ const messHall: ZoneDef = {
     ]) {
       const hall = group(g, x, 0, z);
       hall.rotation.y = yaw;
-      const frame = group(hall, 0, broken ? 0.52 : 0.72, 0);
+      tableside(settings, hall, length, !!broken);
+      const furniture = group(z < 0 ? north : south, x, 0, z);
+      furniture.rotation.y = yaw;
+      const frame = group(furniture, 0, broken ? 0.5 : 0.72, 0);
       if (broken) frame.rotation.x = Math.PI / 2;
-      panelPart(length, 0.126, 1, table, 0, 0, 0, frame);
+      panel(frame, table, 0, broken ? 0 : -0.003, 0, length, broken ? 0.126 : 0.116, 1);
       for (const end of [-1, 0, 1]) {
         const u = (length / 2 - 0.34) * end;
-        panelPart(0.13, 0.684, 0.87, bench, u, -0.363, 0, frame);
+        panel(frame, bench, u, -0.3905, 0, 0.13, 0.659, 0.87);
       }
       for (const s of [-1, 1]) {
         if (broken && s === -1) continue;
-        const seat = group(hall, 0, 0.42, s * (broken ? 1.52 : 1.04));
+        const seat = group(furniture, 0, 0.42, s * (broken ? 1.52 : 1.04));
         if (broken) seat.rotation.y = -0.19;
-        panelPart(length, 0.1, 0.414, bench, 0, 0, 0, seat);
+        panel(seat, bench, 0, 0, 0, length, 0.1, 0.414);
         for (const t of [-1, 0, 1])
-          panelPart(0.173, 0.38, 0.31, table, t * (length / 2 - 0.42), -0.23, 0, seat);
+          panel(seat, table, t * (length / 2 - 0.42), -0.23, 0, 0.173, 0.38, 0.31);
       }
       barrier(colliders, x, z, yaw, length, broken ? 0.77 : 1.22);
       if (broken) {
@@ -907,22 +954,33 @@ const messHall: ZoneDef = {
       for (let i = -2; i <= 2; i++) {
         const side = i % 2 ? 0.24 : -0.24;
         if (!rng.chance(0.84)) continue;
-        panelPart(0.42, 0.033, 0.32, std(0x677078, 0.48, 0.5), i, 0.807, side, hall, rng.range(-0.21, 0.21));
-        columnPart(0.117, 0.139, 0.043, std(0xc3b691, 0.42, 0.3), i, 0.846, side, hall);
-        if (i !== 1) prop(hall, 'Cup', i + 0.337, 0.8, side);
+        if (i === 1 || i === -2) {
+          const angle = rng.range(-0.06, 0.06);
+          panel(furniture, tray, i, 0.8, side, 0.78, 0.034, 0.46).rotation.y = angle;
+          salvage(hall, 'Supper', i - 0.144, 0.817, side, angle).scale.setScalar(0.94);
+          continue;
+        }
+        panel(furniture, tray, i, 0.7995, side, 0.42, 0.033, 0.32).rotation.y = rng.range(-0.21, 0.21);
+        columnPart(0.117, 0.139, 0.043, std(0xc3b691, 0.42, 0.3), i, 0.8375, side, furniture);
+        prop(furniture, 'Cup', i + 0.355, 0.783, side);
       }
     }
     // serving counter — shifted west so the exit lane stays wide open
-    panelPart(6.4, 1.0, 0.9, texturedStd('panel', 0x6a6e76, 0.5, 0.75, 2.2, 1), -6.8, 0.5, -13.7, g);
+    serving(settings);
+    batchCrew(settings);
+    panelPart(6.4, 1.0, 1.08, texturedStd('panel', 0x6a6e76, 0.5, 0.75, 2.2, 1), -6.8, 0.5, -13.7, g);
     for (let x2 = -9.6; x2 <= -4.2; x2 += 1.35) colliders.push({ x: x2, z: -13.7, r: 0.75 });
     for (let i = 0; i < 3; i++) {
-      columnPart(0.22, 0.18, 0.3, std(0x6a6d73, 0.35, 0.9), -9 + i * 2, 1.15, -13.7, g);
+      salvage(g, 'TeaUrn', -9 + i * 2, 1, -13.86);
     }
     // counter clutter + its own service light
-    for (const x of [-9.61, -8.39, -7.61, -6.26, -5.64, -4.32]) prop(g, 'Cup', x, 1, -13.6, rng.next());
-    vents.push({ pos: new THREE.Vector3(-7, 1.32, -13.7), kind: 'steam', rate: 4 });
-    const counterL = pointLight(0xe8ffd0, 14, 8, -6.8, 2.3, -13, g);
-    fx.pulseLight(counterL, 14, 2, 0.35, 7);
+    for (const x of [-9.61, -9, -7.61, -7, -5.64, -5]) prop(north, 'Cup', x, 1, -13.425, rng.next());
+    // The thin panels are the actual table tops, so keep their cast shadows.
+    instanceFittings(north, true);
+    instanceFittings(south, true);
+    vents.push({ pos: new THREE.Vector3(-7, 1.9, -13.81), kind: 'steam', rate: 4 });
+    const counterL = pointLight(0xffe9bd, 9, 8, -6.8, 2.88, -11.88, g);
+    fx.pulseLight(counterL, 9, 1, 0.35, 7);
 
     // A failing pendant over the mess contrasts with the service counter.
     const mkLamp = (lx: number, lz: number, phase: number) => {
@@ -933,7 +991,7 @@ const messHall: ZoneDef = {
       rod(g, bench, 0.059, [side * 12, 2.38, lz], [lx, 2.6, lz]);
       columnPart(0.02, 0.02, 0.9, std(0x1c1c20, 0.6, 0.6), 0, -0.45, 0, lampArm);
       const shade = columnPart(0.3, 0.42, 0.22, std(0x33363c, 0.5, 0.7), 0, -0.95, 0, lampArm);
-      const power = phase === 1 ? 4 : 18;
+      const power = phase === 1 ? 4 : 7;
       const bulb = new THREE.MeshBasicMaterial({ color: phase === 1 ? 0x735135 : 0xe8ffd0 });
       panelPart(0.12, 0.08, 0.12, bulb, 0, -1.02, 0, lampArm);
       shade.castShadow = false;
@@ -952,7 +1010,9 @@ const messHall: ZoneDef = {
 };
 
 const hydroponics: ZoneDef = {
-  get name(){ return t('zone.08') },
+  get name() {
+    return t('zone.08');
+  },
   doorStyle: 'crew',
   floorTex: 'tile',
   wallTex: 'panel',
@@ -968,24 +1028,16 @@ const hydroponics: ZoneDef = {
     const colliders: Collider[] = [];
     const vents: ZoneVent[] = [];
     const garden = orangery(g, fx, colliders, vents);
-    const glass = new THREE.MeshStandardMaterial({
-      color: 0x9fb8a8,
-      roughness: 0.1,
-      metalness: 0.1,
-      transparent: true,
-      opacity: 0.35,
-    });
     // culture vats — something still grows in there
     for (const [vx, vz] of [
       [0, -4.5],
       [-5, 4.35],
     ]) {
       columnPart(0.75, 0.85, 0.5, std(0x3c4640, 0.55, 0.7), vx, 0.25, vz, g, 16);
-      const tank = columnPart(0.65, 0.65, 1.5, glass, vx, 1.25, vz, g, 16);
-      tank.castShadow = false;
-      const fluidMat = new THREE.MeshBasicMaterial({ color: 0x4a9a2c, transparent: true, opacity: 0.7 });
+      const tank = columnPart(0.65, 0.65, 1.5, garden.vatGlass, vx, 1.25, vz, g, 16);
+      if (vz < 0) salvage(g, 'Heliotrope', vx, 2.033, vz, 0.32);
       const height = vz > 0 ? 0.19 : rng.range(0.79, 1.29);
-      const fluid = columnPart(0.54, 0.54, height, fluidMat, vx, 0.52 + height / 2, vz, g, 14);
+      garden.fill(tank, height);
       if (vz > 0) {
         spill(g, vx + 0.98, vz + 0.37, 5.42, 2.49, -0.27, 0x638d35);
         for (let i = 0; i < 5; i++) {
@@ -999,8 +1051,6 @@ const hydroponics: ZoneDef = {
         }
         vents.push({ pos: new THREE.Vector3(vx + 0.47, 0.53, vz + 0.11), kind: 'steam', rate: 7 });
       }
-      fluid.castShadow = false;
-      fx.blink(fluidMat as unknown as THREE.MeshBasicMaterial, 0x4a9a2c, 0x2c6a1a, 0.8, vx);
       const gl = pointLight(0x7fbb62, 11, 7, vx, 1.3, vz, g);
       fx.pulseLight(gl, 11, 3, 0.8, vx);
       colliders.push({ x: vx, z: vz, r: 1.05 });
@@ -1083,7 +1133,9 @@ const hydroponics: ZoneDef = {
 };
 
 const machinery = (deep: boolean): ZoneDef => ({
-  get name(){ return t(deep ? 'zone.10' : 'zone.09') },
+  get name() {
+    return t(deep ? 'zone.10' : 'zone.09');
+  },
   doorStyle: 'bulkhead',
   floorTex: 'deck',
   wallTex: 'panel',
@@ -1106,22 +1158,26 @@ const machinery = (deep: boolean): ZoneDef => ({
           [[7.43], 2.96],
           [[-3.61], 7.18],
         ]
-      : [
-          [[-6.5, 6.5], -10.5],
-          [[1.83], 4.5],
-        ];
+      : pistonBanks;
+    const fittings = group(g);
     for (const [xs, bz] of bankRows) {
       for (const ex of xs) {
         const jam = deep && bz > 6;
-        panelPart(2.6, 1.13, 1.6, block, ex, 0.565, bz, g);
+        const bank = group(g, ex, 0, bz);
+        panelPart(2.6, 1.13, 1.6, block, 0, 0.565, 0, bank);
+        salvage(bank, 'Manometer', 0, 0.36, 0.89);
+        if (!deep) bypass(fittings, ex, bz);
+        for (const side of [-1, 1]) {
+          for (let louver = 0; louver < 5; louver++)
+            panel(fittings, 0x282f38, ex + side * 0.81, 0.39 + 0.102 * louver, bz + 0.83, 0.59, 0.051, 0.06);
+          panel(fittings, jam ? 0x9c3e24 : 0xc98e39, ex + side * 1.19, 0.56, bz + 0.812, 0.063, 0.83, 0.04);
+        }
         for (let p = 0; p < 3; p++) {
-          const x = ex - 0.823 + p * 0.823;
-          columnPart(0.358, 0.36, 0.25, std(0xcf8229), x, 1.224, bz, g);
-          columnPart(0.279, 0.284, 0.272, std(0x212429), x, 1.233, bz, g);
-          const piston = columnPart(0.167, 0.18, 0.81, steel, x, jam ? 1.339 : 1.577, bz, g);
-          columnPart(0.245, 0.224, 0.117, std(0xb78d43), 0, 0.36, 0, piston);
-          if (!jam) fx.piston(piston, 0.176, 4.9 + p, p * 1.3 + ex + bz);
-          if (jam) piston.rotation.z = 0.38 * p;
+          const x = (p - 1) * 0.823;
+          salvage(bank, 'Sleeve', x, p === 1 ? 1.118 : 1.13, 0);
+          const piston = salvage(bank, 'Plunger', x, 1.145, 0);
+          if (jam) piston.rotation.z = (1 - p) * 0.08;
+          else fx.piston(piston, 0.208, 4.9, (p * Math.PI) / 3 + ex + bz);
         }
         if (jam) {
           vents.push(
@@ -1140,8 +1196,10 @@ const machinery = (deep: boolean): ZoneDef => ({
         });
       }
     }
+    instanceFittings(fittings);
     // flywheel housing between the banks
     const fwx = deep ? 1.75 : rng.range(-2.51, 0.94);
+    if (!deep) engineReturns(g, fwx);
     const housing = group(g, fwx, 0, -3);
     housing.rotation.y = deep ? -1.07 : -0.49;
     panelPart(0.6, 1.9, 1.9, block, 0, 0.95, 0, housing);
@@ -1150,14 +1208,35 @@ const machinery = (deep: boolean): ZoneDef => ({
       rod(housing, 0x756047, 0.068, [-0.62, 0.175, z], [-0.272, 0.796, z]);
       for (const x of [-0.543, 0.543]) columnPart(0.059, 0.068, 0.071, steel, x, 0.201, z, housing);
     }
-    const wheel = columnPart(0.85, 0.85, 0.2, steel, 0.42, 0.95, 0, housing, 18);
-    wheel.rotation.z = Math.PI / 2;
-    for (let i = 0; i < 7; i++) {
-      const a = (i * Math.PI * 2) / 7;
-      rod(wheel, 0xd78e33, 0.058, [0, -0.116, 0], [0.716 * Math.cos(a), -0.116, 0.716 * Math.sin(a)]);
+    if (deep) {
+      // The grate is flush with the walking plane. The vanes turn below
+      // it on bearings, through the matching openings in the floor shader.
+      for (const x of [-3.82, 3.82, 0]) {
+        const z = x === 0 ? -7.3 : 2.78;
+        salvage(g, 'DuctGrille', x, 0, z);
+        const fan = salvage(g, 'DuctRotor', x, 0, z);
+        fx.spin(fan, 'y', x > 0 ? -0.67 : x < 0 ? 2.18 : -1.32);
+        reservations(g).push({ x, z, r: 2.03 });
+      }
+      // The vanes occupy r <= .79. The fixed shroud's bore starts at .835.
+      const bearing = group(housing, 0.463, 0.99, 0);
+      bearing.rotation.z = -Math.PI / 2;
+      columnPart(0.932, 0.932, 0.017, steel, 0, -0.1545, 0, bearing);
+      columnPart(0.148, 0.148, 0.042, steel, 0, -0.142, 0, bearing);
+      salvage(bearing, 'Shroud', 0, 0, 0);
+      const rotor = salvage(bearing, 'Impeller', 0, 0, 0);
+      fx.spin(rotor, 'y', 0.38);
+    } else {
+      const wheel = columnPart(0.85, 0.85, 0.2, steel, 0.42, 0.95, 0, housing, 18);
+      wheel.rotation.z = Math.PI / 2;
+      for (let i = 0; i < 7; i++) {
+        const a = (i * Math.PI * 2) / 7;
+        rod(wheel, 0xd78e33, 0.058, [0, -0.116, 0], [0.716 * Math.cos(a), -0.116, 0.716 * Math.sin(a)]);
+      }
+      columnPart(0.171, 0.158, 0.22, steel, 0, -0.112, 0, wheel);
+      fx.spin(wheel, 'y', 2.2);
+      fx.spin(salvage(housing, 'Governor', 0, 1.9, 0), 'y', -3.3);
     }
-    columnPart(0.171, 0.158, 0.22, steel, 0, -0.112, 0, wheel);
-    fx.spin(wheel, 'y', deep ? 4 : 2.2);
     colliders.push({ x: fwx, z: -3, r: 1.25 });
     // overhead duct hugging the north wall — visible, never occluding
     panelPart(AW - 5, 0.5, 1.1, std(0x2e3138, 0.65, 0.75), 0, 3.6, -AD / 2 + 1.2, g);
@@ -1215,7 +1294,9 @@ const machinery = (deep: boolean): ZoneDef => ({
 });
 
 const coolantDucts: ZoneDef = {
-  get name(){ return t('zone.11') },
+  get name() {
+    return t('zone.11');
+  },
   doorStyle: 'containment',
   floorTex: 'deck',
   wallTex: 'panel',
@@ -1228,7 +1309,7 @@ const coolantDucts: ZoneDef = {
   decorate(g, rng, fx) {
     const colliders: Collider[] = [];
     const vents: ZoneVent[] = [];
-    const pipeMat = std(0x46525e, 0.4, 0.85);
+    const pipeMat = chilledPipe();
     const belts: Belt[] = [];
     const posts: Collider[] = [];
     // floor trunk lines you have to move around
@@ -1249,6 +1330,10 @@ const coolantDucts: ZoneDef = {
         panelPart(len - 0.3, 0.05, 0.08, stripMat, cx, 0.922, pz, g);
         barrier(colliders, cx, pz, 0, len, 0.56);
         const clamps = Math.max(2, Math.ceil(len / 2.5));
+        // Grow frost between the two adjacent bands, never through a clamp.
+        const spacing = (len - 0.56) / (clamps - 1);
+        const drip = seg[0] === -12 ? seg[1] - 0.28 - spacing * 0.5 : seg[0] + 0.28 + spacing * 0.5;
+        salvage(g, 'Rime', drip, 0.56, pz + 0.45);
         for (let j = 0; j < clamps; j++) {
           const x = seg[0] + 0.28 + ((len - 0.56) * j) / (clamps - 1);
           const collar = columnPart(0.516, 0.516, 0.17, std(0x8c979d, 0.31, 0.89), x, 0.5, pz, g);
@@ -1332,8 +1417,8 @@ const coolantDucts: ZoneDef = {
       [-5.68, 13.54],
     ]) {
       colliders.push({ x: mx, z: mz, r: 0.51 });
-      columnPart(0.35, 0.35, 2.6, pipeMat, mx, 1.3, mz, g, 12);
-      columnPart(0.5, 0.5, 0.3, std(0x33363c, 0.5, 0.8), mx, 2.2, mz, g, 12);
+      columnPart(0.35, 0.35, 1.94, pipeMat, mx, 0.97, mz, g, 12);
+      salvage(g, 'Chiller', mx, 1.94, mz, mx);
       vents.push({ pos: new THREE.Vector3(mx, 1.9, mz + (mz < 0 ? 0.4 : -0.4)), kind: 'steam', rate: 5 });
     }
     // bright, cold, even — the one part of the ship still doing its job
@@ -1346,7 +1431,9 @@ const coolantDucts: ZoneDef = {
 };
 
 const reactor: ZoneDef = {
-  get name(){ return t('zone.12') },
+  get name() {
+    return t('zone.12');
+  },
   doorStyle: 'containment',
   floorTex: 'deck',
   wallTex: 'panel',
@@ -1381,6 +1468,7 @@ const reactor: ZoneDef = {
       g.add(ring);
     }
     // Corroded copper cage and a cold spill across the deck.
+    containment(g);
     const coreLight = pointLight(0x68dbc6, 77, 18, cx, 2.4, cz, g);
     fx.pulseLight(coreLight, 77, 17, 1.1);
     const coreWash = pointLight(0x6593a3, 16, 13, 0, 3, 3, g);
@@ -1429,7 +1517,13 @@ const reactor: ZoneDef = {
     }
     // shielding blocks near the entry — cover before the core comes into view
     for (const sx of [-3.5, 3.5]) {
-      panelPart(1.8, 1.2, 1.0, std(0x3a4038, 0.5, 0.8), sx, 0.6, 10, g, rng.range(-0.2, 0.2));
+      const caddy = group(g, sx, 0, 10);
+      caddy.rotation.y = rng.range(-0.2, 0.2);
+      salvage(caddy, 'LeadCase', 0, 0, 0);
+      for (const x of [-0.491, 0, 0.491]) {
+        if (sx > 0 && x === 0) continue;
+        salvage(caddy, 'ControlRod', x, 0.761, 0);
+      }
       colliders.push({ x: sx, z: 10, r: 1.2 });
     }
     vents.push({ pos: new THREE.Vector3(cx, 4.26, cz), kind: 'steam', rate: 3 });
@@ -1438,7 +1532,9 @@ const reactor: ZoneDef = {
 };
 
 const controlDeck: ZoneDef = {
-  get name(){ return t('zone.13') },
+  get name() {
+    return t('zone.13');
+  },
   doorStyle: 'bulkhead',
   floorTex: 'tile',
   wallTex: 'panel',
@@ -1455,10 +1551,7 @@ const controlDeck: ZoneDef = {
     const consoleBody = std(0x333842, 0.5, 0.7);
     const screenColors = [0x3c8a5a, 0x3c6a9a, 0x9a6a2c, 0x8a3c3c];
 
-    // the main viewscreen — moved OFF the exit wall's door lane, still cycling
-    const bigScreenMat = instrument(0x64bfef, 'monitor');
-    panelPart(7, 2.4, 0.15, bigScreenMat, -7, 1.8, -AD / 2 + 0.55, g);
-    panelPart(7.4, 0.2, 0.3, consoleBody, -7, 3.1, -AD / 2 + 0.55, g);
+    const plotScreen = bridge(g, fx);
     const screenGlow = pointLight(0x3c6a9a, 14, 12, -7, 1.8, -AD / 2 + 2, g);
     fx.pulseLight(screenGlow, 14, 5, 0.23);
 
@@ -1477,7 +1570,7 @@ const controlDeck: ZoneDef = {
     const buttonLight = light(0xffffff, 1.61);
     const buttonPose = new THREE.Matrix4();
     const buttonColor = new THREE.Color();
-    for (const [bx, bz, bw, bry] of bankDefs) {
+    for (const [station, [bx, bz, bw, bry]] of bankDefs.entries()) {
       const bank = group(g, bx, 0, bz);
       bank.rotation.y = bry;
       panelPart(bw, 0.85, 0.9, consoleBody, 0, 0.425, 0, bank);
@@ -1492,11 +1585,11 @@ const controlDeck: ZoneDef = {
       for (let i = 0; i < nScreens; i++) {
         const color = rng.pick(screenColors),
           u = (i - (nScreens - 1) / 2) * 0.79;
-        const sm =
-          (bx < 0 && bz > 0) || (bx > 5 && i === 1)
-            ? std(0x151d21, 0.31, 0.52)
-            : instrument(color, 'monitor');
-        panelPart(0.614, 0.37, 0.036, sm, u, 0, 0.082, bezel);
+        const offline = (bx < 0 && bz > 0) || (bx > 5 && i === 1);
+        if (offline || (i + station) % 3 === 1) {
+          const sm = offline ? std(0x151d21, 0.31, 0.52) : instrument(color, 'monitor');
+          panelPart(0.614, 0.37, 0.036, sm, u, 0, 0.094, bezel);
+        } else plotScreen(bezel, u, station + i * 2);
         for (let j = 0; j < 4; j++) {
           const index = i * 4 + j;
           buttons.setMatrixAt(index, buttonPose.makeTranslation(u - 0.194 + 0.135 * j, 0.863, 0.12));
@@ -1506,27 +1599,20 @@ const controlDeck: ZoneDef = {
       barrier(colliders, bx, bz, bry, bw, 0.584);
     }
     // freestanding plot table — mid-room cover
-    panelPart(2.2, 0.75, 1.4, consoleBody, 0, 0.375, -4, g);
-    const holo = group(g, 0, 1.254, -4);
-    const hull = salvage(holo, 'Rover', 0, 0, 0);
-    hull.scale.setScalar(0.54);
-    const wire = new THREE.MeshBasicMaterial({
-      color: 0x38cebd,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.032,
-      blending: THREE.NormalBlending,
-      depthWrite: false,
-    });
-    hull.traverse((o) => {
-      if (o instanceof THREE.Mesh) {
-        o.material = wire;
-        o.layers.set(1);
-        o.castShadow = false;
-      }
-    });
-    fx.spin(holo, 'y', 0.64);
-    fx.pulseLight(pointLight(0x3df8ee, 2.9, 3, 0, 1.21, -4, g), 2.9, 1.2, 2.8);
+    salvage(g, 'NavStand', 0, 0, -4);
+    const axis = group(g, 0, 2.09, -4);
+    fx.spin(salvage(axis, 'Globe', 0, 0, 0), 'y', 0.35);
+    for (const [radius, tilt, speed] of [
+      [0.81, -0.68, 0.73],
+      [1.13, 0.84, -0.42],
+    ]) {
+      const gimbal = group(axis);
+      gimbal.rotation.x = tilt;
+      const orbit = salvage(gimbal, 'Meridian', 0, 0, 0);
+      orbit.scale.setScalar(radius);
+      fx.spin(orbit, 'y', speed);
+    }
+    fx.pulseLight(pointLight(0x3df8ee, 4, 3, 0, 2.52, -4, g), 4, 1.2, 2.8);
     colliders.push({ x: 0, z: -4, r: 1.35 });
 
     // indicator strips along both side walls — hundreds of tiny lights
@@ -1538,7 +1624,7 @@ const controlDeck: ZoneDef = {
           0.1,
           0.1,
           im,
-          side * (AW / 2 - 0.55),
+          side * (AW / 2 - (i < 3 ? 0.13 : 0.075)),
           1.3 + (i % 3) * 0.35,
           -13 + Math.floor(i / 3) * 6.5,
           g,
@@ -1551,11 +1637,11 @@ const controlDeck: ZoneDef = {
     chair(g, 7.5, 0.42, Math.PI - 0.5);
     for (const [x, z, r] of [
       [-4.81, -7.84, 0.42],
-      [0.46, -7.03, -0.05],
       [5.05, -7.71, -0.61],
       [-4.5, 6.3, 0.28],
     ])
-      chair(g, x, z, r);
+      chair(g, x, z, Math.PI + r);
+    colliders.push({ x: 0.46, z: -7.03, r: 0.53 });
     reservations(g).push({ x: 5.54, z: 6.66, r: 0.76 });
     const tipped = group(g, 5.54, 0.244, 6.66);
     tipped.rotation.set(0, 0.71, Math.PI / 2, 'YXZ');
@@ -1579,7 +1665,9 @@ const controlDeck: ZoneDef = {
 };
 
 const fireControl: ZoneDef = {
-  get name(){ return t('zone.14') },
+  get name() {
+    return t('zone.14');
+  },
   doorStyle: 'blast',
   floorTex: 'deck',
   wallTex: 'panel',
@@ -1594,7 +1682,6 @@ const fireControl: ZoneDef = {
     const vents: ZoneVent[] = [];
     const explosives: NonNullable<RoomBuild['explosives']> = [];
     const tubeMat = texturedStd('deck', 0x4e525a, 0.45, 0.85, 0.9);
-    const shellMat = std(0x5c4a22, 0.5, 0.75);
     // torpedo tubes raked against the north wall
     for (const tx of [-8.66, -4.81, 6.12]) {
       const tube = columnPart(0.55, 0.6, 3.6, tubeMat, tx, 1.5, -13.1, g, 14);
@@ -1633,19 +1720,8 @@ const fireControl: ZoneDef = {
             rod(rackG, 0x726557, 0.037, [0.14, 0.24, 0.68], [1.02, 0.91, 0.89]);
             continue;
           }
-          const cell = columnPart(
-            0.215,
-            0.215,
-            2.444,
-            live ? std(0xb73621) : shellMat,
-            0,
-            0.413 + row * 0.581,
-            i * 0.561,
-            rackG,
-            16,
-          );
-          cell.rotation.z = Math.PI / 2;
-          for (const e of [-1, 1]) columnPart(0.224, 0.224, 0.059, tubeMat, 0, e * 0.754, 0, cell);
+          const cell = salvage(rackG, live ? 'HotRound' : 'ColdRound', 0, 0.413 + row * 0.57, i * 0.561);
+          cell.rotation.x = Math.PI / 4;
         }
       if (live) {
         const wm2 = new THREE.MeshBasicMaterial({ color: 0xff3020 });
@@ -1657,8 +1733,7 @@ const fireControl: ZoneDef = {
       }
     }
     // targeting console island near the entry
-    panelPart(1.6, 0.9, 1, std(0x333842, 0.5, 0.7), -3.52, 0.45, 9.52, g);
-    panelPart(1.14, 0.46, 0.121, instrument(0xc03c23, 'monitor'), -3.52, 1.075, 9.25, g).rotation.x = -0.4;
+    targetingScreens(g);
     colliders.push({ x: -3.52, z: 9.52, r: 1.05 });
     vents.push({ pos: new THREE.Vector3(-6.51, 0.653, -5.31), kind: 'smoke', rate: 3 });
     // launch-warning strobes sweep the room
@@ -1677,7 +1752,9 @@ const fireControl: ZoneDef = {
 };
 
 const foundry: ZoneDef = {
-  get name(){ return t('zone.15') },
+  get name() {
+    return t('zone.15');
+  },
   doorStyle: 'blast',
   floorTex: 'deck',
   wallTex: 'panel',
@@ -1713,9 +1790,9 @@ const foundry: ZoneDef = {
     const chainHook = new THREE.Group();
     chainHook.position.set(3, 4.3, -13.5);
     g.add(chainHook);
-    columnPart(0.04, 0.04, 1.8, std(0x1c1c20, 0.6, 0.6), 0, -0.9, 0, chainHook);
-    const grabbed = panelPart(0.8, 0.6, 0.6, std(0x3a3d45, 0.6, 0.6), 0, -2.0, 0, chainHook); // something armored, hanging
-    grabbed.rotation.z = 0.3;
+    columnPart(0.058, 0.058, 0.66, std(0x1c1c20, 0.6, 0.6), 0, -0.33, 0, chainHook);
+    const claw = salvage(chainHook, 'LoadClaw', 0, -0.66, 0, -0.28);
+    fx.spin(claw, 'y', 0.19);
     fx.sway(chainHook, 0.1, 0.5);
     // crucibles at the far corners (outside the play bounds, glowing)
     for (const x of [-8.93, 8.93]) {

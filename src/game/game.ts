@@ -240,11 +240,11 @@ export class Game {
     const reserved = build.posts ? this.reservations.concat(build.posts) : this.reservations;
     this.cover.place(n, reserved, build.explosives, build.floorCups);
     this.refreshSolidObstacles();
-    this.stage.snapCamera(this.playerPos.z);
+    this.stage.snapCamera(this.playerPos.z, this.obstacles);
     this.stage.setDoorOpen(false);
     this.events.onRoomStart(n);
     this.encounter.start(n, build.posts);
-    this.actors.playerMesh.root.visible = !this.stage.firstPerson;
+    this.actors.playerMesh.root.visible = this.stage.playerCamera?.mode !== 'fps';
     this.actors.playerMesh.root.rotation.y = this.facing;
     this.actors.update(0);
   }
@@ -495,7 +495,7 @@ export class Game {
     this.resDropT = 0.85;
     this.resShieldT = 0.85 + 3;
     this.invulnT = 0.85 + 3;
-    this.actors.playerMesh.root.visible = !this.stage.firstPerson;
+    this.actors.playerMesh.root.visible = this.stage.playerCamera?.mode !== 'fps';
     // the landing marker burns on the deck while the body falls
     this.stage.ring(this.playerPos, 2.4, 0xd8c25a, 0.85, this.playerPos);
     sfx.levelUpRiff();
@@ -558,7 +558,7 @@ export class Game {
       sfx.windup();
     }
     const mv = this.input.move();
-    this.stage.firstPerson?.orient(mv);
+    this.stage.playerCamera?.orient(mv);
     const locked = this.ultRunner.lockPlayer || this.ultWindupT > 0 || this.resDropT > 0;
     this.moving = !locked && (mv.x !== 0 || mv.z !== 0);
 

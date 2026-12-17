@@ -1,4 +1,5 @@
 import { Bolt } from './bolts';
+import { detachSkin } from './grafted';
 import { looseProps } from '../game/cover';
 import { incomingTrace, warmScan } from '../game/ultimates';
 import { warmWheel } from '../ui/screens';
@@ -105,6 +106,13 @@ export async function warmup(
       : Array.from({ length: stock[def.id] ?? 4 }, () => buildEnemy(def)),
   );
   for (const rig of rigs) hide(rig.root);
+  // Detached skin has no enemy outline or hit flash. Exercise that shader
+  // separately without changing any of the pooled joints.
+  const limb = rigs.find(({ rig }) => rig.legL)?.rig.legL?.clone();
+  if (limb) {
+    detachSkin(limb);
+    hide(limb);
+  }
   hide(incomingTrace());
   stage.salvo.warm();
   hide(looseProps.cup[0]);

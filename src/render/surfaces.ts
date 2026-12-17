@@ -1,16 +1,24 @@
 import { onLanguage } from '../i18n';
+import { stencilHold } from './freight';
 import { projectSkylight } from './skylight';
 import * as T from 'three';
 import { Rng } from '../core/rng';
 import type { RoomBuild, ZoneDef } from './zones';
 import { getTexLib } from './textures';
+import { paintTraces } from './traces';
+import { grainSource } from './grain';
+import { streetSurface } from './street';
+import { bearingPlot, channels, hotDeck, plottingDeck } from './systems';
+import { instrumentClock } from './instruments';
 
 const period = [0, 5.1, 6.8, 5.4, 4.6, 5.6, 4.8, 4.1, 4.6, 5.25, 4.8, 4.6, 6.22, 5.1, 4.84, 5.8];
 const wear = [0, 1, 1, 1, 0.79, 0.96, 0.29, 0.34, 0.43, 0.89, 0.97, 0.47, 0.72, 0.08, 0.61, 0.98];
 
 // Each material cell has a wrapped gutter. Explicit gradients keep
 // anisotropic sampling continuous across the repeating coordinates.
-const finishSource = `
+const finishSource =
+  grainSource +
+  `
   uniform vec4 lining;
   uniform sampler2D finishColor,finishRelief;
   void sampleFinish(vec2 p,bool wall,out vec3 tint,out vec3 detail) {
@@ -32,8 +40,9 @@ const finishSource = `
 export class Surfaces {
   // One mask per prewarmed layout. Swapping the live sampler avoids repainting
   // and uploading a full deck on a room transition or checkpoint retry.
-  private masks = new Map<number, T.CanvasTexture>();
+  private masks = new Map<number, { color: T.CanvasTexture; response: T.DataTexture }>();
   private paint = { value: null as T.CanvasTexture | null };
+  private response = { value: null as T.DataTexture | null };
   private labels = new Map<number, () => void>();
   private pixelsPerUnit = 48;
   private current?: { room: number; zone: ZoneDef; build: RoomBuild; key: number };
@@ -41,6 +50,7 @@ export class Surfaces {
   private outside = { value: 0 };
   private lining = { value: new T.Vector4() };
   private theme = { value: 0 };
+  private returns = { value: channels(0) };
 
   constructor() {
     // Keep one listener for the lifetime of the stage. Old label closures
@@ -54,7 +64,10 @@ export class Surfaces {
     const density = lite ? 24 : 48;
     if (this.pixelsPerUnit === density) return;
     this.pixelsPerUnit = density;
-    for (const mask of this.masks.values()) mask.dispose();
+    for (const mask of this.masks.values()) {
+      mask.color.dispose();
+      mask.response.dispose();
+    }
     this.masks.clear();
     this.labels.clear();
     // Only the current room needs repainting now. Subsequent layouts are
@@ -67,7 +80,13 @@ export class Surfaces {
 
   private finishMaps() {
     const lib = getTexLib();
-    return { lining: this.lining, finishColor: { value: lib.finishes }, finishRelief: { value: lib.relief } };
+    return {
+      lining: this.lining,
+      finishColor: { value: lib.finishes },
+      finishRelief: { value: lib.relief },
+      microstructure: { value: lib.microstructure },
+      theme: this.theme,
+    };
   }
 
   bindWall(material: T.MeshStandardMaterial) {
@@ -83,7 +102,7 @@ export class Surfaces {
           '#include <begin_vertex>\n bulkhead=(modelMatrix*vec4(position,1.)).xyz;',
         );
       s.fragmentShader =
-        'varying vec3 bulkhead;\n' +
+        'varying vec3 bulkhead; uniform float theme;\n' +
         finishSource +
         s.fragmentShader
           .replace(
@@ -93,9 +112,24 @@ export class Surfaces {
           vec2 uvWall=vec2((side?bulkhead.z:bulkhead.x)/4.92,clamp(bulkhead.y/2.2,.005,.995));
           vec3 tone, finish;
           sampleFinish(uvWall,true,tone,finish);
+          vec2 metric=vec2(side?bulkhead.z:bulkhead.x,bulkhead.y);
+          float kind=theme==6.?(bulkhead.y<.78?2.:3.):theme==7.||theme==8.||theme==13.?6.:1.;
+          vec3 grain=grainAt(kind,metric);
+          tone*=max(.35,1.+grain.b*(kind==2.?1.28:.67));
+          finish.rg+=grain.rg*.72;
+          finish.b-=grain.b*.27;
           vec3 under=texture2D(map,vMapUv).rgb;
           float wear=dot(under,vec3(.3,.56,.14));
           diffuseColor.rgb=tone*mix(1.,.61+.84*wear,lining.w);
+          // Vertical runoff collects under fittings and dries in a line at
+          // the kick plate. The drips taper before the mineral tide mark.
+          float streak=texture2D(map,uvWall*vec2(4.5,.34)).r;
+          float damp=(1.-smoothstep(.06,.27,streak))*(.36+.64*lining.w);
+          float line=abs(bulkhead.y-.28-.18*streak);
+          float scale=1.-smoothstep(.011,.052,line);
+          diffuseColor.rgb*=1.-damp*.38;
+          diffuseColor.rgb+=scale*vec3(.057,.041,.027);
+          finish.b=clamp(finish.b-.18*damp+.17*scale,.24,.98);
           diffuseColor.rgb*=.72+.35*smoothstep(.04,1.64,bulkhead.y);
         `,
           )
@@ -117,8 +151,10 @@ export class Surfaces {
       projectSkylight(shader);
       Object.assign(shader.uniforms, {
         ...this.finishMaps(),
-        theme: this.theme,
         paint: this.paint,
+        workClock: instrumentClock,
+        returnRuns: this.returns,
+        response: this.response,
         grit: { value: lib.grit.map },
         gritNormal: { value: lib.grit.normalMap },
         gritFinish: { value: lib.grit.roughnessMap },
@@ -144,16 +180,29 @@ export class Surfaces {
       shader.fragmentShader =
         `
         varying vec2 worldXZ, surfaceXZ;
-        uniform sampler2D paint, grit, gritNormal, gritFinish, oxide;
+        uniform sampler2D paint, response, grit, gritNormal, gritFinish, oxide;
         ${finishSource}
         uniform float theme;
-        uniform float outside,tile;
+        uniform float outside,tile,workClock;
+        uniform vec4 returnRuns[3];
+        ${bearingPlot}
+        ${streetSurface}
       ` +
         shader.fragmentShader
           .replace(
             '#include <map_fragment>',
             `
           #include <map_fragment>
+          if(theme==9.){
+            for(int i=0;i<3;i++){
+              vec4 run=returnRuns[i];
+              vec2 p=worldXZ-run.xy;
+              float span=length(run.zw);
+              if(abs(dot(p,run.zw))<span*span && abs(dot(p,vec2(-run.w,run.z)))<span*.46) discard;
+            }
+          }
+          if(theme==10. && (length(vec2(abs(worldXZ.x)-3.82,worldXZ.y-2.78))<1.92 ||
+               length(worldXZ-vec2(0.,-7.3))<1.92)) discard;
           vec2 coords = worldXZ*vec2(1./24.,-1./30.)+.5;
           vec4 ink=texture2D(paint,coords);
           ink.a*=1.-step(.5,max(abs(coords.x-.5),abs(coords.y-.5)));
@@ -167,6 +216,9 @@ export class Surfaces {
           if(theme==4. || theme==8. || theme==9.) origin.x=.25;
           if(theme==3. || theme==5. || theme==10.) origin.y=.25;
           sampleFinish(surfaceXZ/lining.z+origin,false,coating,profile);
+          float kind=outside>.5?5.:theme==6.?(abs(worldXZ.x)<1.72?3.:2.):
+                     theme==7.||theme==8.||theme==13.?6.:theme==11.||theme==12.?0.:1.;
+          vec3 grain=grainAt(kind,surfaceXZ);
           vec3 gritColor=texture2D(grit,gritUV).rgb;
           vec2 relief=texture2D(gritNormal,gritUV).rg*2.-1.;
           vec3 pitting=texture2D(oxide,surfaceXZ*.087+relief*.019).rgb;
@@ -200,6 +252,13 @@ export class Surfaces {
             // strip on the way to the airlock.
             float bridge=step(worldXZ.y,-11.)*(1.-smoothstep(1.6,2.4,abs(worldXZ.x)));
             float rim=min(12.-abs(worldXZ.x),15.-abs(worldXZ.y));
+            if(theme==1.){
+              float grime=clamp(.24*sediment+.27*chips+.49*scour,0.,1.);
+              street(worldXZ,grime,wet,diffuseColor.rgb,slope,polish);
+              slope+=relief*.115;
+              wet*=.35;
+              rim=15.-abs(worldXZ.y);
+            }
             float ashBand=(1.-bridge)*(1.-smoothstep(.0,.68,rim+.21*(scour-.5)));
             diffuseColor.rgb*=1.-ashBand*.58;
             totalEmissiveRadiance+=vec3(.118,.028,.004)*ashBand*scour;
@@ -249,6 +308,27 @@ export class Surfaces {
           float bright=theme==13.?1.:0.;
           vec3 marks=ink.rgb*(.46+.47*scour);
           diffuseColor.rgb=mix(diffuseColor.rgb,marks,ink.a*mix(legibility,1.,bright));
+          float trace=texture2D(response,coords).r-.502;
+          trace*=1.-step(.5,max(abs(coords.x-.5),abs(coords.y-.5)));
+          float liquid=smoothstep(.04,.44,trace);
+          float split=smoothstep(.03,.38,-trace);
+          wet=max(wet,liquid)*(1.-split);
+          // Thin films on oil shift hue at grazing angles. A crack scatters
+          // the highlight while standing water smooths out the base normal.
+          if(theme==1. || theme==2. || theme==4. || theme==9. || theme==10.) {
+            vec3 sheen=.5+.5*cos(vec3(.2,2.3,4.4)+14.*cloud+6.*gritColor.g+9.*normalize(vViewPosition).z);
+            diffuseColor.rgb+=liquid*sheen*vec3(.022,.016,.034);
+          }
+          diffuseColor.rgb*=1.-.49*split;
+          slope+=relief*split*.72;
+          // Keep the detail pitch independent of the plate dimensions and
+          // the paint mask. Even painted markings retain the grain beneath.
+          float amplitude=kind==2.?1.31:kind==6.?.87:.69;
+          diffuseColor.rgb*=max(.31,1.+amplitude*grain.b*(1.-.75*liquid));
+          slope+=grain.rg*(kind==5.?.42:kind==3.?.52:.74);
+          polish-=grain.b*.34;
+            ${plottingDeck}
+            ${hotDeck}
           diffuseColor.rgb*=shadow*(1.-.36*wet);
         `,
           )
@@ -272,8 +352,10 @@ export class Surfaces {
             `
           #include <roughnessmap_fragment>
           roughnessFactor = clamp(roughnessFactor*.55+polish*.35+.089+outside*.086+.127*clean+.12*sediment-.095*chips,.31,.93);
+          if(theme==1.)roughnessFactor=clamp(polish,.32,.94);
           if(outside<.5)roughnessFactor=clamp(polish+.13*lining.w*(roughnessFactor-.4),.28,.96);
           roughnessFactor=mix(roughnessFactor,.206+.092*scour,(.88-.23*outside)*wet);
+          roughnessFactor=mix(mix(roughnessFactor,.115+.09*scour,liquid),.94,split);
         `,
           )
           .replace(
@@ -281,8 +363,8 @@ export class Surfaces {
             `
           #include <normal_fragment_maps>
           vec3 up=mat3(viewMatrix)*vec3(0.,1.,0.);
-          vec3 grainNormal=mat3(viewMatrix)*vec3(slope.x,0.,-slope.y);
-          vec3 micro=mix(up,normal,outside>.5?1.:.09*lining.w);
+          vec3 grainNormal=mat3(viewMatrix)*vec3(slope.x,0.,slope.y);
+          vec3 micro=mix(up,normal,theme==1.?.076:outside>.5?1.:.09*lining.w);
           normal=normalize(mix(micro+grainNormal,up,wet*.77));
         `,
           );
@@ -292,12 +374,14 @@ export class Surfaces {
     // The game appends loose cover to its own collider list after stamping.
     this.current = { room, zone, build: { ...build, colliders: build.colliders.slice() }, key };
     this.theme.value = room;
+    if (room === 9) this.returns.value = channels(build.colliders.find((o) => o.r === 1.25)!.x);
     this.lining.value.set(((room - 1) % 3) * 512, Math.floor((room - 1) / 3) * 768, period[room], wear[room]);
     this.outside.value = zone.outdoor ? 1 : 0;
     this.tile.value = zone.floorTex === 'tile' ? 1 : 0;
     const saved = this.masks.get(key);
     if (saved) {
-      this.paint.value = saved;
+      this.paint.value = saved.color;
+      this.response.value = saved.response;
       return;
     }
     const canvas = document.createElement('canvas');
@@ -400,6 +484,7 @@ export class Surfaces {
         c.restore();
       }
     }
+    stencilHold(c, room);
     // The impact tore fixtures along the ship's axis. The leading edge cuts
     // through the paint, leaving a scuff with bright exposed-metal catches.
     for (const o of build.colliders) {
@@ -426,6 +511,7 @@ export class Surfaces {
     for (const fire of build.vents) if (fire.kind === 'fire') stain(fire.pos.x, fire.pos.z, 1.87, 0.96);
     for (let i = 0; i < 38; i++)
       stain(rng.range(-12, 12), rng.range(-15, 15), rng.range(0.5, 2.65), rng.range(0.08, 0.36));
+    const response = paintTraces(c, room, build, scale);
     const mask = new T.CanvasTexture(canvas);
     // Each cached floor owns one label. Preserve grime underneath when the
     // player switches language without rebuilding the room or its collision.
@@ -450,7 +536,8 @@ export class Surfaces {
     }
     mask.colorSpace = T.SRGBColorSpace;
     mask.anisotropy = 4;
-    this.masks.set(key, mask);
+    this.masks.set(key, { color: mask, response });
     this.paint.value = mask;
+    this.response.value = response;
   }
 }
