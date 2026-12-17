@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 await play(
   { width: 390, height: 844 },
-  true,
+  false,
   async (p) => {
     // Measure before locator.tap() can scroll a clipped control into view.
     const checkPanel = async (label) => {
@@ -245,9 +245,123 @@ await play(
         window.__alterro.step(1);
       });
     }
+    // Replay a phone boosting refresh on touch while the player crosses a
+    // cleared room. Count the game's scene draws, not the browser callbacks.
+    await p.setViewportSize({ width: 390, height: 844 });
+    await p.waitForFunction(() => window.__alterro.stage.camera.aspect < 1, null, { polling: 20 });
+    await p.evaluate(() => {
+      const { stage, game } = window.__alterro;
+      stage.setPreset('mobile');
+      game.encounter.entrance = game.encounter.remaining = 0;
+      game.roomCleared = true;
+      stage.setDoorOpen(true);
+      window.displayTime = Math.ceil(performance.now());
+      window.displayFrame(window.displayTime);
+      // Start slightly past a tick boundary so floating-point rounding at
+      // the end of a sample can't move its last tick into the next sample.
+      window.displayTime += 17;
+      window.displayFrame(window.displayTime);
+    });
+    const sampleSecond = (hz, missed = 0) =>
+      p.evaluate(
+        ({ rate, missed }) => {
+          const { stage, game } = window.__alterro;
+          const start = game.stats2.timeSec;
+          const render = stage.render;
+          const gaps = [];
+          let now = 0,
+            last = 0;
+          stage.render = function (...args) {
+            gaps.push(now - last);
+            last = now;
+            render.apply(this, args);
+          };
+          try {
+            for (let i = 1; i <= rate; i++) {
+              if (i === missed) continue;
+              now = Math.round((i * 10000) / rate) / 10;
+              window.displayFrame(window.displayTime + now);
+            }
+            window.displayTime += 1000;
+          } finally {
+            stage.render = render;
+          }
+          return {
+            draws: gaps.length,
+            ticks: Math.round((game.stats2.timeSec - start) * 60),
+            min: Math.min(...gaps),
+            max: Math.max(...gaps),
+            z: game.playerPos.z,
+          };
+        },
+        { rate: hz, missed },
+      );
+    const idle = await sampleSecond(60);
+    await event('touchStart', point(64, 670));
+    await event('touchMove', up);
+    const moving = await sampleSecond(120);
+    await event('touchEnd');
+    const released = await sampleSecond(60);
+    console.log('Mobile 60 → 120 → 60 Hz', { idle, moving, released });
+    assert(moving.z < idle.z - 1);
+    for (const phase of [idle, moving, released]) {
+      assert.equal(phase.draws, 60);
+      assert.equal(phase.ticks, 60);
+      assert(phase.min > 16 && phase.max < 17);
+    }
+    const ninety = await sampleSecond(90);
+    assert.equal(ninety.draws, 45);
+    assert.equal(ninety.ticks, 60);
+    assert(ninety.min > 22 && ninety.max < 23);
+    const delayed = await sampleSecond(120, 60);
+    assert.equal(delayed.draws, 59);
+    assert(delayed.min > 16 && delayed.max < 26, 'Missed refresh caused a catch-up burst');
     console.log(
       'Touch controls, rotation, camera, mobile defaults, shadow cache, pause and focus loss passed',
     );
+
+    // The preview uses two independent pointers. Swiping right by half the
+    // screen should turn forward movement toward +X without losing the stick.
+    await p.goto(new URL('?fps', p.url()).href, { waitUntil: 'domcontentloaded' });
+    await p.locator('#studio-intro').click();
+    await p.waitForSelector('#begin-btn', { state: 'attached' });
+    const projection = () =>
+      p.evaluate(() => {
+        const { camera } = window.__alterro.stage;
+        return [camera.fov, camera.near, camera.rotation.order];
+      });
+    const menu = await projection();
+    await p.evaluate(() => window.__alterro.beginRun('overload', 'runandgun', 562));
+    await step(2);
+    await event('touchStart', point(64, 670));
+    await event('touchMove', up);
+    await event('touchStart', up, point(70, 180, 2));
+    await event('touchMove', up, point(265, 180, 2));
+    await step(15);
+    assert((await stick()).z < -0.99);
+    const view = await p.evaluate(() => {
+      const { stage, game } = window.__alterro;
+      const { position, rotation } = stage.camera;
+      return { x: position.x, y: position.y, yaw: rotation.y, visible: game.actors.playerMesh.root.visible };
+    });
+    assert(Math.abs(view.yaw + Math.PI / 2) < 0.01 && view.x > 0.3);
+    assert(!view.visible && Math.abs(view.y - 1.62) < 0.01);
+    await event('touchEnd', up);
+    await event('touchEnd');
+    await tap('#touch-pause');
+    await tap('#quit-btn');
+    assert.deepEqual(await projection(), menu);
+    console.log('First-person touch look, movement and menu camera restoration passed');
   },
-  { mobile: true, deviceScaleFactor: 3 },
+  {
+    mobile: true,
+    deviceScaleFactor: 3,
+    init: () => {
+      // Hold the real game loop for manual steps and scripted display times.
+      window.requestAnimationFrame = (cb) => {
+        window.displayFrame = cb;
+        return 0;
+      };
+    },
+  },
 );

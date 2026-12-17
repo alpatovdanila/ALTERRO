@@ -184,7 +184,7 @@
   left: 2em;
   width: 5.45em;
   height: 5.45em;
-  background: radial-gradient(circle, #13161af5 49%, transparent 50%), #090b0cf5;
+  background: #111419f8;
   border: 0.16em solid #907f67;
   border-radius: 50%;
   box-shadow:
@@ -420,6 +420,7 @@
   inset: 28%;
   border: 2px solid #ffe4ab;
   border-radius: 50%;
-  background: radial-gradient(circle, #fbab56d4 10%, #33251bdb 80%);
+  /* The thumb first paints during input. A gradient can stall GPU rasterization. */
+  background: #d78942df;
   box-shadow: 0 0 8px #0e0e0dcc;
 }

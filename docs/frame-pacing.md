@@ -9,9 +9,13 @@ Choose a quality preset in Settings before a run or while paused. A fresh browse
 | Lite · Лёгкий | 1920 × 1080 | 1920 × 1080 | Static 1024² | Off |
 | Mobile · Мобильный | 1280 × 720 | 1280 × 720 | Static 1024² | Off |
 
-Pixel budgets preserve aspect ratio and never enlarge a smaller canvas. Canvas resolution uses the display pixel ratio up to 2. Menus and the HUD use CSS pixels. F3 shows internal and output sizes when they differ. Every active browser frame draws an interpolated view of a 60 Hz simulation. Switching windows pauses combat until the player resumes.
+Pixel budgets preserve aspect ratio and never enlarge a smaller canvas. Canvas resolution uses the display pixel ratio up to 2. Menus and the HUD use CSS pixels. F3 shows internal and output sizes when they differ. Switching windows pauses combat until the player resumes.
+
+The simulation runs at 60 Hz. Desktop renders every browser frame. On touch devices the game targets 60 FPS across all presets, polling input on every callback and drawing on whole refreshes. When touch raises the browser from 60 to 120 Hz the game draws every second refresh. At a steady 90 Hz this gives 45 evenly spaced draws per second. The next draw includes the full elapsed time up to the existing six-tick recovery limit. The FPS monitor counts game draws and SIM counts simulation ticks.
 
 On touch devices the camera rises to 1.6× its normal height in portrait (28.08 units) and returns to 17.55 in landscape. The desktop camera stays at 15.18. Rotation changes the view independently of graphics settings.
+
+Add `?fps` to the game URL to try the experimental first-person camera during a run. Drag with the mouse or swipe in the upper half of the touch screen to look around. Movement follows the view, and the suit still fires automatically. Remove the parameter and reload to return to the overhead camera.
 
 On Lite and Mobile, the directional shadow map updates on room entry or when switching from dynamic shadows. Moving actors keep their contact shadows. Doors, loose props, breakables and animated machinery are excluded from the fixed map. The 21 cached floor masks use 576 × 720 per layout instead of 1152 × 1440. Including mipmaps, their estimated RGBA8 footprint falls from 177 to 44 MiB. Switching between mask sizes releases the old cache and repaints layouts as they are visited.
 

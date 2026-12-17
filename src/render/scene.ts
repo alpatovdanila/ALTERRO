@@ -14,6 +14,7 @@ import { Surfaces } from './surfaces';
 import { detailRoom } from './scenery';
 import { gardenPlayer } from './orangery';
 import { Hangar } from './hangar';
+import type { FirstPerson } from './first-person';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Pipeline, FX_LAYER, type AntiAlias } from './pipeline';
@@ -83,6 +84,7 @@ export class Stage {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
+  firstPerson?: FirstPerson;
   private pipeline: Pipeline;
   private preset = 'performance';
   private antialias: AntiAlias = 'off';
@@ -376,7 +378,8 @@ export class Stage {
       const w = Math.max(window.innerWidth, 1);
       const h = Math.max(window.innerHeight, 1);
       this.camera.aspect = w / h;
-      this.camera.updateProjectionMatrix();
+      if (this.firstPerson) this.firstPerson.resize();
+      else this.camera.updateProjectionMatrix();
       this.setPreset(this.preset);
     });
   }
@@ -1279,6 +1282,7 @@ export class Stage {
     this.trauma = Math.max(0, this.trauma - dt * 2.6);
     const sh = this.trauma * 0.19;
     const t = this.elapsed;
+    if (this.firstPerson) return this.firstPerson.update(playerX, playerZ, sh * Math.cos(t * 72));
     const edge = playerX / (ARENA_W / 2);
     const width = THREE.MathUtils.clamp((this.camera.aspect - 0.6) * 0.19, 0, 0.32);
     const camX = playerX * (0.985 - width * edge * edge);
@@ -1333,6 +1337,8 @@ export class Stage {
   /** world → screen-space pixels (for DOM targeting overlays) */
   toScreen(x: number, y: number, z: number): { x: number; y: number } {
     tmpV.set(x, y, z).project(this.camera);
+    // Targets behind the visor would otherwise mirror onto the forward view.
+    if (this.firstPerson && !(tmpV.z >= -1 && tmpV.z <= 1)) return { x: -innerWidth, y: -innerHeight };
     return {
       x: (tmpV.x * 0.5 + 0.5) * window.innerWidth,
       y: (-tmpV.y * 0.5 + 0.5) * window.innerHeight,
@@ -1344,6 +1350,7 @@ export class Stage {
   }
 
   snapCamera(playerZ: number) {
+    this.firstPerson?.reset();
     this.camFocusZ = this.focusFor(playerZ);
   }
 

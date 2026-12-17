@@ -1,9 +1,11 @@
 import { t } from './i18n';
 import { finishModelLoading } from './render/models';
 import { Motion } from './render/motion';
+import { FirstPerson } from './render/first-person';
 import type { Difficulty } from './data/difficulty';
 import { graftedReady } from './render/grafted';
 import { Input } from './core/input';
+import { touchDevice } from './core/touch';
 import { Rng } from './core/rng';
 import { Loop, STEP } from './core/loop';
 import { sfx } from './core/sfx';
@@ -27,6 +29,7 @@ type Mode = 'loading' | 'menu' | 'active' | 'pause' | 'upgrade' | 'crossing' | '
 const screen = document.getElementById('screen')!;
 const fade = document.getElementById('fx-fade')!;
 const stage = new Stage(document.getElementById('canvas-host')!);
+const fpsPreview = new URLSearchParams(location.search).has('fps');
 const rng = new Rng(0x5eed);
 const gore = new Gore(stage.scene, () => rng.next());
 const particles = new Particles(stage, () => rng.next());
@@ -54,6 +57,7 @@ function enter(next: Mode) {
   if (mode === 'pause') sfx.setMuted(!foreground);
   mode = next;
   input.touch.playing(mode === 'active');
+  stage.firstPerson?.playing(mode === 'active');
   invalidate();
   motion.reset();
   clearScreen();
@@ -64,6 +68,8 @@ function enter(next: Mode) {
 }
 
 function leaveRun() {
+  stage.firstPerson?.dispose();
+  stage.firstPerson = undefined;
   run?.destroy();
   run = null;
   particles.clear();
@@ -89,6 +95,7 @@ function begin(
   seed = crypto.getRandomValues(new Uint32Array(1))[0],
 ) {
   leaveRun();
+  if (fpsPreview) stage.firstPerson = new FirstPerson(stage.camera, stage.renderer.domElement);
   sfx.unlock();
   sfx.setMusicMode('normal');
   const g: Game = new Game(
@@ -400,7 +407,7 @@ async function boot() {
     if (import.meta.env.DEV) devTools();
     loop.advance(1);
     document.getElementById('loader')!.remove();
-    loop.start();
+    loop.start(touchDevice);
   } catch (e) {
     console.error(e);
     label.textContent = t('boot.error');
