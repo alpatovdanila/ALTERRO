@@ -74,7 +74,7 @@ export class Hazards {
       friendly: source.frenzied,
       fireSeconds: source.def.fireSeconds ?? 0,
     });
-    sfx.mortarShot();
+    sfx.mortarShot(source.pos);
   }
 
   cancel(source: Enemy) {
@@ -111,7 +111,7 @@ export class Hazards {
     g.particles.sparks(pos, 13, undefined, 1.4);
     g.gore.scorch(pos.x, pos.z, () => g.rng.next(), 1.1);
     g.gore.physics.blast(pos, radius, 6);
-    sfx.explosion();
+    sfx.explosion(pos);
     if (strike.fireSeconds) {
       // Repeated strikes on the same spot renew the fire without stacking damage.
       const existing = g.burnZones.find(
@@ -257,7 +257,7 @@ export class Hazards {
         g.particles.puff(this.contact.set(p.x, 0.6, p.z), 2, { size: 1, dark: true, life: 1.6 });
       }
     }
-    if (lit) sfx.fire();
+    if (lit) sfx.fire({ x, z });
   }
 
   private spentFuel: Game['burnZones'] = [];

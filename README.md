@@ -13,6 +13,12 @@ npm run dev      # http://localhost:5173
 npm run build    # typecheck + production build to dist/
 ```
 
+## Sound design and review
+
+Open [Effects review](http://localhost:5173/tools/audio-review.html) on the dev server to compare four repeatable combat scenes in stereo or mono. Run `npm run test:mix` to audit the packed effects, check positional audio and measure overlap and peaks. The [audio playbook](docs/audio.md) covers listening tests, impact trims, reference measurements and full-game loudness review.
+
+Selected weapon and projectile effects by Michel Baradari (CC BY 3.0). See [sound effects credits](public/audio/credits.txt).
+
 ## Controls
 
 | Input | Action |
@@ -37,7 +43,7 @@ npm run build    # typecheck + production build to dist/
 - **Particles:** pooled billboard system — muzzle sparks + smoke, blood mist at wounds, flames on burning enemies and ground fire, electric arcs (shocker channel, relic at full charge), embers, exhaust smoke.
 - **Animation:** procedural rigs — walk cycles on pivoted limbs, windup poses (huskers rear back, chargers crouch, mortars recoil), boss claw pistons, player march/recoil/brace, no keyframe assets.
 - **Horror lighting (DD §7):** grim ≠ dim — readable arena, mood from materials and colored practicals, per-Ultimate mood shifts.
-- **Audio (DD §8):** fully sample-based from the licensed pack in `public/audio` (sourced from `/resources`) — 37 hit/punch variants for impacts and gore, screams on kills and dismemberments, distinct shot/mortar/glob launches, spell stings for ultimates, roars for the boss and Red Choir, footsteps (dirt outside, deck inside), UI clicks, level-up/win/lose jingles, looping main theme (*Ashen Tides*) plus cave ambience, and the lowpass "deafened" muffle after the nuke. **Everything is fetched and decoded at boot** — nothing loads mid-fight. Per-sound volume/pitch-variance/throttle live in one table in `src/core/sfx.ts`.
+- **Audio (DD §8)** uses the licensed effects pack in `public/audio`, separate menu, combat and boss tracks, and ambience. World effects use player-relative stereo and distance falloff. The player, UI and global cues retain their authored stereo image. Everything loads at boot. Tune effect levels, pitch, retrigger intervals and overlap limits in `src/core/sfx.ts`.
 - Deterministic seeded sim (mulberry32), fixed timestep, data-driven enemies/cards/ultimates.
 
 ## Not yet implemented (per DD)

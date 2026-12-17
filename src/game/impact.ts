@@ -82,8 +82,8 @@ export class Impact {
     if (e.hp <= 0) {
       const overkill = opts.execute || amount >= before * 2;
       this.killEnemy(e, { overkill, ...opts });
-    } else {
-      sfx.hit();
+    } else if (!opts.silent) {
+      sfx.hit(e.pos);
     }
   }
 
@@ -123,13 +123,13 @@ export class Impact {
       this.g.particles.electric(wp, 3);
       this.g.gore.burst(wp, rand, 3, 0.9, 'metal', dir);
       this.g.gore.splat(wp.x, wp.z, rand, 2, 0.8, true);
-      sfx.slamWarn();
+      sfx.clank(wp);
     } else {
       // the stump erupts
       this.g.particles.mist(wp, 4, dir);
       this.g.gore.burst(wp, rand, 3, 0.9, 'meat', dir);
       this.g.gore.splat(wp.x, wp.z, rand, 2, 0.8, false, dir);
-      sfx.tear();
+      sfx.tear(wp);
     }
     return true;
   }
@@ -195,10 +195,10 @@ export class Impact {
         this.g.particles.sparks(p, 12, undefined, 1.4);
         this.g.particles.electric(p, 6);
         this.g.particles.puff(p, 3, { size: 0.9, dark: true });
-        sfx.explosion();
+        sfx.explosion(e.pos);
       } else {
         this.g.particles.mist(p, 8, opts.dir);
-        sfx.splat(true);
+        sfx.splat(true, e.pos);
       }
       this.g.stage.addShake(0.4);
       this.splatterWalls(e.pos, 1.3 * e.def.scale, machine, opts.dir);
@@ -216,10 +216,10 @@ export class Impact {
       if (machine) {
         this.g.particles.sparks(p, 7, undefined, 1);
         this.g.particles.puff(p, 2, { size: 0.7, dark: true });
-        sfx.slamWarn();
+        sfx.clank(e.pos);
       } else {
         this.g.particles.mist(p, 4, opts.dir);
-        sfx.splat(false);
+        sfx.splat(false, e.pos);
       }
       this.g.stage.addShake(0.18); // every kill lands
       this.splatterWalls(e.pos, 0.9 * e.def.scale, machine, opts.dir);
@@ -234,7 +234,7 @@ export class Impact {
       this.g.gore.splat(e.pos.x, e.pos.z, rand, 18, 3, false, opts.dir);
       this.g.gore.pool(e.pos.x, e.pos.z, 2.6);
       this.g.particles.mist(p, 14, opts.dir);
-      sfx.bossRoar();
+      sfx.bossRoar(e.pos);
       this.g.encounter.passBossTurn(e);
       if (!this.g.boss) this.g.finish('victory');
       return;
@@ -246,7 +246,7 @@ export class Impact {
       this.g.endOverload();
       this.g.stage.setDoorOpen(true);
       this.g.rewards.collect();
-      sfx.door();
+      sfx.door({ x: 0, z: -HALF_D });
     }
   }
 

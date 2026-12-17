@@ -191,7 +191,7 @@ export class Behavior {
               e.stateT = 1.1;
               this.g.stage.addShake(0.3);
               this.g.particles.sparks(e.pos.clone().setY(0.6), 8, undefined, 1.4);
-              sfx.slamWarn();
+              sfx.clank(e.pos);
               break;
             }
             if (e.tread && !e.frenzied) this.g.hazards.traceRam(e.tread, e.pos);
@@ -318,7 +318,7 @@ export class Behavior {
         e.stateT = RAM.windup;
         e.attackCd = 4.2;
         e.lungeDir.copy(dir);
-        sfx.slamWarn();
+        sfx.slamWarn(e.pos);
       }
       return;
     }
@@ -376,7 +376,7 @@ export class Behavior {
   /** The channel discharges across the whole marked deck, even on a dodge. */
   private shockerZap(e: Enemy) {
     this.g.stage.shockField(e.pos, SHOCK.radius);
-    sfx.zap();
+    sfx.zap(e.pos);
     const targetPos = this.acquireTargetPos(e);
     if (
       !targetPos ||
@@ -440,7 +440,7 @@ export class Behavior {
     if (!b.phase2 && e.hp <= e.maxHp * 0.5) {
       b.phase2 = true;
       b.cooldown = Math.min(b.cooldown, 0.55);
-      sfx.bossRoar();
+      sfx.bossRoar(e.pos);
       this.g.stage.addShake(0.7);
     }
     // Count two seconds on the attack clock, so a single blast cannot
@@ -490,12 +490,12 @@ export class Behavior {
             b.attack = 'charge-warn';
             b.attackT = BOSS_RUSH.windup;
             b.chargeDir.copy(dir);
-            sfx.bossRoar();
+            sfx.bossRoar(e.pos);
           } else {
             b.attack = 'slam-warn';
             b.attackT = 0.8;
             this.g.stage.ring(e.pos, 4.6, 0xff5030, 0.8);
-            sfx.slamWarn();
+            sfx.slamWarn(e.pos);
           }
         }
         // walking contact
@@ -528,7 +528,7 @@ export class Behavior {
           e.pos.z >= HALF_D - e.radius;
         if (hitWall || b.attackT <= 1e-8) {
           this.g.stage.addShake(0.5);
-          sfx.slamWarn();
+          sfx.clank(e.pos);
           b.attack = 'idle';
           b.cooldown = b.phase2 ? 1.6 : 2.6;
           this.g.encounter.passBossTurn(e);
@@ -541,7 +541,7 @@ export class Behavior {
           this.g.gore.physics.blast(e.pos, 6, 9);
           this.g.stage.ring(e.pos, 4.6, 0xffa060, 0.3);
           this.g.stage.addShake(0.6);
-          sfx.slamWarn();
+          sfx.clank(e.pos);
           this.g.gore.burst(e.pos.clone().setY(0.4), () => this.g.rng.next(), 8, 1.2, 'ash');
           if (this.g.playerPos.distanceTo(e.pos) < 4.6) {
             this.g.damagePlayer(e.damage * 1.2);

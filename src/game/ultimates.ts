@@ -118,7 +118,7 @@ export class UltimateRunner {
     const g = this.g;
     mark.el.remove();
     const p = mark.pos.clone().setY(0.3);
-    sfx.explosion();
+    sfx.explosion(mark.pos);
     g.stage.addShake(0.45);
     g.gore.physics.blast(mark.pos, 5, 10);
     g.stage.ring(mark.pos, 3.2, 0xff8a3a, 0.35);
@@ -162,7 +162,7 @@ export class UltimateRunner {
       g.burnZones.push({ x: p.x, z: p.z, r: p.r + 0.15, t: 5, dps: 8, hurtsPlayer: true });
       g.particles.fire(new THREE.Vector3(p.x, 0.08, p.z), 4, 1.2);
     }
-    sfx.fire();
+    sfx.fire({ x, z });
   }
 
   start(id: UltimateId) {
@@ -377,7 +377,7 @@ export class UltimateRunner {
           for (const e of inRange) {
             g.stage.zap(a.orb.position, e.pos.clone().setY(0.7), 0x8affa8);
             g.particles.electric(e.pos.clone().setY(0.7), 3, 0x8affa8);
-            sfx.zap();
+            sfx.zap(e.pos);
             g.damageEnemy(e, 16 * this.mult, 'ult', { vaporize: true });
           }
         }
@@ -389,7 +389,7 @@ export class UltimateRunner {
           g.stage.addShake(0.8);
           g.stage.ring(a.pos, 6, 0x8affa8, 0.5);
           g.stage.vents.push({ pos: a.pos.clone().setY(0.3), kind: 'smoke', rate: 4, ttl: 5 });
-          sfx.explosion();
+          sfx.explosion(a.pos);
           for (const e of [...g.enemies]) {
             if (e.state === 'spawn') continue;
             if (e.pos.distanceTo(a.pos) < 5) {
@@ -469,7 +469,7 @@ export class UltimateRunner {
               // charge so a mistaken empty-room activation isn't a wasted ult —
               // and drop the set piece so the camera settles back down.
               g.events.onNotify(t('hud.noTargets'));
-              sfx.slamWarn();
+              sfx.clank();
               g.refundDread(0.75); // only 25% spent
               g.stats2.ultUses = Math.max(0, g.stats2.ultUses - 1); // it never fired
               a.frameEl.remove();
@@ -503,7 +503,7 @@ export class UltimateRunner {
           mesh.rotateX(Math.PI / 2); // cylinder axis onto the flight line
           g.stage.scene.add(mesh);
           a.missiles.push({ mesh, from, target: m.pos.clone(), t: 0.16, mark: a.fired });
-          sfx.mortarShot();
+          sfx.missileShot(from);
           a.fired++;
           a.t = 0.12;
         }
@@ -544,7 +544,7 @@ export class UltimateRunner {
             0,
             THREE.MathUtils.clamp(e.pos.z + (this.rand() - 0.5), -HALF_D + 0.6, HALF_D - 0.6),
           );
-          sfx.execute();
+          sfx.execute(e.pos);
           g.stage.addShake(0.12);
           if (e.def.behavior === 'boss') {
             g.damageEnemy(e, 60 * this.mult, 'ult');
@@ -581,7 +581,7 @@ export class UltimateRunner {
           a.mesh.scale.setScalar(1 + (0.9 - a.t) * 0.3);
           if (a.tickT <= 0) {
             a.tickT = 0.3;
-            sfx.hit();
+            sfx.hit(a.center);
             for (const e of [...g.enemies]) {
               if (e.state === 'spawn') continue;
               const dist = e.pos.distanceTo(a.center);
@@ -596,7 +596,7 @@ export class UltimateRunner {
             g.gore.physics.blast(a.center, 12, 16);
             g.stage.ring(a.center, 10, 0xb06af0, 0.5);
             g.stage.addShake(0.9);
-            sfx.explosion();
+            sfx.explosion(a.center);
             for (const e of [...g.enemies]) {
               if (e.state === 'spawn') continue;
               if (e.pos.distanceTo(a.center) < 9.5) {
@@ -632,7 +632,7 @@ export class UltimateRunner {
             g.gore.physics.blast(a.pos, 6, 9);
             g.stage.ring(a.pos, 5, 0x8adfff, 0.4);
             g.gore.burst(a.pos.clone().setY(0.3), this.rand, 10, 1.2, 'ash');
-            sfx.explosion();
+            sfx.explosion(a.pos);
             g.tauntPos = a.pos.clone();
           }
           break;
@@ -648,7 +648,7 @@ export class UltimateRunner {
             const muzzleR = a.pos.clone().add(new THREE.Vector3(0.55, 0.9, 0));
             g.stage.zap(muzzleL, target.pos.clone().setY(0.6), 0x8adfff);
             g.stage.zap(muzzleR, target.pos.clone().setY(0.6), 0xffc46a);
-            sfx.casketShot();
+            sfx.casketShot(a.pos);
             g.damageEnemy(target, 9 * this.mult, 'ult');
           } else {
             a.fireCd = 0.2;
@@ -656,7 +656,7 @@ export class UltimateRunner {
         }
         if (a.hp <= 0 || a.t <= 0) {
           // it screams when it expires
-          sfx.bossRoar();
+          sfx.bossRoar(a.pos);
           g.gore.burst(a.pos.clone().setY(0.8), this.rand, 16, 1.5, 'meat');
           g.gore.burst(a.pos.clone().setY(0.8), this.rand, 8, 1.4, 'ash');
           g.gore.splat(a.pos.x, a.pos.z, this.rand, 5, 1.5);

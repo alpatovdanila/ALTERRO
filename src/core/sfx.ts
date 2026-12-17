@@ -1,5 +1,7 @@
 import { preloadAudio } from './audio-bank';
 import { Equalizer } from './equalizer';
+import impactTrims from './impact-trims.json';
+import { connectPoint, spatialMix, type Point } from './spatial';
 
 // Sample-based audio engine. Clip IDs retain their source names inside the packed bank.
 // All buffers are fetched and decoded up front —
@@ -14,6 +16,8 @@ interface SoundDef {
   rateVar?: number;
   /** minimum ms between triggers — protects the mix from machine-gun spam */
   throttle?: number;
+  /** Simultaneous tails of the same world sound or automatic weapon. */
+  limit?: number;
 }
 
 const hits = (from: number, to: number) => {
@@ -27,26 +31,26 @@ const nums = (base: string, from: number, to: number, ext: string) => {
   return out;
 };
 
-const LIB: Record<string, SoundDef> = {
-  shot: { files: ['shot.wav'], vol: 0.32, rate: 1.12, rateVar: 0.09, throttle: 60 },
+export const LIB: Record<string, SoundDef> = {
+  shot: { files: ['shot.wav'], vol: 0.32, rate: 1.12, rateVar: 0.09, throttle: 60, limit: 4 },
   cannon: { files: ['cannon.wav'], vol: 0.35, rate: 1.05, rateVar: 0.1, throttle: 90 },
   glob: { files: ['glob.wav'], vol: 0.5, rateVar: 0.12 },
   mortar: { files: ['mortar.wav'], vol: 0.55, rateVar: 0.08 },
   biglaunch: { files: ['biglaunch.wav'], vol: 0.65 },
-  hitLight: { files: hits(20, 37), vol: 0.5, rateVar: 0.18, throttle: 45 },
-  hitHeavy: { files: hits(1, 5), vol: 0.85, rate: 0.88, rateVar: 0.12, throttle: 60 },
+  hitLight: { files: hits(20, 37), vol: 0.5, rateVar: 0.18, throttle: 45, limit: 6 },
+  hitHeavy: { files: hits(1, 5), vol: 0.85, rate: 0.88, rateVar: 0.12, throttle: 60, limit: 6 },
   hitWet: { files: hits(6, 15), vol: 0.7, rate: 0.85, rateVar: 0.15, throttle: 50 },
   hitTear: { files: hits(16, 19), vol: 0.85, rate: 0.62, rateVar: 0.1, throttle: 70 },
   execute: { files: hits(21, 30), vol: 0.75, rate: 1.08, rateVar: 0.12, throttle: 80 },
   scream: { files: nums('scream', 0, 4, '.wav'), vol: 0.42, rateVar: 0.2, throttle: 120 },
-  roar: { files: nums('roar', 0, 1, '.wav'), vol: 0.8, rate: 0.92, rateVar: 0.1, throttle: 300 },
+  roar: { files: nums('roar', 0, 1, '.wav'), vol: 0.8, rate: 0.92, rateVar: 0.1, throttle: 300, limit: 2 },
   spellWindup: { files: ['spell0.wav'], vol: 0.6 },
   spellSting: { files: ['spell1.wav'], vol: 0.5, rateVar: 0.08 },
   spellZap: { files: ['spell1.wav'], vol: 0.32, rate: 1.35, rateVar: 0.2, throttle: 130 },
   spellDark: { files: ['spell2.wav'], vol: 0.6 },
   spellBig: { files: ['spell3.wav'], vol: 0.65 },
   spellWhisper: { files: ['spell4.wav'], vol: 0.55, rate: 0.8 },
-  clank: { files: nums('clank', 0, 2, '.wav'), vol: 0.55, rateVar: 0.12, throttle: 100 },
+  clank: { files: nums('clank', 0, 2, '.wav'), vol: 0.55, rateVar: 0.12, throttle: 100, limit: 3 },
   levelup: { files: ['levelup.wav'], vol: 0.5 },
   pickup: { files: nums('pickup', 0, 4, '.wav'), vol: 0.45, rateVar: 0.1 },
   door: { files: ['door.wav'], vol: 0.6 },
@@ -67,12 +71,13 @@ const STREAMS = [...MUSIC, 'ambience.ogg'];
 
 export type Channel = 'music' | 'effects' | 'ambience';
 
-function preferences() {
+function preferences(loadSaved: boolean) {
   const values = {
     music: { level: 100, on: true },
     effects: { level: 75, on: true },
     ambience: { level: 100, on: true },
   };
+  if (!loadSaved) return values;
   try {
     const saved = JSON.parse(localStorage.getItem('alterro-v3-audio') ?? '{}');
     for (const key of Object.keys(values) as Channel[]) {
@@ -86,9 +91,35 @@ function preferences() {
   return values;
 }
 
-class SfxEngine {
-  readonly eq = new Equalizer();
-  private ctx: AudioContext | null = null;
+interface Voice {
+  name: string;
+  file: string;
+  start: number;
+  end: number;
+  pan: number | null;
+  gain: number;
+  offset: number;
+  rate: number;
+  faded?: boolean;
+}
+
+// An offline pass schedules the same one-shots and channels against an
+// explicit timeline. It never advances the game's random stream.
+interface OfflinePass {
+  ctx: OfflineAudioContext;
+  buffers: Map<string, AudioBuffer>;
+  now: () => number;
+  random: () => number;
+  flat?: boolean;
+  rawHits?: boolean;
+  omitSignal?: boolean;
+  voices: Voice[];
+}
+
+export class SfxEngine {
+  readonly eq: Equalizer;
+  private ctx: AudioContext | OfflineAudioContext | null = null;
+  private listener: Point | null = null;
   private master!: GainNode;
   private lowpass!: BiquadFilterNode;
   private output?: GainNode;
@@ -98,6 +129,7 @@ class SfxEngine {
   private strikeLocked = false;
   private buffers = new Map<string, AudioBuffer>();
   private lastPlay = new Map<string, number>();
+  private tails = new Map<string, { voice: Voice; src: AudioBufferSourceNode; gain: AudioParam }[]>();
   private droneNodes: { src: AudioBufferSourceNode; g: GainNode } | null = null;
   private musicStarted = false;
   private currentTrack = '';
@@ -106,17 +138,27 @@ class SfxEngine {
   private loading = false;
   /** music dynamics: swells in combat, settles between fights */
   private combat = false;
-  private readonly mix = preferences();
+  private readonly mix: ReturnType<typeof preferences>;
   private readonly channels = new Map<Channel, GainNode>();
   /** screen state: 'off' on death/pause, 'low' on victory, 'normal' otherwise */
   private musicMode: 'normal' | 'low' | 'off' = 'normal';
   /** whole-mix duck window (ultimate windup owns the soundstage) */
   private duckT = 0;
 
-  private ensure(): AudioContext | null {
+  constructor(private readonly offline?: OfflinePass) {
+    this.mix = preferences(!offline);
+    this.eq = new Equalizer(offline ? (offline.flat ? 'flat' : 'default') : 'saved');
+  }
+
+  setListener(player: Point | null) {
+    this.listener = player;
+    this.lastPlay.clear();
+  }
+
+  private ensure() {
     if (!this.ctx) {
       try {
-        this.ctx = new AudioContext();
+        this.ctx = this.offline?.ctx ?? new AudioContext();
         this.lowpass = this.ctx.createBiquadFilter();
         this.lowpass.type = 'lowpass';
         this.lowpass.frequency.value = 18000;
@@ -142,7 +184,7 @@ class SfxEngine {
         return null;
       }
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    if (!this.offline && this.ctx.state === 'suspended') void this.ctx.resume();
     return this.ctx;
   }
 
@@ -152,7 +194,8 @@ class SfxEngine {
     this.loading = true;
     const ctx = this.ensure();
     if (!ctx) return;
-    await preloadAudio(ctx, this.buffers, STREAMS);
+    if (this.offline) this.buffers = this.offline.buffers;
+    else await preloadAudio(ctx, this.buffers, STREAMS);
     this.loaded = true;
   }
 
@@ -174,26 +217,90 @@ class SfxEngine {
     else gain.setTargetAtTime(1, now, 0.012);
   }
 
-  private play(name: string, volMul = 1, rateMul = 1) {
+  private random() {
+    return this.offline?.random() ?? Math.random();
+  }
+
+  // Keep the new attack. Fade the oldest tail over 20 ms so dense volleys
+  // don't stack seconds of decay. The audio clock also works when scheduling
+  // an entire scene before rendering, when onended hasn't run yet.
+  private limitTails(limit: number, voice: Voice, src: AudioBufferSourceNode, gain: AudioParam) {
+    const active = this.tails.get(voice.name) ?? [];
+    for (let i = active.length - 1; i >= 0; i--) {
+      if (active[i].voice.end <= voice.start) active.splice(i, 1);
+    }
+    if (active.length >= limit) {
+      const old = active.shift()!;
+      const end = Math.min(voice.start + 0.02, old.voice.end);
+      old.gain.setValueAtTime(old.voice.gain, voice.start);
+      old.gain.linearRampToValueAtTime(0, end);
+      old.src.stop(end);
+      old.voice.end = end;
+      old.voice.faded = true;
+    }
+    const entry = { voice, src, gain };
+    active.push(entry);
+    this.tails.set(voice.name, active);
+    src.onended = () => {
+      const i = active.indexOf(entry);
+      if (i !== -1) active.splice(i, 1);
+    };
+  }
+
+  private play(
+    name: string,
+    volMul = 1,
+    rateMul = 1,
+    at?: Point,
+    role: 'detail' | 'warning' | 'player' = 'detail',
+  ) {
     const ctx = this.ctx;
     const def = LIB[name];
     if (this.muted || !ctx || !def || !this.loaded) return;
-    const now = performance.now();
-    if (def.throttle && now - (this.lastPlay.get(name) ?? -9999) < def.throttle) return;
-    this.lastPlay.set(name, now);
-    const file = def.files[Math.floor(Math.random() * def.files.length)];
+    const now = this.offline?.now() ?? ctx.currentTime;
+    // Sample both positions at emission. A pooled projectile or a dead enemy
+    // may move or disappear before the sample's tail finishes.
+    const point = at && this.listener && spatialMix(this.listener, at, role === 'warning');
+    if (def.throttle) {
+      // Debris must never consume a warning or damage cue. Simultaneous
+      // warnings on opposite sides have independent cooldowns.
+      const side = role === 'warning' && point ? Math.sign(point.pan) : 0;
+      const key = `${role}:${name}:${side}`;
+      if (now - (this.lastPlay.get(key) ?? -Infinity) < def.throttle / 1000) return;
+      this.lastPlay.set(key, now);
+    }
+    const file = def.files[Math.floor(this.random() * def.files.length)];
     const buffer = this.buffers.get(file);
     if (!buffer) return;
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     const base = def.rate ?? 1;
     const varr = def.rateVar ?? 0;
-    src.playbackRate.value = (base + (Math.random() * 2 - 1) * varr) * rateMul;
+    src.playbackRate.value = (base + (this.random() * 2 - 1) * varr) * rateMul;
+    // Audited trims apply to the clip, including slowed-down explosion layers.
+    // Offsets are measured in source seconds, independent of playback speed.
+    const trim = this.offline?.rawHits ? undefined : impactTrims[file as keyof typeof impactTrims];
+    const offset = trim && trim.skipMs / 1000 < buffer.duration ? trim.skipMs / 1000 : 0;
     const g = ctx.createGain();
-    g.gain.value = def.vol * volMul;
-    src.connect(g);
-    g.connect(this.master);
-    src.start();
+    const gain = def.vol * volMul * (point ? point.gain : 1) * (trim ? 10 ** (trim.trimDb / 20) : 1);
+    if (offset) {
+      g.gain.setValueAtTime(0, now);
+      g.gain.linearRampToValueAtTime(gain, now + 0.002);
+    } else g.gain.value = gain;
+    // A measurement pass can omit a cue without changing selection,
+    // cooldowns or tail decisions for any subsequent voice.
+    if (!this.offline?.omitSignal) src.connect(g);
+    if (point) connectPoint(g, point.pan, this.master);
+    else g.connect(this.master);
+    src.start(now, offset);
+    const rate = src.playbackRate.value;
+    const voice = {
+      name, file, start: now, end: now + (buffer.duration - offset) / rate,
+      pan: point?.pan ?? null, gain, offset, rate,
+    };
+    if (def.limit && role === 'detail' && (point || name === 'shot'))
+      this.limitTails(def.limit, voice, src, g.gain);
+    this.offline?.voices.push(voice);
   }
 
   /** live looping sources by file — lets us prove exactly what is playing */
@@ -247,39 +354,41 @@ class SfxEngine {
 
   // ---------------- combat ----------------
   shot() { this.play('shot'); }
-  casketShot() { this.play('cannon'); }
-  enemyShot() { this.play('glob'); }
-  mortarShot() { this.play('mortar'); }
-  hit() { this.play('hitLight'); }
+  casketShot(at: Point) { this.play('cannon', 1, 1, at); }
+  enemyShot(at: Point) { this.play('glob', 1, 1, at, 'warning'); }
+  mortarShot(at: Point) { this.play('mortar', 1, 1, at, 'warning'); }
+  missileShot(at: Point) { this.play('mortar', 1, 1, at); }
+  hit(at?: Point) { this.play('hitLight', 1, 1, at); }
   hurt() {
     // telegraphed pain: armor thud + a low "ooh" under it
-    this.play('hitHeavy');
+    this.play('hitHeavy', 1, 1, undefined, 'player');
     this.play('grunt');
   }
-  splat(big = false) {
+  splat(big = false, at?: Point) {
     if (big) {
-      this.play('hitHeavy', 1, 0.85);
-      if (Math.random() < 0.6) this.play('scream');
+      this.play('hitHeavy', 1, 0.85, at);
+      if (this.random() < 0.6) this.play('scream', 1, 1, at);
     } else {
-      this.play('hitWet');
-      if (Math.random() < 0.25) this.play('scream', 0.8);
+      this.play('hitWet', 1, 1, at);
+      if (this.random() < 0.25) this.play('scream', 0.8, 1, at);
     }
   }
-  tear() {
-    this.play('hitTear');
-    if (Math.random() < 0.4) this.play('scream', 0.9, 0.9);
+  tear(at?: Point) {
+    this.play('hitTear', 1, 1, at);
+    if (this.random() < 0.4) this.play('scream', 0.9, 0.9, at);
   }
-  execute() { this.play('execute'); }
-  explosion() {
-    this.play('hitHeavy', 1.2, 0.5);
-    this.play('clank', 1, 0.7);
-    this.play('roar', 0.55, 0.65);
+  execute(at: Point) { this.play('execute', 1, 1, at); }
+  explosion(at?: Point) {
+    this.play('hitHeavy', 1.2, 0.5, at);
+    this.play('clank', 1, 0.7, at);
+    this.play('roar', 0.55, 0.65, at);
   }
-  zap() { this.play('spellZap'); }
-  fire() { this.play('mortar', 0.8, 0.8); }
-  slamWarn() { this.play('clank'); }
-  propBreak() { this.play('hitLight', 0.7, 1.7); }
-  bossRoar() { this.play('roar'); }
+  zap(at?: Point) { this.play('spellZap', 1, 1, at, at ? 'detail' : 'player'); }
+  fire(at?: Point) { this.play('mortar', 0.8, 0.8, at); }
+  clank(at?: Point) { this.play('clank', 1, 1, at); }
+  slamWarn(at?: Point) { this.play('clank', 1, 1, at, 'warning'); }
+  propBreak(at: Point) { this.play('hitLight', 0.7, 1.7, at); }
+  bossRoar(at?: Point) { this.play('roar', 1, 1, at, 'warning'); }
   frenzy() { this.play('roar', 0.9, 1.15); }
   whisper() { this.play('spellWhisper'); }
   windup() {
@@ -318,7 +427,7 @@ class SfxEngine {
     setTimeout(() => this.play('clank', 1.1, 0.7), 120);
     setTimeout(() => this.play('spellSting', 0.8, 1.0), 260);
   }
-  door() { this.play('door'); }
+  door(at: Point) { this.play('door', 1, 1, at, 'warning'); }
   levelUp() {
     // heavy machine-shop clank, not a fanfare — the armor ratchets tighter
     this.play('clank', 1.1, 0.75);
@@ -396,15 +505,16 @@ class SfxEngine {
     }
   }
 
-  /** briefly pull the whole mix down so one hero sound can own the moment */
+  /** Reduce effects and set the separate music envelope for this windup. */
   duck(dur = 0.9, level = 0.3) {
     const ctx = this.ensure();
     if (!ctx) return;
     this.duckT = dur;
     const g = this.master.gain;
-    g.cancelScheduledValues(ctx.currentTime);
-    g.setValueAtTime(0.85 * level, ctx.currentTime);
-    g.linearRampToValueAtTime(0.85, ctx.currentTime + dur);
+    const now = this.offline?.now() ?? ctx.currentTime;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(0.85 * level, now);
+    g.linearRampToValueAtTime(0.85, now + dur);
   }
 
   /** low arcane hum while the dread meter is full */

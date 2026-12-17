@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <base href="../">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" href="data:,">
+    <title>ALTERRO · Effects review</title>
+    <style>
+      :root { color-scheme: dark; --ember: #ff914e; --ash: #adbac4; --rule: #33404b; accent-color: var(--ember) }
+      * { box-sizing: border-box }
+      body { margin: 0; background: #080d12; color: #f3efe6; font: 16px/1.5 system-ui, sans-serif }
+      main { max-width: 720px; margin: clamp(24px, 9vh, 100px) auto; padding: 0 20px }
+      header, .row, label { display: flex; align-items: center; gap: 12px }
+      header { justify-content: space-between; color: var(--ember); text-transform: uppercase; letter-spacing: .12em }
+      header, #status, dd { font-family: ui-monospace, Consolas, monospace }
+      header, dt, #status { font-size: 13px }
+      h1 { font-size: clamp(34px, 6vw, 48px); letter-spacing: -.05em; margin: 0 0 22px }
+      section { padding: clamp(14px, 4vw, 28px); background: #111a22; border: 1px solid var(--rule); border-radius: 8px }
+      #scenes, dl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px }
+      button { min-height: 44px; padding: 0 10px; background: transparent; color: inherit; border: 1px solid #536474; border-radius: 4px; font: 600 15px system-ui }
+      button:enabled, label, input { cursor: pointer }
+      button:hover:enabled, button[aria-pressed=true] { border-color: var(--ember); color: var(--ember); background: #ff914e12 }
+      :focus-visible { outline: 3px solid #9edbff; outline-offset: 3px }
+      #task { margin: 18px 0; min-height: 3em; font-size: 18px }
+      .row { flex-wrap: wrap }
+      label { font-size: 15px; gap: 7px; min-height: 40px; margin-right: 8px }
+      input { margin: 0; width: 18px; height: 18px }
+      #play { color: #101417; background: var(--ember); border-color: var(--ember); min-width: 96px }
+      #play:hover:enabled { background: #ffa970 }
+      button:disabled { opacity: .5 }
+      #status { margin-left: auto; overflow-wrap: anywhere }
+      progress { display: block; width: 100%; height: 10px; margin: 14px 0 20px }
+      dl { margin: 24px 0 0; border-top: 1px solid var(--rule); padding-top: 14px }
+      dd { font-size: 17px; margin: 2px 0 0 }
+      dt, footer, #status, #seed { color: var(--ash) }
+      footer { margin-top: 14px; font-size: 14px }
+      @media (max-width: 600px) {
+        main { margin: 20px auto; padding: 0 12px }
+        #scenes, dl { grid-template-columns: repeat(2, 1fr) }
+        #status { width: 100% }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header><strong>Alterro / Audio</strong><span id="seed"></span></header>
+      <h1>Effects review</h1>
+      <section aria-label="Listening controls">
+        <div id="scenes" role="group" aria-label="Scene"></div>
+        <p id="task" aria-live="polite"></p>
+        <div class="row">
+          <label><input id="mono" type="checkbox">Mono</label>
+          <label><input id="flat" type="checkbox">Bypass EQ</label>
+          <label><input id="rawHits" type="checkbox">Bypass hit trims</label>
+        </div>
+        <progress value="0" id="position" aria-label="Playback position"></progress>
+        <div class="row">
+          <button id="play">Play</button>
+          <button id="stop" disabled>Stop</button>
+          <span id="status" role="status">Ready</span>
+        </div>
+        <dl aria-label="Stereo render measurements">
+          <div><dt>Sample peak</dt><dd id="peak">—</dd></div>
+          <div><dt>Mono loss</dt><dd id="loss">—</dd></div>
+          <div><dt>Peak voices</dt><dd id="voices">—</dd></div>
+          <div><dt>Faded tails</dt><dd id="faded">—</dd></div>
+        </dl>
+      </section>
+      <footer>Play repeats the same take. Switch mono live, or change one bypass and replay.
+        Measurements use the stereo render before monitoring.</footer>
+    </main>
+    <script type="module">
+      import { loadBank, render, scenes, seed } from '/tools/audio-scenes.mjs';
+      const $ = (id) => document.getElementById(id);
+      const tasks = {
+        bearings: 'Track three mortars from left to center to right. Does the second hit sound farther away than the first?',
+        crossfire: 'At 1.9 seconds, can you pick out the warning on the right through the blast on the left?',
+        overcharge: 'Follow the gun through the burst. Can you hear separate shots as hits alternate between sides?',
+        salvo: 'Follow each missile sweep from left to right. Do the earlier blasts mask the final volley?',
+      };
+      let scene, ctx, monitor, bank, source, frame, pass = 0;
+      $('seed').textContent = 'Seed ' + seed;
+      function stop(message = 'Ready') {
+        pass++;
+        cancelAnimationFrame(frame);
+        if (source) {
+          source.onended = null;
+          source.stop();
+          source.disconnect();
+          source = null;
+        }
+        $('play').disabled = false;
+        $('stop').disabled = true;
+        $('position').value = 0;
+        $('status').textContent = message;
+      }
+      function select(name) {
+        stop();
+        scene = name;
+        for (const button of $('scenes').children) button.setAttribute('aria-pressed', button.value === name);
+        $('task').textContent = tasks[name];
+        for (const field of document.querySelectorAll('dd')) field.textContent = '—';
+      }
+      for (const name of Object.keys(scenes)) {
+        const button = document.createElement('button');
+        button.textContent = name[0].toUpperCase() + name.slice(1);
+        button.value = name;
+        button.onclick = () => select(name);
+        $('scenes').append(button);
+      }
+      select(Object.keys(scenes)[0]);
+      $('flat').onchange = $('rawHits').onchange = () => select(scene);
+      $('stop').onclick = () => stop();
+      document.onkeydown = (e) => { if (e.key === 'Escape') stop(); };
+      document.onvisibilitychange = () => { if (document.hidden) stop(); };
+      // The explicit one-channel speaker mix folds stereo to (L + R) / 2.
+      function route() { if (monitor) monitor.channelCount = $('mono').checked ? 1 : 2; }
+      $('mono').onchange = route;
+      $('play').onclick = async () => {
+        stop('Rendering…');
+        const current = pass;
+        $('play').disabled = true;
+        $('stop').disabled = false;
+        try {
+          ctx ??= new AudioContext();
+          await ctx.resume();
+          if (current !== pass) return;
+          bank ??= loadBank().catch((err) => { bank = null; throw err; });
+          const { buffers } = await bank;
+          if (current !== pass) return;
+          const { buffer, metrics } = await render(buffers, scenes[scene], {
+            audioSeed: seed, flat: $('flat').checked, rawHits: $('rawHits').checked,
+          });
+          if (current !== pass) return;
+          $('peak').textContent = metrics.peakDbfs + ' dBFS';
+          $('loss').textContent = metrics.monoLossDb + ' dB';
+          $('voices').textContent = metrics.maxVoices;
+          $('faded').textContent = metrics.faded;
+          if (!monitor) {
+            monitor = new GainNode(ctx, { channelCountMode: 'explicit', channelInterpretation: 'speakers' });
+            monitor.connect(ctx.destination);
+          }
+          route();
+          source = ctx.createBufferSource();
+          source.buffer = buffer;
+          source.connect(monitor);
+          source.onended = () => stop('Finished');
+          const start = ctx.currentTime;
+          source.start(start);
+          $('status').textContent = 'Playing';
+          const update = () => {
+            $('position').value = (ctx.currentTime - start) / buffer.duration;
+            frame = requestAnimationFrame(update);
+          };
+          update();
+        } catch (err) {
+          if (current === pass) stop(err.message);
+        }
+      };
+    </script>
+  </body>
+</html>

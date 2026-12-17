@@ -138,7 +138,7 @@ export class Cover {
     this.g.gore.physics.fracture(d);
     if (d.kind === 'barrel') {
       // the whole point of painting it red
-      sfx.explosion();
+      sfx.explosion(d.pos);
       this.g.stage.addShake(0.55);
       this.g.stage.ring(d.pos, 4, 0xff8a3a, 0.4);
       this.g.particles.explosion(p, 1.5);
@@ -162,7 +162,7 @@ export class Cover {
         }
       }
     } else {
-      sfx.propBreak();
+      sfx.propBreak(d.pos);
       this.g.gore.burst(
         p.setY(0.25),
         rand,

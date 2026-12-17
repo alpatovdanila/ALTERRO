@@ -1,6 +1,6 @@
 // The first line indexes complete Ogg streams by original clip ID. Web
 // Audio detaches decode inputs, so pass each stream its own byte range.
-export async function preloadAudio(ctx: AudioContext, buffers: Map<string, AudioBuffer>, streams: string[]) {
+export async function preloadAudio(ctx: BaseAudioContext, buffers: Map<string, AudioBuffer>, streams: string[]) {
   async function load(name: string) {
     const response = await fetch('audio/' + name);
     if (!response.ok) throw Error(name + ' HTTP ' + response.status);

@@ -30,7 +30,11 @@ export class Equalizer {
   private magnitudes = new Float32Array(this.curve.length);
   private phases = new Float32Array(this.curve.length);
 
-  constructor() {
+  constructor(preset: 'saved' | 'default' | 'flat' = 'saved') {
+    if (preset !== 'saved') {
+      this.on = preset !== 'flat';
+      return;
+    }
     try {
       const row = JSON.parse(localStorage.getItem(preference) ?? 'null');
       if (typeof row?.on === 'boolean' && Array.isArray(row.gains) && row.gains.length === bands.length &&

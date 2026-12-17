@@ -190,7 +190,7 @@ export class Projectiles {
       p.hit.add(from);
       p.light = offset === 0 ? this.g.stage.lendLight(0x9dff4a, 5, 4) : null;
     }
-    sfx.enemyShot();
+    sfx.enemyShot({ x: ox, z: oz });
   }
 
   /** turret mortar: big, slow, glowing — the whole point is walking out of the way */
@@ -211,7 +211,7 @@ export class Projectiles {
     const muzzle = from.pos.clone().setY(1);
     this.g.particles.sparks(muzzle, 4, dir, 0.6);
     this.g.particles.puff(muzzle, 2, { size: 0.8, dark: true });
-    sfx.mortarShot();
+    sfx.mortarShot(from.pos);
   }
 
   private impact(p: Projectile, e: Enemy) {

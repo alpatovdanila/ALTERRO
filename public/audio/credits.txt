@@ -1,0 +1,15 @@
+ALTERRO — Sound effects credits
+
+Sounds © Michel Baradari (apollo-music.de)
+Licensed under Creative Commons Attribution 3.0
+https://creativecommons.org/licenses/by/3.0/
+
+Chaingun, pistol, rifle, shotgun shots
+https://opengameart.org/content/chaingun-pistol-rifle-shotgun-shots
+Selected recordings: cg1.wav and pistol.wav
+
+4 projectile launches
+https://opengameart.org/content/4-projectile-launches
+Selected recordings: flaunch.wav, rlaunch.wav and slimeball.wav
+
+These recordings were renamed, encoded as Opus and mixed for use in ALTERRO.

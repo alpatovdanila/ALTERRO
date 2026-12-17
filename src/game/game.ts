@@ -213,6 +213,7 @@ export class Game {
 
   destroy() {
     this.clearRoom(false);
+    sfx.setListener(null);
     this.actors.dispose();
   }
 
@@ -225,6 +226,7 @@ export class Game {
     this.roomCleared = false;
     this.fireCd = this.recoil = this.ultWindupT = this.overloadT = this.shieldHitT = 0;
     this.playerPos.set(0, 0, HALF_D - 2);
+    sfx.setListener(this.playerPos);
     this.playerVel.setScalar(0);
     this.moving = false;
     this.facing = Math.PI;
@@ -392,7 +394,7 @@ export class Game {
         this.stage.ring(this.playerPos, 4, 0xd8c25a, 0.5);
         this.particles.electric(this.playerPos.clone().setY(1), 8, 0xd8c25a);
         this.particles.puff(this.playerPos.clone().setY(0.3), 4, { size: 1 });
-        sfx.slamWarn();
+        sfx.clank();
       }
     }
     if (this.resShieldT > 0) this.resShieldT -= dt;

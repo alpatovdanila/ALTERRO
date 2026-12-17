@@ -776,6 +776,30 @@ export async function checkCombat() {
   a.step(146);
   expect(g.playerHp < 100, 'Missed shock at center after hit');
 
+  // Capture gameplay cues before the disabled audio backend.
+  reset();
+  const { sfx } = a;
+  const burning = spawn('ram', -4, 1);
+  burning.burnT = 1;
+  burning.burnDps = 4;
+  g.playerPos.x = 2;
+  const warnings = [];
+  const hits = [];
+  const atRam = (p) => p?.x === burning.pos.x && p.z === burning.pos.z;
+  try {
+    sfx.slamWarn = (p) => warnings.push(p);
+    sfx.hit = (p) => hits.push(p);
+    a.step(1);
+    expect(sfx.listener === g.playerPos, 'Listener lost the moving player');
+    expect(warnings.length === 1 && atRam(warnings[0]), 'Ram warning source');
+    expect(burning.hp < burning.maxHp && !hits.length, 'Burn tick emitted a hit');
+    g.damageEnemy(burning, 1, 'player');
+    expect(hits.length === 1 && atRam(hits[0]), 'Direct hit source');
+  } finally {
+    delete sfx.slamWarn;
+    delete sfx.hit;
+  }
+
   // Measure distance at the end of each committed charge, before steering resumes.
   for (const [id, dist] of [
     ['ram', 11.9],
